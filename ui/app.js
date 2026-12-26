@@ -1723,6 +1723,502 @@ function createWindowHost(){
 }
 const windowHost=createWindowHost()
 
+// 8-bit coverage in backing-store coordinates. Geometry is converted from
+// paper coordinates exactly once by the caller. No DOM or layer mutations here.
+function createAreaEngine(){
+ function bounds(a,w,h){
+   let l=w,r=0,t=h,b=0
+   for(let y=0,i=0;y<h;y++,i+=w){
+     let x=0
+     while(x<w&&!a[i+x])x++
+     if(x===w)continue
+     if(l>x)l=x
+     if(t>y)t=y
+     b=y+1
+     x=w
+     while(x>r&&!a[i+x-1])x--
+     if(r<x)r=x
+   }
+   return l<r?[l,t,r,b]:null
+ }
+ function combine(old,added,mode){
+   if(!mode||!old&&mode===1)return added
+   const out=new Uint8Array(added.length)
+   if(!old)return out
+   for(let i=0;i<added.length;i++){
+     const a=old[i],b=added[i]
+     out[i]=mode===1?Math.max(a,b):mode===2?Math.max(0,a-b):Math.min(a,b)
+   }
+   return out
+ }
+ // Return a new mask so a change can share the previous, immutable mask
+ // across paint history, layer switches and panel resizes.
+ function relocate(src,sw,sh,w,h,dx=0,dy=0){
+   if(sw===w&&sh===h&&!dx&&!dy)return src
+   const out=new Uint8Array(w*h),left=Math.max(0,-dx),right=Math.min(sw,w-dx)
+   if(right>left)for(let y=Math.max(0,-dy);y<Math.min(sh,h-dy);y++)
+     out.set(src.subarray(y*sw+left,y*sw+right),(y+dy)*w+left+dx)
+   return out
+ }
+ // Separable distance transform. The row pass measures distance to a feature.
+ // Round scaling uses the lower envelope of squared-distance parabolas in
+ // the column pass. Rectangular scaling uses a rolling minimum instead.
+ function scale(a,w,h,amount,kind=1,reference=null){
+   const grow=amount>0,r=Math.min(Math.max(w,h),Math.round(Math.abs(amount)))
+   if(!r||!a.length)return a
+   const dst=new Uint8Array(a.length),d=new Uint32Array(a.length),inf=w+h+1
+   for(let y=0;y<h;y++){
+     const off=y*w
+     let x0=-inf
+     for(let x=0;x<w;x++){
+       if((a[off+x]>=128)===grow)x0=x
+       d[off+x]=x-x0
+     }
+     x0=w+inf
+     for(let x=w-1;x>=0;x--){
+       if(!d[off+x])x0=x
+       else if(x0-x<d[off+x])d[off+x]=x0-x
+     }
+   }
+   if(kind===0){
+     for(let x=0;x<w;x++){
+       let last=-inf
+       for(let y=0;y<h;y++){
+         const i=y*w+x
+         if(d[i]<=r)last=y
+         if(y-last<=r)dst[i]=255
+       }
+       last=h+inf
+       for(let y=h-1;y>=0;y--){
+         const i=y*w+x
+         if(d[i]<=r)last=y
+         if(last-y<=r)dst[i]=255
+       }
+     }
+   }else{
+     const loc=new Int32Array(h),cut=new Float64Array(h+1)
+     for(let x=0;x<w;x++){
+       let end=-1
+       for(let y=0;y<h;y++){
+         const f=d[y*w+x]
+         if(f>r)continue
+         let z=-Infinity
+         while(end>=0){
+           const v=loc[end],g=d[v*w+x]
+           z=(f*f-g*g)/(2*(y-v))+(y+v)*.5
+           if(z>cut[end])break
+           end--
+         }
+         loc[++end]=y
+         cut[end]=end?z:-Infinity
+       }
+       if(end<0)continue
+       let head=0
+       for(let y=0;y<h;y++){
+         while(head<end&&cut[head+1]<y)head++
+         const v=loc[head],f=d[v*w+x]
+         if(f*f+(y-v)*(y-v)<=r*r)dst[y*w+x]=255
+       }
+     }
+   }
+   if(!grow)for(let i=0;i<a.length;i++)dst[i]=255-dst[i]
+   if(kind===2&&grow&&reference){
+     // Advance out from the selected interior only while ink gets denser.
+     // A descending alpha or a lighter tone is the far side of the line.
+     const data=reference.data,queue=new Int32Array(a.length)
+     let head=0,tail=0
+     const weight=i=>{
+       const j=i*4
+       return data[j+3]*(1-(data[j]+data[j+1]+data[j+2])/1530)
+     }
+     function advance(i,min){
+       if(dst[i]!==255||a[i]>=128||weight(i)<=min)return
+       dst[i]=1;queue[tail++]=i
+     }
+     function step(i){
+       const x=i%w,v=weight(i)
+       if(x>0)advance(i-1,v)
+       if(x+1<w)advance(i+1,v)
+       if(i>=w)advance(i-w,v)
+       if(i+w<a.length)advance(i+w,v)
+     }
+     for(let i=0;i<a.length;i++)if(a[i]>=128)step(i)
+     while(head<tail)step(queue[head++])
+     for(let i=0;i<a.length;i++)dst[i]=a[i]>=128||dst[i]===1?255:0
+   }
+   return dst
+ }
+ function smooth(a,w,h){
+   // Preserve straight, pixel-aligned sides and single-pixel details.
+   const out=a.slice()
+   for(let y=1;y<h-1;y++)for(let i=y*w+1,end=i+w-2;i<end;i++){
+     const n=a[i-1]+a[i+1]+a[i-w]+a[i+w]
+     if(n!==510)continue
+     if(a[i-1]===a[i+1]||a[i-w]===a[i+w])continue
+     out[i]=a[i]?223:32
+   }
+   return out
+ }
+ // Walk horizontal runs, seeding each neighboring run once. The source mask
+ // remains immutable, including when the fill is cancelled or a drag adds seeds.
+ function flood(open,w,h,seeds,block=null){
+   const out=new Uint8Array(open.length),stack=[]
+   function enter(i){
+     if(!open[i]||out[i]||block?.[i])return i+1
+     let l=i,r=i+1
+     const row=i-i%w,end=row+w
+     while(l>row&&open[l-1]&&!out[l-1]&&!block?.[l-1])l--
+     while(r<end&&open[r]&&!out[r]&&!block?.[r])r++
+     out.fill(255,l,r);stack.push(l,r)
+     return r
+   }
+   function row(l,r){
+     for(let i=l;i<r;)i=open[i]&&!out[i]&&!block?.[i]?enter(i):i+1
+   }
+   for(const i of seeds)if(i>=0&&i<open.length)enter(i)
+   while(stack.length){
+     const r=stack.pop(),l=stack.pop()
+     if(l>=w)row(l-w,r-w)
+     if(r<=open.length-w)row(l+w,r+w)
+   }
+   return out
+ }
+ // Mark narrow passages between two actual walls, never between a wall
+ // and the edge of the document. Check both straight and diagonal strokes.
+ function necks(open,w,h,gap){
+   const stops=new Uint8Array(open.length)
+   function line(i,step,n,k){
+     let start=-1
+     for(let j=0;j<n;j++,i+=step){
+       if(open[i])continue
+       if(start>=0&&j-start<=k)for(let a=start;a<j;a++)stops[i+(a-j)*step]=1
+       start=j+1
+     }
+   }
+   for(let y=0;y<h;y++)line(y*w,1,w,gap)
+   for(let x=0;x<w;x++)line(x,w,h,gap)
+   const k=Math.floor(gap/Math.SQRT2)
+   if(k){
+     for(let x=0;x<w;x++){
+       line(x,w+1,Math.min(h,w-x),k);line(x,w-1,Math.min(h,x+1),k)
+     }
+     for(let y=1;y<h;y++){
+       const n=Math.min(w,h-y)
+       line(y*w,w+1,n,k);line((y+1)*w-1,w-1,n,k)
+     }
+   }
+   return stops.includes(1)?stops:null
+ }
+ function connected(open,w,h,seeds,settings,ratio){
+   const gap=settings.close?Math.round(settings.gap*ratio):0
+   if(!gap)return flood(open,w,h,seeds)
+   const stop=necks(open,w,h,gap)
+   if(!stop)return flood(open,w,h,seeds)
+   // Seed taps landing in a narrow pocket are still valid. Find their nearest
+   // open core before growing tails, without opening a passage to the far side.
+   let extra=null
+   for(const i of seeds)if(stop[i]){
+     if(!extra)extra=new Set()
+     extra.add(i)
+   }
+   const visit=(i,fn)=>{
+     const x=i%w
+     if(x)fn(i-1)
+     if(x+1<w)fn(i+1)
+     if(i>=w)fn(i-w)
+     if(i+w<open.length)fn(i+w)
+   }
+   const q=new Int32Array(open.length)
+   if(extra){
+     let head=0,tail=0
+     for(const i of extra){q[tail++]=i;stop[i]=2}
+     const start=j=>{
+       if(!open[j]||stop[j]>=2)return
+       if(!stop[j])extra.add(j)
+       else{stop[j]=2;q[tail++]=j}
+     }
+     while(head<tail){
+       const end=tail,count=extra.size
+       while(head<end)visit(q[head++],start)
+       if(extra.size!==count)break
+     }
+   }
+   const hit=flood(open,w,h,seeds,stop)
+   if(extra){
+     const nearby=flood(open,w,h,extra,stop)
+     for(let i=0;i<open.length;i++)if(nearby[i]||stop[i]===2)hit[i]=255
+   }
+   if(!settings.narrow)return hit
+   // Flood competing fronts back into the blocked runs. An enclosed tapered
+   // tip is recovered, but the large room on the opposite side stays untouched.
+   let head=0,tail=0
+   function extend(j){
+     if(stop[j]!==1)return
+     stop[j]=3;hit[j]=value;q[tail++]=j
+   }
+   let value=0
+   for(let i=0;i<open.length;i++)if(open[i]&&(!stop[i]||stop[i]===2)){
+     value=hit[i]
+     visit(i,extend)
+   }
+   while(head<tail){const i=q[head++];value=hit[i];visit(i,extend)}
+   return hit
+ }
+ function scaled(mask,image,settings,ratio){
+   const {width:w,height:h}=image
+   const out=settings.expand?scale(mask,w,h,settings.amount*ratio,settings.scaling,image):mask
+   return settings.antiAlias?smooth(out,w,h):out
+ }
+ function bucket(image,seeds,settings,ratio=1,limit=null){
+   const {width:w,height:h,data:p}=image
+   const open=new Uint8Array(w*h),s=seeds[0]
+   if(s==null||s<0||s>=open.length||limit&&!limit[s])return open
+   const j=s*4,a=p[j+3],r=p[j]*a,g=p[j+1]*a,b=p[j+2]*a
+   const t=Math.round(settings.margin*2.55),c=t*255,ignore=settings.ignore
+   if(ignore&&a===255&&ignore.every((v,i)=>v===p[j+i]))return open
+   // Compare premultiplied color and alpha against the original tap. A gradient
+   // cannot leak across the image by accumulating many tiny local differences.
+   for(let i=0,k=0;i<open.length;i++,k+=4){
+     if(limit&&!limit[i])continue
+     const z=p[k+3]
+     if(Math.abs(z-a)<=t&&Math.abs(p[k]*z-r)<=c&&Math.abs(p[k+1]*z-g)<=c&&Math.abs(p[k+2]*z-b)<=c)open[i]=255
+   }
+   const a0=settings.connected?connected(open,w,h,seeds,settings,ratio):open
+   return scaled(a0,image,settings,ratio)
+ }
+ function enclosed(image,cover,settings,ratio=1){
+   const {width:w,height:h,data:p}=image,n=w*h
+   const t=Math.min(254,Math.round(settings.margin*2.55)),target=settings.target
+   function closed(open){
+     // Only components entirely inside the gesture count. The lasso itself
+     // is a search boundary, never an artificial stroke closing an open shape.
+     const seeds=[]
+     for(let i=0;i<n;i++){
+       if(!open[i])continue
+       const border=i<w||i>=n-w||i%w===0||i%w===w-1
+       if(!cover[i]){open[i]=0;continue}
+       if(border&&!settings.frame||
+          i>=w&&!cover[i-w]||i<n-w&&!cover[i+w]||
+          i%w&&!cover[i-1]||i%w!==w-1&&!cover[i+1])seeds.push(i)
+     }
+     if(!seeds.length){
+       // A region against the edge is valid when the image border is a
+       // reference, but an empty scan must not select the entire paper.
+       if(!open.includes(0))return new Uint8Array(n)
+       return open
+     }
+     const outside=connected(open,w,h,seeds,{...settings,narrow:true},ratio)
+     for(let i=0;i<n;i++)if(outside[i])open[i]=0
+     return open
+   }
+   const base=new Uint8Array(n)
+   for(let i=0,j=0;i<n;i++,j+=4){
+     const alpha=p[j+3],clear=alpha<=t,black=alpha>=255-t&&Math.max(p[j],p[j+1],p[j+2])<=t
+     const white=clear||Math.min(p[j],p[j+1],p[j+2])>=255-t
+     const use=target===3?black:target===4?!black:target===5?white:target===6?!white:
+       target===2||target===8?!clear:target===7?alpha<255&&alpha<=Math.max(127,t):clear
+     if(use)base[i]=255
+   }
+   const out=closed(base)
+   if(target===9||target===0){
+     const solid=new Uint8Array(n)
+     for(let i=0;i<n;i++)if(p[i*4+3]>t)solid[i]=255
+     const shapes=closed(solid)
+     for(let i=0;i<n;i++)if(shapes[i])out[i]=255
+     if(target===0){
+       // A flat region of color may be closed by another opaque color.
+       const seen=new Uint8Array(n),span=new Int32Array(n)
+       for(let start=0;start<n;start++){
+         if(!cover[start]||seen[start]||p[start*4+3]<=t)continue
+         const j=start*4
+         let l=0,r=1,ok=true
+         span[0]=start;seen[start]=1
+         function visit(i){
+           if(!cover[i]){ok=false;return}
+           if(seen[i])return
+           const k=i*4
+           if(Math.abs(p[k]-p[j])>t||Math.abs(p[k+1]-p[j+1])>t||
+              Math.abs(p[k+2]-p[j+2])>t||Math.abs(p[k+3]-p[j+3])>t)return
+           seen[i]=1;span[r++]=i
+         }
+         while(l<r){
+           const i=span[l++],x=i%w
+           if(!settings.frame&&(!x||x===w-1||i<w||i>=n-w))ok=false
+           if(x)visit(i-1)
+           if(x+1<w)visit(i+1)
+           if(i>=w)visit(i-w)
+           if(i+w<n)visit(i+w)
+         }
+         if(ok)for(let a=0;a<r;a++)out[span[a]]=255
+       }
+     }
+   }
+   return scaled(out,image,settings,ratio)
+ }
+ function dust(image,cover,settings,ratio=1){
+   const {width:w,height:h,data:p}=image,n=w*h
+   const size=Math.max(1,Math.round(settings.size*ratio)),mode=settings.mode
+   const seen=new Uint8Array(n),out=new Uint8Array(n),queue=new Int32Array(n)
+   const rgba=mode===2?new Uint8ClampedArray(n*4):null
+   for(let i=0,j=0;i<n;i++,j+=4){
+     const a=p[j+3]
+     const isDust=mode===0?a>0:mode===1?a>0&&Math.min(p[j],p[j+1],p[j+2])<255:a<255
+     if(!isDust)seen[i]=2
+   }
+   let head=0,tail=0,ok=false
+   const colors=new Map()
+   function visit(i){
+     if(seen[i]===2){
+       if(ok&&rgba){
+         const j=i*4,v=(p[j]<<16)|(p[j+1]<<8)|p[j+2]
+         colors.set(v,(colors.get(v)||0)+1)
+       }
+     }else if(!seen[i]){
+       seen[i]=1;queue[tail++]=i
+     }
+   }
+   for(let i=0;i<n;i++){
+     if(seen[i]||!cover[i])continue
+     ok=true;head=0;tail=1;queue[0]=i;seen[i]=1;colors.clear()
+     let left=w,right=0,top=h,bottom=0
+     while(head<tail){
+       const k=queue[head++],x=k%w,y=(k-x)/w
+       left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y)
+       if(!cover[k]||right-left>=size||bottom-top>=size||!x||x===w-1||!y||y===h-1)ok=false
+       if(x)visit(k-1)
+       if(x+1<w)visit(k+1)
+       if(y)visit(k-w)
+       if(y+1<h)visit(k+w)
+       if(mode<2){
+         if(y&&x)visit(k-w-1)
+         if(y&&x+1<w)visit(k-w+1)
+         if(y+1<h&&x)visit(k+w-1)
+         if(y+1<h&&x+1<w)visit(k+w+1)
+       }
+     }
+     if(!ok)continue
+     let best=0,max=0
+     for(const [value,count] of colors)if(count>max){max=count;best=value}
+     for(let j=0;j<tail;j++){
+       const k=queue[j]
+       out[k]=255
+       if(rgba){
+         rgba[k*4]=best>>16;rgba[k*4+1]=(best>>8)&255;rgba[k*4+2]=best&255;rgba[k*4+3]=255
+       }
+     }
+   }
+   return {mask:out,rgba}
+ }
+ // Propagate the two nearest distinct boundary colors through the region.
+ // Never sample newly written colors. The two distance fields also allow
+ // non-parallel contours and saved shade curves without axial assumptions.
+ function contour(image,region,settings,fg){
+   const {width:w,height:h,data:p}=image,n=w*h
+   const a=new Uint32Array(n),b=new Uint32Array(n),da=new Uint32Array(n),db=new Uint32Array(n)
+   const queue=new Int32Array(2*n),rgb=new Uint8ClampedArray(n*4)
+   const colors=new Map(),values=[null],curve=settings.curve
+   let head=0,tail=0
+   function put(i,id,distance){
+     if(!region[i]||b[i]||id===a[i])return
+     if(!a[i]){a[i]=id;da[i]=distance;queue[tail++]=i}
+     else{b[i]=id;db[i]=distance;queue[tail++]=~i}
+   }
+   function edge(i,j){
+     if(region[j])return
+     const k=j*4,alpha=p[k+3]
+     const rule=alpha===0?settings.clear:Math.max(p[k],p[k+1],p[k+2])<4?settings.black:1
+     if(rule===0)return
+     const c=rule===2?[...fg,255]:[p[k],p[k+1],p[k+2],alpha]
+     const key=(c[0]<<24)|(c[1]<<16)|(c[2]<<8)|c[3]
+     if(!colors.has(key)){colors.set(key,values.length);values.push(c)}
+     put(i,colors.get(key),1)
+   }
+   for(let i=0;i<n;i++)if(region[i]){
+     const x=i%w
+     if(x)edge(i,i-1)
+     if(x+1<w)edge(i,i+1)
+     if(i>=w)edge(i,i-w)
+     if(i+w<n)edge(i,i+w)
+   }
+   while(head<tail){
+     const item=queue[head++],i=item<0?~item:item,x=i%w
+     const id=item<0?b[i]:a[i],dist=(item<0?db[i]:da[i])+1
+     if(x)put(i-1,id,dist)
+     if(x+1<w)put(i+1,id,dist)
+     if(i>=w)put(i-w,id,dist)
+     if(i+w<n)put(i+w,id,dist)
+   }
+   const tone=c=>(c[0]*.299+c[1]*.587+c[2]*.114)*c[3]/255
+   for(let i=0;i<n;i++)if(region[i]){
+     if(!a[i]){region[i]=0;continue}
+     let first=values[a[i]],last=values[b[i]]||first,u=b[i]?da[i]/(da[i]+db[i]):0
+     if(tone(first)>tone(last)){const swap=first;first=last;last=swap;u=1-u}
+     if(curve?.length>2){
+       let j=1
+       while(j<curve.length-1&&curve[j][0]<u)j++
+       const [x0,y0]=curve[j-1],[x1,y1]=curve[j]
+       u=y0+(u-x0)/(x1-x0)*(y1-y0)
+     }
+     const x=first[3]*(1-u),y=last[3]*u
+     for(let k=0;k<3;k++)rgb[4*i+k]=(first[k]*x+last[k]*y)/(x+y||1)
+     rgb[4*i+3]=x+y
+   }
+   return rgb
+ }
+ // Spatial index of visible transitions. Strong nearby edges attract the
+ // magnetic lasso, with a small continuity bias toward the previous stroke.
+ function magnet(image,radius){
+   const {width:w,height:h,data:p}=image
+   const cells=new Map(),cols=Math.ceil(w/16)
+   function diff(a,b){
+     const z=p[a+3],v=p[b+3]
+     return Math.max(Math.abs(z-v),Math.abs(p[a]*z-p[b]*v)/255,
+       Math.abs(p[a+1]*z-p[b+1]*v)/255,Math.abs(p[a+2]*z-p[b+2]*v)/255)
+   }
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+     const i=(y*w+x)*4,contrast=Math.max(x?diff(i,i-4):0,y?diff(i,i-4*w):0)
+     if(contrast<24)continue
+     const id=(y>>4)*cols+(x>>4)
+     if(!cells.has(id))cells.set(id,[])
+     cells.get(id).push(x,y,contrast/255)
+   }
+   const r=Math.max(0,Math.min(Math.max(w,h),radius))
+   return (x,y,prev)=>{
+     let best=r*r,bx=x,by=y
+     const l=Math.max(0,Math.floor((x-r)/16)),right=Math.min(cols-1,Math.floor((x+r)/16))
+     const t=Math.max(0,Math.floor((y-r)/16)),bottom=Math.min((h-1)>>4,Math.floor((y+r)/16))
+     for(let j=t;j<=bottom;j++)for(let i=l;i<=right;i++){
+       const items=cells.get(j*cols+i)
+       if(!items)continue
+       for(let a=0;a<items.length;a+=3){
+         const xx=items[a],yy=items[a+1]
+         const distance=((x-xx)**2+(y-yy)**2)/(items[a+2]*.8+.2)
+         const cost=distance+(prev ? .15*((prev.x-xx)**2+(prev.y-yy)**2):0)
+         if(cost<best){best=cost;bx=xx;by=yy}
+       }
+     }
+     return {x:bx,y:by}
+   }
+ }
+ // Interpolate the original and edited layers in premultiplied RGBA.
+ // Works for replacement operations (liquify, mixing, erasing) as well as
+ // ordinary source-over strokes, including feathered selection boundaries.
+ function clip(before,after,alpha,offset,stride,w,h){
+   const old=new Uint32Array(before.buffer,before.byteOffset,w*h)
+   const dst=new Uint32Array(after.buffer,after.byteOffset,w*h)
+   for(let y=0,i=0;y<h;y++,offset+=stride)for(let x=0;x<w;x++,i++){
+     const m=alpha[offset+x]
+     if(m===255||old[i]===dst[i])continue
+     if(!m){dst[i]=old[i];continue}
+     const k=i*4,u=before[k+3]*(255-m),v=after[k+3]*m
+     if(!u&&!v){dst[i]=0;continue}
+     for(let j=0;j<3;j++)after[k+j]=(before[k+j]*u+after[k+j]*v)/(u+v)
+     after[k+3]=(u+v)/255
+   }
+ }
+ return {bounds,combine,relocate,scale,smooth,bucket,enclosed,dust,contour,magnet,clip}
+}
+
 // Keep the pad in the same asset as the library so 1.5 portable installations
 // can load the new UI through their existing, fixed update manifest.
 function createPaintPad(){
