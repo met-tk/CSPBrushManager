@@ -187,6 +187,7 @@ const paths={
  check:'m4 12 5 5L20 6',x:'M6 6l12 12M18 6 6 18',
  vectorNew:'M3 16Q4 4 16 3M2 15h4v4H2zm12-14h4v4h-4zm2 11v10m-5-5h10',
  toneDots:'M7 5a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M15 5a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M11 12a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M7 19a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M18 12v10m-5-5h10',
+ resizeBox:'M3 3h4v4H3zM17 3h4v4h-4zM3 17h4v4H3zM17 17h4v4h-4zM7 5h10M5 7v10M19 7v10M7 19h10M9 15l6-6m0 4V9h-4',
  lightSheet:'M4 8 12 3l8 5-8 5zM4 12l8 5 8-5M4 16l8 5 8-5',
  prevCel:'M5 5v14M18 5l-9 7 9 7z',nextCel:'M19 5v14M6 5l9 7-9 7z',
  flipVertical:'M2 12h20M6 8l10-6v6zm0 8 10 6v-6z',
@@ -4115,6 +4116,7 @@ function createPaintPad(){
    updateCloneMarker()
    redrawRules()
    positionLauncher()
+   if(deform)previewTransform()
  }
  function resetView(){view={x:0,y:0,zoom:1,angle:0};applyView()}
  function sheetPoint(x,y){
@@ -4795,6 +4797,7 @@ function createPaintPad(){
  }
  function selection(n){
    if(panel.hidden)return
+   if(deform&&applied!==key())finishTransform(false)
    if(editing&&applied!==key())finishType(true,false)
    if(applied!==key()&&firstRay){firstRay=null;redrawRules()}
    if(applied!==key()){dropObject();cancelDraft();cancelChain();if(record||gesture)finish()}
@@ -4809,6 +4812,7 @@ function createPaintPad(){
    if(panel.hidden)return
    const w=Math.max(1,Math.round(paper.clientWidth*scale)),h=Math.max(1,Math.round(paper.clientHeight*scale))
    if(canvas.width===w&&canvas.height===h)return
+   if(deform)finishTransform(false)
    cancelDraft();cancelChain();finish()
    const width=Math.max(w,sheet.width),height=Math.max(h,sheet.height)
    for(const l of layers)ensureSize(l,width,height)
@@ -4987,6 +4991,7 @@ function createPaintPad(){
    antFrame=requestAnimationFrame(tickAnts)
  }
  function refreshEdges(){
+   if(deform)return
    if(antFrame)cancelAnimationFrame(antFrame)
    antFrame=0;outlinePath=null;edge.hidden=true;launcher.hidden=true
    if(!marquee||panel.hidden)return
@@ -5033,7 +5038,7 @@ function createPaintPad(){
    return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]
  }
  function positionLauncher(){
-   launcher.hidden=!marquee||edge.hidden||!!record||!!chain||!!gesture||panel.hidden
+   launcher.hidden=!!deform||!marquee||edge.hidden||!!record||!!chain||!!gesture||panel.hidden
    if(launcher.hidden)return
    const [l,t,r,b]=projectedRect(),pw=paper.clientWidth,ph=paper.clientHeight
    const w=launcher.offsetWidth,h=launcher.offsetHeight
@@ -5048,7 +5053,8 @@ function createPaintPad(){
      btn('selExpand','扩大选区','paintExpandMask')+btn('selContract','缩小选区','paintShrinkMask')+sep+
      btn('trash','清除选区内  Delete','paintInside',false,'danger')+btn('selOutside','清除选区外  Shift Delete','paintOutside')+
      btn('selCut','剪切到新图层','paintCutLayer')+btn('copy','复制到新图层','paintCopyLayer')+
-     btn('transform','移动选区内容  Ctrl + 拖动','paintLink')+btn('bucket','前景色填充  Alt + Delete','paintFlood')
+     btn('transform','移动选区内容  Ctrl + 拖动','paintLink')+btn('resizeBox','缩放和旋转  Ctrl T','paintScaleRotate')+
+     btn('bucket','前景色填充  Alt + Delete','paintFlood')
    const grip=control('AreaGrip')
    launcher.onpointerdown=e=>e.stopPropagation()
    grip.onpointerdown=e=>{
@@ -5069,6 +5075,217 @@ function createPaintPad(){
      launchAt={x:launcher.offsetLeft+d[0],y:launcher.offsetTop+d[1]};positionLauncher()
    }
  }
+ // Scale/Rotate keeps the cutout, the residual layer and the original
+ // selection immutable. Every preview starts from those same pixels.
+ const transformBar=$('padTransform')
+ let deform=null
+ function alphaSurface(a,w,h){
+   const c=make(w,h),g=c.getContext('2d',{willReadFrequently:true}),im=g.createImageData(w,h)
+   for(let i=0;i<a.length;i++)im.data[i*4+3]=a[i]
+   g.putImageData(im,0,0);return c
+ }
+ function startTransform(){
+   if(deform||panel.hidden||editing||record||gesture)return
+   const w=canvas.width,h=canvas.height,mask=maskAt()
+   const only=!active.shown||active.locked||!visibleInk
+   const bounds=mask?area.bounds(mask,w,h):only?null:area.bounds(alphaOf(layerCtx()),w,h)
+   if(!bounds){showHud('当前没有可变换的内容',paper.clientWidth/2,12,true);return}
+   const [l,t,r,b]=bounds.map(x=>x/scale),x=(l+r)/2,y=(t+b)/2
+   const handles=[[l,t],[x,t],[r,t],[r,y],[r,b],[x,b],[l,b],[l,y]].map(([x,y])=>({x,y}))
+   const s=deform={l,t,r,b,handles,c:{x,y},m:new DOMMatrix(),only,boundary:only,keep:false,
+     split:!!mask,mask:mask?alphaSurface(mask,w,h):null,w,h}
+   if(!only){
+     if(!mask){
+       if(active.vector)s.vectors=active.objects
+       s.part=sheet
+     }else{
+       s.base=make(w,h);s.part=make(w,h)
+       for(const c of [s.base,s.part]){
+         const g=c.getContext('2d',{willReadFrequently:true})
+         g.drawImage(sheet,0,0)
+         g.globalCompositeOperation=c===s.base?'destination-out':'destination-in';g.drawImage(s.mask,0,0)
+       }
+     }
+     if(active.frame)s.clip=alphaSurface(maskAt(active.frame.mask),w,h)
+   }
+   if(antFrame)cancelAnimationFrame(antFrame)
+   antFrame=0;edge.hidden=launcher.hidden=cursor.hidden=true
+   paper.classList.add('transforming');transformBar.hidden=false
+   control('TransformMask').disabled=!!only||!mask
+   canvas.focus({preventScroll:true});previewTransform()
+ }
+ function drawTransformed(ctx,m,image){
+   ctx.save();ctx.setTransform(m.a,m.b,m.c,m.d,m.e*scale,m.f*scale)
+   ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0);ctx.restore()
+ }
+ function transformedVectors(s){
+   const {m}=s,ratio=Math.sqrt(Math.abs(m.a*m.d-m.b*m.c))
+   return s.vectors.map(o=>({...o,style:{...o.style,size:o.style.size*ratio},
+     points:o.points.map(p=>{
+       const {x,y}=m.transformPoint(p)
+       return {...p,x,y,w:p.w==null?undefined:p.w*ratio}
+     })}))
+ }
+ function transformPixels(s){
+   if(s.boundary||s.m.isIdentity){redraw();return}
+   onScreen.clearRect(0,0,s.w,s.h)
+   if(s.vectors){
+     onScreen.save();onScreen.scale(scale,scale);renderObjects(onScreen,transformedVectors(s));onScreen.restore()
+     return
+   }
+   if(s.base)onScreen.drawImage(s.base,0,0)
+   drawTransformed(onScreen,s.m,s.part)
+   if(s.clip){
+     onScreen.save();onScreen.globalCompositeOperation='destination-in';onScreen.drawImage(s.clip,0,0);onScreen.restore()
+   }
+ }
+ function previewTransform(){
+   const s=deform
+   if(!s)return
+   transformPixels(s)
+   const {m,c}=s,g=prepareGuide(),p=s.handles.map(q=>m.transformPoint(q)),u=1/view.zoom
+   const v=m.transformPoint(c)
+   if(outlinePath&&s.mask){
+     g.save();g.setTransform(m.a,m.b,m.c,m.d,m.e*scale,m.f*scale)
+     g.lineWidth=scale*u/Math.max(.01,Math.sqrt(Math.abs(m.a*m.d-m.b*m.c)))
+     g.strokeStyle='#252b39';g.stroke(outlinePath)
+     g.setLineDash([4*g.lineWidth,3*g.lineWidth]);g.strokeStyle='white';g.stroke(outlinePath);g.restore()
+   }
+   const box=pathFrom(p,true)
+   g.strokeStyle='#f4f8ffd9';g.lineWidth=3*u;g.stroke(box)
+   g.strokeStyle='#166bc2';g.lineWidth=1.2*u;g.stroke(box)
+   g.fillStyle='#fff'
+   for(const q of p){
+     g.fillRect(q.x-3*u,q.y-3*u,6*u,6*u);g.strokeRect(q.x-3*u,q.y-3*u,6*u,6*u)
+   }
+   g.beginPath();g.arc(v.x,v.y,5*u,0,Math.PI*2)
+   g.moveTo(v.x-8*u,v.y);g.lineTo(v.x+8*u,v.y);g.moveTo(v.x,v.y-8*u);g.lineTo(v.x,v.y+8*u)
+   g.lineWidth=3*u;g.strokeStyle='white';g.stroke()
+   g.lineWidth=1.3*u;g.strokeStyle='#166bc2';g.stroke()
+   pressed(control('TransformKeep'),s.keep)
+   pressed(control('TransformMask'),s.boundary)
+   const co=Math.cos(view.angle)*view.zoom,sn=Math.sin(view.angle)*view.zoom
+   const rect=geo.rect(p.map(a=>({x:view.x+a.x*co-a.y*sn,y:view.y+a.x*sn+a.y*co})))
+   const w=transformBar.offsetWidth,h=transformBar.offsetHeight,pw=paper.clientWidth,ph=paper.clientHeight
+   transformBar.style.left=clamp(rect.x-w/2,3,Math.max(3,pw-w-3))+'px'
+   transformBar.style.top=clamp(rect.b+h+14<ph?rect.b+10:rect.t>h+14?rect.t-h-10:ph-h-4,3,ph-h-3)+'px'
+ }
+ function finishTransform(accept){
+   const s=deform
+   if(!s)return
+   deform=null
+   if(s.drag&&canvas.hasPointerCapture(s.drag.id))canvas.releasePointerCapture(s.drag.id)
+   transformBar.hidden=true;paper.classList.remove('transforming');paper.style.removeProperty('--transform-cursor')
+   if(accept&&!s.m.isIdentity){
+     let painted=false
+     if(!s.boundary){
+       if(s.vectors)saveObjects(transformedVectors(s),active)
+       else painted=commitPreview([0,0,s.w,s.h],s.split,true)
+     }
+     if(s.mask){
+       const c=make(s.w,s.h),g=c.getContext('2d',{willReadFrequently:true})
+       drawTransformed(g,s.m,s.mask)
+       replaceMask(selectionFor(alphaOf(g)),!painted)
+     }
+   }
+   endGuide();refreshEdges();display()
+ }
+ function transformHit(s,p){
+   const idx=s.handles.findIndex(q=>geo.distance(p,s.m.transformPoint(q))*view.zoom<=7)
+   if(idx>=0)return idx
+   if(geo.distance(p,s.m.transformPoint(s.c))*view.zoom<=6)return 'pivot'
+   const q=s.m.inverse().transformPoint(p)
+   return q.x>=s.l&&q.x<=s.r&&q.y>=s.t&&q.y<=s.b?'move':'rotate'
+ }
+ function transformDown(e){
+   const s=deform
+   if(e.button!==0||s.drag)return
+   e.preventDefault();canvas.focus({preventScroll:true})
+   const p=clientToCanvas(e.clientX,e.clientY),kind=transformHit(s,p)
+   if(e.altKey&&typeof kind!=='number'){
+     s.c=s.m.inverse().transformPoint(p);previewTransform();return
+   }
+   s.drag={id:e.pointerId,m:s.m,c:s.c,p,kind,origin:s.m.transformPoint(s.c)}
+   try{canvas.setPointerCapture(e.pointerId)}catch{}
+ }
+ function transformMove(e){
+   const s=deform,d=s.drag,p=clientToCanvas(e.clientX,e.clientY)
+   if(!d){
+     const k=transformHit(s,p)
+     const name=typeof k==='number'?['nwse-resize','ns-resize','nesw-resize','ew-resize'][k%4]:
+       k==='move'?'move':k==='rotate'?'alias':'crosshair'
+     paper.style.setProperty('--transform-cursor',name);return
+   }
+   if(e.pointerId!==d.id)return
+   const {m,c,kind,origin}=d
+   let dx=p.x-d.p.x,dy=p.y-d.p.y
+   if(kind==='move'||kind==='pivot'){
+     if(e.shiftKey){
+       const a=Math.round(Math.atan2(dy,dx)*4/Math.PI)*Math.PI/4,len=Math.hypot(dx,dy)
+       dx=Math.cos(a)*len;dy=Math.sin(a)*len
+     }
+     dx=Math.round(dx*scale)/scale;dy=Math.round(dy*scale)/scale
+     if(kind==='move')s.m=new DOMMatrix().translate(dx,dy).multiply(m)
+     else s.c=m.inverse().transformPoint(geo.move(origin,dx,dy))
+   }else if(kind==='rotate'){
+     const angle=p=>Math.atan2(p.y-origin.y,p.x-origin.x)
+     let delta=(angle(p)-angle(d.p))*180/Math.PI
+     if(e.shiftKey)delta=Math.round(delta/45)*45
+     s.m=new DOMMatrix().translate(origin.x,origin.y).rotate(delta).translate(-origin.x,-origin.y).multiply(m)
+   }else{
+     const a=e.altKey?c:s.handles[(kind+4)%8],b=s.handles[kind]
+     const local=m.inverse(),to=local.transformPoint(p),from=local.transformPoint(d.p)
+     const x=kind===1||kind===5?0:b.x-a.x,y=kind===3||kind===7?0:b.y-a.y
+     const k=r=>Math.sign(r||1)*clamp(Math.abs(r),.001,100)
+     let sx=x?k(1+(to.x-from.x)/x):1,sy=y?k(1+(to.y-from.y)/y):1
+     if(e.shiftKey||s.keep){
+       const uniform=x&&y?k((x*x*sx+y*y*sy)/(x*x+y*y)):x?sx:sy
+       sx=sy=uniform
+     }
+     s.m=m.translate(a.x,a.y).scale(sx,sy).translate(-a.x,-a.y)
+   }
+   previewTransform()
+ }
+ function transformUp(e){
+   const s=deform,d=s?.drag
+   if(!d||e&&d.id!==e.pointerId)return false
+   if(e?.type==='pointerup')transformMove(e)
+   else{s.m=d.m;s.c=d.c;previewTransform()}
+   s.drag=null
+   if(canvas.hasPointerCapture(d.id))canvas.releasePointerCapture(d.id)
+   return true
+ }
+ function transformAction(act){
+   const s=deform
+   if(!s)return
+   const a=s.m.transformPoint(s.c)
+   switch(act){
+     case 'paintTransformKeep':s.keep=!s.keep;break
+     case 'paintTransformMask':if(!s.only&&s.mask)s.boundary=!s.boundary;break
+     case 'paintTransformReset':s.m=new DOMMatrix();s.c={x:(s.l+s.r)/2,y:(s.t+s.b)/2};break
+     case 'paintTransformFlipX':case 'paintTransformFlipY':
+       s.m=new DOMMatrix().translate(a.x,a.y).scale(act.endsWith('X')?-1:1,act.endsWith('Y')?-1:1)
+         .translate(-a.x,-a.y).multiply(s.m);break
+     case 'paintTransformApply':case 'paintTransformCancel':
+       finishTransform(act==='paintTransformApply');canvas.focus({preventScroll:true});return
+   }
+   previewTransform()
+ }
+ function transformKey(e,k,ctrl){
+   if(!deform||!padActive(e.target))return false
+   if(k==='tab'||k==='shift'||k==='alt'||k==='control')return true
+   if((k==='enter'||k===' ')&&transformBar.contains(e.target))return true
+   if(k==='escape'||ctrl&&k==='z')transformAction('paintTransformCancel')
+   else if(k==='enter')transformAction('paintTransformApply')
+   else if(k===' ')spaceDown=true
+   else if(!deform.drag&&k.startsWith('arrow')){
+     const d=(e.shiftKey?10:1)/scale
+     const dx=k==='arrowright'?d:k==='arrowleft'?-d:0,dy=k==='arrowdown'?d:k==='arrowup'?-d:0
+     deform.m=new DOMMatrix().translate(dx,dy).multiply(deform.m);previewTransform()
+   }
+   e.preventDefault();return true
+ }
+
  function newMask(a,mode=0){
    const w=Math.max(canvas.width,marquee?.w||0),h=Math.max(canvas.height,marquee?.h||0)
    const result=area.combine(maskAt(marquee,w,h),area.relocate(a,canvas.width,canvas.height,w,h),mode)
@@ -6054,14 +6271,15 @@ function createPaintPad(){
  }
 
  function begin(e){
-   if(e.pointerType==='touch'){e.preventDefault();lightTouchDown(e);return}
+   if(e.pointerType==='touch'){e.preventDefault();if(!deform)lightTouchDown(e);return}
    if(typeBox.contains(e.target))return
-   if(launcher.contains(e.target))return
+   if(transformBar.contains(e.target)||launcher.contains(e.target))return
    if(chain&&e.button===2){e.preventDefault();chainBack();return}
    if(pop.matches?.(':popover-open'))pop.hidePopover()
    const rubber=e.pointerType==='pen'&&(e.button===5||!!(e.buttons&32))
    const mid=e.button===1
    if(record||gesture||placement||loading||(!mid&&e.button!==0&&!rubber))return
+   if(deform&&!mid&&!spaceDown)return transformDown(e)
    e.preventDefault();hideTip();sizePaper()
    canvas.focus({preventScroll:true})
 
@@ -6227,6 +6445,7 @@ function createPaintPad(){
  }
  function move(e){
    if(e.pointerType==='touch')return lightTouchMove(e)
+   if(deform&&!gesture&&!transformBar.contains(e.target))return transformMove(e)
    if(launcherDrag||launcher.contains(e.target)&&!record&&!gesture)return
    if(ctrlDown!==e.ctrlKey||altDown!==e.altKey){
      ctrlDown=e.ctrlKey;altDown=e.altKey;updatePaperCursorMode()
@@ -6328,6 +6547,7 @@ function createPaintPad(){
    positionCursor(e)
  }
  function finish(e){
+   if(transformUp(e))return
    if(endLightTouch(e))return
    if(e&&chainUp(e))return
    if(gesture&&(!e||e.pointerId===gesture.id)){
@@ -6418,6 +6638,11 @@ function createPaintPad(){
    handle.onlostpointercapture=()=>{placement=null}
  }
  function action(act,el){
+   if(act.startsWith('paintTransform')){transformAction(act);return}
+   if(deform&&!['paintViewReset','paintPressure'].includes(act)){
+     finishTransform(false)
+     if(act==='paintUndo'||act==='paintRedo')return
+   }
    if(act==='paintTypeDone'||act==='paintTypeCancel'){finishType(act==='paintTypeDone');return}
    if(firstRay&&act==='paintUndo'){removeRule();return}
    if(editing)finishType(true,false)
@@ -6426,6 +6651,7 @@ function createPaintPad(){
    if(chain){cancelChain();if(act==='paintUndo')return}
    if(curveDraft){cancelDraft();if(act==='paintUndo')return}
    if(record||gesture)finish()
+   if(act==='paintScaleRotate'){startTransform();return}
    if(act==='paint'||act==='paintClose'){
      if(!panel.hidden){
        if(pop.matches?.(':popover-open'))pop.hidePopover()
@@ -6550,6 +6776,7 @@ function createPaintPad(){
    const k=e.key.toLowerCase(),ctrl=e.ctrlKey||e.metaKey
    if(ctrl&&k==='p'){e.preventDefault();if(!e.repeat)action('paint');return true}
    if(panel.hidden)return false
+   if(transformKey(e,k,ctrl))return true
    if(k==='escape'&&layerBox.matches(':popover-open')){e.preventDefault();layerBox.hidePopover();return true}
    if(k==='escape'&&launcherDrag){e.preventDefault();launcherDrag=null;launchAt=null;positionLauncher();return true}
    if(k==='escape'&&(chain||record?.region||record?.moveArea||record?.art)){
@@ -6585,6 +6812,7 @@ function createPaintPad(){
    else if(!ctrl&&!e.altKey&&cels.length>1&&['pageup','pagedown'].includes(k))action(k==='pageup'?'paintPrevCel':'paintNextCel')
    else if(tool()==='ruler'&&!marquee&&['delete','backspace'].includes(k))removeRule()
    else if(tool()==='moveGrid'&&!marquee&&['delete','backspace'].includes(k)){recordGuides(rules,null);snapGrid=false}
+   else if(ctrl&&k==='t')action('paintScaleRotate')
    else if(ctrl&&k==='a')action('paintSelectAll')
    else if(ctrl&&k==='d')action(e.shiftKey?'paintReselect':'paintDeselect')
    else if(e.shiftKey&&(k==='i'||k==='f7'))action('paintInvert')
@@ -6642,6 +6870,12 @@ function createPaintPad(){
  control('Rulers').hidden=true
  control('Layers').setAttribute('popovertarget','padLayers')
  makeLauncher()
+ transformBar.innerHTML=btn('lock','保持宽高比  Shift','paintTransformKeep')+
+   btn('marquee','只变换选区边界','paintTransformMask')+sep+
+   btn('symLine','水平翻转','paintTransformFlipX')+btn('flipVertical','垂直翻转','paintTransformFlipY')+
+   btn('restore','复位变换','paintTransformReset')+sep+
+   btn('check','确定变换  Enter','paintTransformApply')+btn('x','取消变换  Esc','paintTransformCancel')
+ transformBar.onpointerdown=e=>e.stopPropagation()
  $('paintInks').innerHTML=
   btn('pad','选取颜色','paintSwatch')+
   btn('eyedrop','吸管取色','paintPick')+
@@ -6718,6 +6952,7 @@ function createPaintPad(){
  for(const type of ['pointerup','pointercancel','lostpointercapture'])paper.addEventListener(type,finish)
  paper.onpointerleave=()=>{if(!gesture)cursor.hidden=true}
  paper.ondblclick=e=>{
+   if(deform&&!transformBar.contains(e.target)){e.preventDefault();transformAction('paintTransformApply');return}
    if(tool()==='rotate'&&brush.rotateDoubleClick!==0&&brush.rotateDoubleClick!==false){
      e.preventDefault();rotateView(0)
    }

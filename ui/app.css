@@ -369,12 +369,17 @@ body.busy,body.busy *{cursor:progress!important}
  border-radius:2px;border:1px solid #202124}
 #padLayers .layerLine.active .layerPick canvas{border-color:var(--blue)}
 #padLayers .layerRow{justify-content:space-between;gap:2px;border-top:1px solid var(--line);padding-top:5px;margin-top:4px}
-#areaLauncher{position:absolute;z-index:2;width:max-content;max-width:100%;gap:1px;padding:3px;
+#areaLauncher,#padTransform{position:absolute;z-index:2;width:max-content;max-width:100%;gap:1px;padding:3px;
  border:1px solid #52555b;background:#2d2e32f5;box-shadow:0 2px 7px #0005;border-radius:5px}
 #areaLauncher .sep{margin:0 2px}
 #paintPanel #areaLauncher button{width:24px;height:24px}
 #paintPanel #areaLauncher button svg{width:15px;height:15px}
 #areaLauncher [data-act=paintAreaGrip]{cursor:move;touch-action:none;color:var(--dim)}
+#padTransform .sep{margin:0 3px}
+#padTransform [data-act=paintTransformApply]{color:#91d5ac}
+#padTransform button:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+#paintPaper.transforming:not(.panning) #paintCanvas{cursor:var(--transform-cursor,move)}
+#paintPaper.transforming #penCursor,#paintPaper.transforming #cloneMarker{display:none}
 #paintStage>canvas:not(#paintCanvas){pointer-events:none;position:absolute;inset:0;width:100%;height:100%}
 #paintPaper.moving #paintCanvas{cursor:move}
 #paintPaper.typing #paintCanvas{cursor:text}
@@ -457,7 +462,7 @@ body.busy,body.busy *{cursor:progress!important}
  #paintKind{font-size:10px}
 }
 @container (max-width:356px){
- #paintPanel #areaLauncher button{width:21px}
+#paintPanel #areaLauncher button{width:20px}
  #areaLauncher .sep{display:none}
  #paintPanel :is(#paintEdit,#paintInks) button{width:21px}
  #paintInks button[data-act="paintSwatch"]{width:22px}
