@@ -272,8 +272,128 @@ def run(page):
         box = canvas.bounding_box()
         assert box["x"] >= -1 and box["x"] + box["width"] <= width + 1, (width, box)
     assert not errors, errors
+    # Reset viewport and exercise new CSP shortcuts, color picker, eyedropper, and perceptual mixing.
+    page.set_viewport_size(dict(width=1320, height=820))
+    frame()
+    clear()
+    page.locator("#rbrush").click()
+    expect(size).to_have_value("40")
+
+    # 1. Ctrl+Alt + drag dynamically resizes brush without leaving ink.
+    box = canvas.bounding_box()
+    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(cx, cy)
+    page.keyboard.down("Control")
+    page.keyboard.down("Alt")
+    page.mouse.down()
+    page.mouse.move(cx + 60, cy, steps=5)
+    page.mouse.up()
+    page.keyboard.up("Alt")
+    page.keyboard.up("Control")
+    frame()
+    resized = float(size.input_value())
+    assert resized > 55, ("Ctrl+Alt drag did not increase size", resized)
+    assert ink_width() == 0, "Ctrl+Alt resize should not leave ink"
+
+    # 2. Color popover, preset swatch, perceptual Blue+Yellow -> Green mixing, and Alt eyedropper.
+    def pixel_at(fx, fy):
+        return canvas.evaluate("""(c, [fx, fy]) => {
+            const x = Math.min(c.width - 1, Math.max(0, Math.floor(c.width * fx)))
+            const y = Math.min(c.height - 1, Math.max(0, Math.floor(c.height * fy)))
+            return Array.from(c.getContext("2d").getImageData(x, y, 1, 1).data)
+        }""", [fx, fy])
+
+    sizes_target = 36
+    size.fill(str(sizes_target))
+    size.dispatch_event("input")
+    button("Swatch").click()
+    expect(page.locator("#paintColorPop")).to_be_visible()
+    page.locator('#paintPresets button[data-color="#2663d8"]').click()
+    expect(page.locator("#paintColor")).to_have_value("#2663d8")
+    # Paint a blue stroke across the center.
+    page.mouse.move(box["x"] + box["width"] * .3, cy)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * .7, cy, steps=10)
+    page.mouse.up()
+    frame()
+    blue_px = pixel_at(.5, .5)
+    assert blue_px[2] > 170 and blue_px[3] > 200, ("Expected blue stroke", blue_px)
+
+    # Moving the pointer outside the pad must keep pixels intact and transparent outside strokes (no blackout).
+    page.mouse.move(10, 10)
+    frame()
+    assert pixel_at(.5, .5) == blue_px, "Leaving pad altered painted pixels"
+    assert pixel_at(.05, .05)[3] == 0, "Leaving pad darkened transparent area"
+
+    # Enable color mixing (M) and paint yellow over the blue center -> perceptual green!
+    canvas.focus()
+    page.keyboard.press("m")
+    expect(button("Mix")).to_have_attribute("aria-pressed", "true")
+    button("Swatch").click()
+    page.locator('#paintPresets button[data-color="#f2cc2e"]').click()
+    page.mouse.move(cx, box["y"] + box["height"] * .25)
+    page.mouse.down()
+    page.mouse.move(cx, box["y"] + box["height"] * .75, steps=10)
+    page.mouse.up()
+    frame()
+    mixed_px = pixel_at(.5, .5)
+    assert mixed_px[1] > mixed_px[0] + 15 and mixed_px[1] > mixed_px[2] + 15 and mixed_px[3] > 200, (
+        "Expected perceptual green from blue + yellow mixing", mixed_px)
+
+    # Alt + click picks the mixed green color directly from the canvas.
+    page.keyboard.down("Alt")
+    page.mouse.click(cx, cy)
+    page.keyboard.up("Alt")
+    frame()
+    picked_hex = page.locator("#paintColor").input_value()
+    pr, pg, pb = int(picked_hex[1:3], 16), int(picked_hex[3:5], 16), int(picked_hex[5:7], 16)
+    assert pg > pr + 10 and pg > pb + 10, ("Alt eyedropper did not pick mixed green", picked_hex)
+
+    # X swaps foreground/background; C toggles transparent brush erase; Delete clears (undoable).
+    canvas.focus()
+    page.keyboard.press("x")
+    assert page.locator("#paintColor").input_value() != picked_hex
+    page.keyboard.press("x")
+    assert page.locator("#paintColor").input_value() == picked_hex
+    page.keyboard.press("c")
+    page.mouse.move(box["x"] + box["width"] * .3, cy)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] * .7, cy, steps=10)
+    page.mouse.up()
+    frame()
+    assert pixel_at(.5, .5)[3] < 30, "C transparent ink did not erase with brush tip"
+    page.keyboard.press("Control+z")
+    frame()
+    assert pixel_at(.5, .5)[3] > 200
+
+    # Space+drag pans, Ctrl+wheel zooms, and Ctrl+0 resets view transform.
+    page.keyboard.down(" ")
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.mouse.move(cx + 40, cy + 20, steps=4)
+    page.mouse.up()
+    page.keyboard.up(" ")
+    frame()
+    assert page.locator("#paintStage").evaluate("e => e.style.transform.includes('translate')")
+    page.keyboard.press("Control+0")
+    frame()
+    assert page.locator("#paintStage").evaluate("e => e.style.transform === ''")
+
+    # Delete clears canvas and Ctrl+Z restores it.
+    page.keyboard.press("Delete")
+    frame()
+    assert ink_width() == 0
+    page.keyboard.press("Control+z")
+    frame()
+    assert ink_width() > 0
+
+    # Every button on the whole page (including color popover) must remain icon-only with aria-label and data-tip.
+    assert page.locator("button").evaluate_all("""bs => bs.every(b =>
+        !b.textContent.trim() && b.ariaLabel && b.dataset.tip && b.querySelector("svg,img"))""")
+    assert not errors, errors
     print("PASS isolated pen pressure, CSP mapping and live changes, rendered width, palm rejection, "
-          "mouse, eraser, keyboard history, brush switching, pad retention and responsive layout")
+          "mouse, eraser, keyboard history, brush switching, pad retention, responsive layout, "
+          "Ctrl+Alt resize, color popover, perceptual mixing, Alt eyedropper, transparent ink, pan/zoom and no blackout")
 
 
 if __name__ == "__main__":

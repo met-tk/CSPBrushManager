@@ -327,12 +327,16 @@ def paint_settings(params, uid):
         'thickness': 'BrushThickness', 'spacing': 'BrushInterval',
         'texture': 'TextureDensity', 'spraySize': 'BrushSpraySize',
         'sprayDensity': 'BrushSprayDensity',
+        'mixAmount': 'BrushMixColor', 'mixDensity': 'BrushMixAlpha',
     }
     pressure = {name: pressure_curve(v.get(key + 'Effector')) for name, key in curves.items()}
+    mix = bool(v.get('BrushUseWaterColor'))
     if not spray:
         pressure['spraySize'] = pressure['sprayDensity'] = None
     if not textures:
         pressure['texture'] = None
+    if not mix:
+        pressure['mixAmount'] = pressure['mixDensity'] = None
     return dict(
         size=size('BrushSize', 1), opacity=number('Opacity', 100) / 100,
         flow=number('BrushFlow', 100) / 100, hardness=number('BrushHardness', 100) / 100,
@@ -350,6 +354,13 @@ def paint_settings(params, uid):
         pixel=item['NodeInputOp'] == 14, spray=spray, spraySize=size('BrushSpraySize', 1),
         sprayDensity=number('BrushSprayDensity', 1, 1, 100),
         ribbon=bool(v.get('BrushRibbon')), dual=bool(v.get('UseDualBrush')),
+        mix=mix, mixMode=int(number('BrushWaterColor', 0, 0, 2)),
+        mixAmount=number('BrushMixColor', 70) / 100,
+        mixDensity=number('BrushMixAlpha', 70) / 100,
+        mixStretch=number('BrushMixColorExtension', 35) / 100,
+        mixBlur=number('BrushBlur', 0, 0, 200),
+        mixPerceptual=int(number('BrushColorMixingMode', 0, 0, 1)) == 1,
+        mixLinearity=int(number('BrushLMSLinearity', 0, 0, 4)),
         pressure=pressure,
     )
 

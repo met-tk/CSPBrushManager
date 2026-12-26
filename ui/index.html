@@ -6,10 +6,11 @@
 <script defer src="app.js"></script></head>
 <body class="tiles">
 <header>
-  <div class="brand"><img src="mark.svg" alt="" width="29" height="29"><b>CSP 笔刷管理器</b></div>
+  <div class="brand"><img src="mark.svg" alt="" width="24" height="24"><b>CSP 笔刷管理器</b></div>
   <div id="sync"><i></i><span>读取工具库</span></div>
   <label class="search"><span data-i="search"></span><input id="query" type="search" aria-label="全库搜索" placeholder="搜索笔刷、分组或笔尖" autocomplete="off"><kbd>Ctrl F</kbd></label>
   <div id="bar" class="tools"></div>
+  <div id="winControls" class="tools" hidden></div>
 </header>
 <main>
   <nav id="rail" aria-label="工具"></nav>
@@ -41,16 +42,19 @@
     <div id="paintGrip"><span data-i="grip"></span><span data-i="pad"></span><strong id="paintName"></strong></div>
     <div class="tools" id="paintWindow"></div>
   </div>
-  <div id="paintBar">
+  <div id="paintBar" role="toolbar" aria-label="试画工具">
     <div class="tools" id="paintInks"></div>
-    <label class="inkPicker" data-tip="选择试画颜色"><input id="paintColor" type="color" aria-label="试画颜色" value="#252932"></label>
-    <input id="paintSize" type="range" min="0.5" max="300" step="0.1" value="16" aria-label="试画笔径" data-tip="调整试画笔径" data-key="[ ]">
+    <input id="paintColor" type="color" aria-label="试画颜色" value="#252932" hidden>
+    <input id="paintSize" type="range" min="0.5" max="300" step="0.1" value="16" aria-label="试画笔径" data-tip="调整试画笔径" data-key="Ctrl+Alt 拖拽 / [ ]">
     <output for="paintSize" id="paintSizeValue"></output>
     <div class="tools" id="paintEdit"></div>
   </div>
   <div id="paintPaper">
-    <canvas id="paintCanvas" tabindex="0" aria-label="试画区域，支持压感笔和鼠标"></canvas>
+    <div id="paintStage">
+      <canvas id="paintCanvas" tabindex="0" aria-label="试画区域，支持压感笔和鼠标"></canvas>
+    </div>
     <span id="penCursor" hidden></span>
+    <output id="penHud" hidden></output>
   </div>
   <div id="paintFoot">
     <div id="paintModes" class="tools"></div>
@@ -63,6 +67,23 @@
     <span id="paintResize" data-i="resize"></span>
   </div>
 </section>
+<div id="paintColorPop" popover="auto" aria-label="选色板">
+  <div id="paintSvBox">
+    <canvas id="paintSv" width="192" height="122"></canvas>
+    <span id="paintSvPin"></span>
+  </div>
+  <div id="paintHueBox">
+    <canvas id="paintHue" width="192" height="14"></canvas>
+    <span id="paintHuePin"></span>
+  </div>
+  <div id="paintPopRow">
+    <div id="paintPresets" class="tools"></div>
+  </div>
+  <div id="paintPopBottom">
+    <div id="paintPopTools" class="tools"></div>
+    <input id="paintHex" type="text" aria-label="颜色色值" maxlength="7" spellcheck="false" autocomplete="off">
+  </div>
+</div>
 <div id="toast" role="status" hidden></div>
 <dialog id="dialog" aria-labelledby="title"><div class="dialogtop"><b id="title"></b><div id="close"></div></div>
 <div id="content"></div><div id="dialogbuttons"></div></dialog>

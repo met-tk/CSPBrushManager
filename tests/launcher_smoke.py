@@ -273,6 +273,9 @@ class Session:
                               else "loopback" if "127.0.0.1" in title.value else "other")
                     found.append((image.name,cls.value,status,bool(u.GetPropW(hwnd,self.key))))
                     return True
+                if image.name.lower() == self.exe.name.lower() and TITLE in title.value:
+                    found.append((hwnd, pid.value, image))
+                    return True
                 if image.name.lower() not in ("msedge.exe", "chrome.exe"):
                     return True
                 if cls.value == "Chrome_WidgetWin_1" and TITLE in title.value:
@@ -303,7 +306,7 @@ class Session:
             if found:
                 break
             state = self.windows(diagnostics=True)
-            if any(row[0] == self.exe.name and row[1].startswith("WindowsForms10.") for row in state):
+            if any(row[0] == self.exe.name and row[1].startswith("WindowsForms10.") and row[2] == "ready" and not row[3] for row in state):
                 dumps = {p.name: len(list(p.glob("Crashpad/**/*.dmp")))
                          for p in self.exe.parent.glob(".browser*")}
                 raise RuntimeError(f"Launcher error on private desktop. Browser diagnostic dump counts {dumps}")
