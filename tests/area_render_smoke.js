@@ -30,6 +30,17 @@ for(let y=5;y<15;y++)limit.fill(255,at(img,6,y),at(img,9,y))
 assert.equal(count(bucket(img,8,9,{},limit)),30)
 assert.equal(count(bucket(img,5,9,{},limit)),0)
 assert.deepEqual(img.data,unchanged)
+// A gesture may add islands of the original color only. Motion inside
+// visited pixels and over an outline should reuse the computed coverage.
+const drag={},seeds=[at(img,6,5)]
+const tap=area.bucket(img,seeds,base,1,null,drag)
+seeds.push(at(img,7,5),at(img,4,5))
+assert.equal(area.bucket(img,seeds,base,1,null,drag),tap)
+seeds.push(at(img,1,5))
+const more=area.bucket(img,seeds,base,1,null,drag)
+assert.notEqual(more,tap)
+assert.deepEqual(more,bucket(img,1,5,{connected:false}))
+assert.equal(count(tap),13*11)
 for(const gap of [1,2,3,4]){
  const hole=image()
  box(hole,4,4,18,16)

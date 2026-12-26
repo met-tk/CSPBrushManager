@@ -42,6 +42,8 @@ def run(page, *, diagnostics=None):
     add("snap", "magneticSelect", lasso=dict(magnet=True, multiple=True, radius=12))
     add("paint", "lassoFill")
     add("bucket", "fill", fill=dict(connected=True, margin=0, antiAlias=False))
+    add("overfill", "fill", fill=dict(connected=True, margin=0, close=True, gap=5,
+        expand=True, scaling=2, amount=8, antiAlias=True, narrow=True))
     add("all", "fill", fill=dict(connected=False, margin=0, antiAlias=False))
     add("ref", "fill", fill=dict(connected=True, margin=1, antiAlias=False),
         reference=dict(multiple=True, layers=1, excludePaper=True))
@@ -55,6 +57,7 @@ def run(page, *, diagnostics=None):
     add("contour", "contourFill", contour=dict(black=0, clear=0, curve=[[0, 0], [1, 1]]))
     add("gradient", "gradient", gradient=dict(shape=0, repeat=0, stops=[
         dict(pos=0, rgb=[7, 80, 161], ref=0, alpha=1), dict(pos=1, rgb=[213, 50, 36], ref=0, alpha=1)]))
+    add("gradLayer", "gradient", gradient=dict(params["gradient"]["gradient"], makeLayer=True))
     add("liquid", "liquify", size=100, liquifyMode=0, liquifyStrength=1, liquifyDensity=.7)
     add("move", "moveLayer", move=dict(copy=False))
     add("layer", "selectLayer")
@@ -289,19 +292,23 @@ def run(page, *, diagnostics=None):
     stroke((.12,.15),(.4,.68))
     stroke((.50,.15),(.78,.68))
     boxes=snap()
+    # Compare the rendered line to its actual pre-fill color. At fractional
+    # offsets, tinted stamp resampling may round the swatch by one channel.
+    lines={(x,y):pixel(x,y) for x,y in ((.12,.31),(.4,.31),(.4,.35),(.5,.4))}
+    assert all(max(abs(a-c) for a,c in zip(rgba,b))<=2 for rgba in lines.values())
     tool("bucket")
     pick_color(red)
     stroke((.25,.31))
     assert pixel(.25,.31)==r and pixel(.6,.31)[3]==pixel(.83,.31)[3]==0
-    assert pixel(.12,.31)==b
+    assert pixel(.12,.31)==lines[.12,.31]
     undo()
     assert snap()==boxes
     stroke((.26,.33),(.62,.33))
-    assert pixel(.26,.31)==r and pixel(.62,.31)==r and pixel(.4,.31)==b
+    assert pixel(.26,.31)==r and pixel(.62,.31)==r and pixel(.4,.31)==lines[.4,.31]
     undo()
     tool("all")
     stroke((.26,.33))
-    assert pixel(.26,.31)==pixel(.62,.31)==pixel(.83,.31)==r and pixel(.4,.31)==b
+    assert pixel(.26,.31)==pixel(.62,.31)==pixel(.83,.31)==r and pixel(.4,.31)==lines[.4,.31]
     undo()
     tool("enclose")
     stroke((.05,.09),(.6,.09),(.60,.8),(.05,.8))
@@ -314,7 +321,7 @@ def run(page, *, diagnostics=None):
     expect(edges).to_be_visible()
     tool("gradient")
     stroke((.05,.3),(.77,.3))
-    assert pixel(.24,.35)[3]==255 and pixel(.62,.35)[3]==0 and pixel(.4,.35)==b
+    assert pixel(.24,.35)[3]==255 and pixel(.62,.35)[3]==0 and pixel(.4,.35)==lines[.4,.35]
     undo()
     assert snap()==boxes
     tool("paint")
@@ -325,7 +332,7 @@ def run(page, *, diagnostics=None):
     tool("shrink")
     stroke((.05,.09),(.6,.09),(.60,.8),(.05,.8))
     press("Alt+Delete")
-    assert pixel(.12,.41)==r and pixel(.25,.4)[3]==0 and pixel(.5,.4)==b
+    assert pixel(.12,.41)==r and pixel(.25,.4)[3]==0 and pixel(.5,.4)==lines[.5,.4]
     undo()
     press("Control+d")
     tool("bucket")
@@ -356,6 +363,28 @@ def run(page, *, diagnostics=None):
     pick_color(blue)
     stroke((.21,.22),(.58,.66))
     lineart=snap()
+    contour={y:pixel(.21,y) for y in (.34,.4,.5)}
+    tool("overfill")
+    pick_color(red)
+    stroke((.3,.5),(.35,.5))
+    assert pixel(.3,.5)==r and pixel(.21,.5)==contour[.5] and pixel(.16,.5)[3]==0
+    undo()
+    assert snap()==lineart
+    tool("rect")
+    stroke((.33,.28),(.69,.5))
+    tool("gradLayer")
+    stroke((.32,.4),(.68,.4))
+    assert count_layer()==2 and pixel(.38,.4)[3]==255 and not pixel(.72,.4)[3]
+    assert pixel(.21,.4,page.locator("#paintBelow"))==contour[.4]
+    gradient=snap()
+    undo()
+    assert count_layer()==1 and snap()==lineart
+    press("Control+y")
+    assert count_layer()==2 and snap()==gradient
+    undo()
+    press("Control+d")
+    assert count_layer()==1 and snap()==lineart
+    print("PASS darkest-pixel fill, clipped gradient layer and one-step structural undo",flush=True)
     layers_open()
     button("Reference0").click()
     button("UnderLayer").click()
@@ -366,7 +395,7 @@ def run(page, *, diagnostics=None):
     pick_color(red)
     stroke((.36,.34))
     assert pixel(.36,.34)==r and pixel(.75,.34)[3]==0
-    assert pixel(.21,.34,page.locator("#paintAbove"))==b, "Line art was altered"
+    assert pixel(.21,.34,page.locator("#paintAbove"))==contour[.34], "Line art was altered"
     undo()
     assert blank()
     stroke((.36,.34),keys=["Shift"])
@@ -555,6 +584,12 @@ def run(page, *, diagnostics=None):
     clear()
     print("PASS selection limits for mixing, liquify, clone and bucket, cancel and panel retention",flush=True)
 
+    tool("pen")
+    for key,uid in (("m","rect"),("m","lasso"),("w","auto"),("g","bucket"),("g","gradient"),("k","move"),("b","pen")):
+        press(key)
+        expect(page.locator("#paintName")).to_have_text(f"QA_{uid}_")
+        expect(canvas).not_to_have_attribute("aria-busy", "true")
+    print("PASS pad-local selection, wand, fill, gradient and layer shortcuts",flush=True)
 
     assert not errors and not writes, (errors, writes)
     print("PASS no library writes and no page errors",flush=True)
@@ -571,7 +606,8 @@ def main():
             browser=pw.chromium.launch(channel="msedge",headless=True,
                 args=["--disable-background-networking","--no-first-run"])
             try:
-                page=browser.new_page(viewport=dict(width=1440,height=920), device_scale_factor=1.25, service_workers="block")
+                page=browser.new_page(viewport=dict(width=1440,height=920),
+                    device_scale_factor=float(os.environ.get("CSP_PAD_SCALE","1.25")), service_workers="block")
                 run(page, diagnostics=qa if os.environ.get("CSP_PAD_SCREENSHOTS") else None)
             finally:
                 browser.close()

@@ -1954,6 +1954,7 @@ function createAreaEngine(){
    return stops.includes(1)?stops:null
  }
  function connected(open,w,h,seeds,settings,ratio){
+   if(!open.includes(0))return open
    const gap=settings.close?Math.round(settings.gap*ratio):0
    if(!gap)return flood(open,w,h,seeds)
    const stop=necks(open,w,h,gap)
@@ -1972,7 +1973,7 @@ function createAreaEngine(){
      if(i>=w)fn(i-w)
      if(i+w<open.length)fn(i+w)
    }
-   const q=new Int32Array(open.length)
+   const q=extra||settings.narrow?new Int32Array(open.length):null
    if(extra){
      let head=0,tail=0
      for(const i of extra){q[tail++]=i;stop[i]=2}
@@ -2001,36 +2002,60 @@ function createAreaEngine(){
      stop[j]=3;hit[j]=value;q[tail++]=j
    }
    let value=0
-   for(let i=0;i<open.length;i++)if(open[i]&&(!stop[i]||stop[i]===2)){
-     value=hit[i]
-     visit(i,extend)
+   for(let i=0;i<open.length;i++)if(stop[i]===1){
+     // Only the blocked runs can receive a wave. Checking them directly
+     // avoids four callbacks per background pixel on a large blank page.
+     const x=i%w
+     let seed=-1
+     if(i>=w&&open[i-w]&&stop[i-w]%2===0)seed=i-w
+     else if(x&&open[i-1]&&stop[i-1]%2===0)seed=i-1
+     else if(x+1<w&&open[i+1]&&stop[i+1]%2===0)seed=i+1
+     else if(i+w<open.length&&open[i+w]&&stop[i+w]%2===0)seed=i+w
+     if(seed>=0){value=hit[seed];extend(i)}
    }
    while(head<tail){const i=q[head++];value=hit[i];visit(i,extend)}
    return hit
  }
  function scaled(mask,image,settings,ratio){
    const {width:w,height:h}=image
+   if(!mask.includes(255)||!mask.includes(0))return mask
    const out=settings.expand?scale(mask,w,h,settings.amount*ratio,settings.scaling,image):mask
    return settings.antiAlias?smooth(out,w,h):out
  }
- function bucket(image,seeds,settings,ratio=1,limit=null){
+ // A drag keeps the original image, tolerance and selection. Crossing an
+ // outline should only add a seed after it reaches another compatible island.
+ function bucket(image,seeds,settings,ratio=1,limit=null,gesture=null){
    const {width:w,height:h,data:p}=image
-   const open=new Uint8Array(w*h),s=seeds[0]
-   if(s==null||s<0||s>=open.length||limit&&!limit[s])return open
-   const j=s*4,a=p[j+3],r=p[j]*a,g=p[j+1]*a,b=p[j+2]*a
-   const t=Math.round(settings.margin*2.55),c=t*255,ignore=settings.ignore
-   if(ignore&&a===255&&ignore.every((v,i)=>v===p[j+i]))return open
-   // Compare premultiplied color and alpha against the original tap. A gradient
-   // cannot leak across the image by accumulating many tiny local differences.
-   for(let i=0,k=0;i<open.length;i++,k+=4){
-     if(limit&&!limit[i])continue
-     const z=p[k+3]
-     if(Math.abs(z-a)<=t&&Math.abs(p[k]*z-r)<=c&&Math.abs(p[k+1]*z-g)<=c&&Math.abs(p[k+2]*z-b)<=c)open[i]=255
+   const open=gesture?.open||new Uint8Array(w*h),s=seeds[0]
+   if(gesture?.open){
+     let changed=false
+     for(let i=gesture.count;i<seeds.length;i++){
+       const idx=seeds[i]
+       if(open[idx]&&!gesture.base[idx]){changed=true;break}
+     }
+     gesture.count=seeds.length
+     if(!changed)return gesture.cover
+   }else{
+     if(s==null||s<0||s>=open.length||limit&&!limit[s])return open
+     const j=s*4,a=p[j+3],r=p[j]*a,g=p[j+1]*a,b=p[j+2]*a
+     const t=Math.round(settings.margin*2.55),c=t*255,ignore=settings.ignore
+     if(ignore&&a===255&&ignore.every((v,i)=>v===p[j+i]))return open
+     // Compare premultiplied color and alpha against the original tap.
+     // Fully transparent pixels do not have a meaningful RGB value.
+     if(!a){
+       for(let i=0;i<open.length;i++)if((!limit||limit[i])&&p[i*4+3]<=t)open[i]=255
+     }else for(let i=0,k=0;i<open.length;i++,k+=4){
+       if(limit&&!limit[i])continue
+       const z=p[k+3]
+       if(Math.abs(z-a)<=t&&Math.abs(p[k]*z-r)<=c&&Math.abs(p[k+1]*z-g)<=c&&Math.abs(p[k+2]*z-b)<=c)open[i]=255
+     }
    }
-   const a0=settings.connected?connected(open,w,h,seeds,settings,ratio):open
-   return scaled(a0,image,settings,ratio)
+   const base=settings.connected?connected(open,w,h,seeds,settings,ratio):open
+   const cover=scaled(base,image,settings,ratio)
+   if(gesture)Object.assign(gesture,{base,open,cover,count:seeds.length})
+   return cover
  }
- function enclosed(image,cover,settings,ratio=1){
+ function enclosed(image,cover,settings,ratio=1,gesture=null){
    const {width:w,height:h,data:p}=image,n=w*h
    const t=Math.min(254,Math.round(settings.margin*2.55)),target=settings.target
    function closed(open){
@@ -2097,6 +2122,7 @@ function createAreaEngine(){
        }
      }
    }
+   if(gesture)gesture.base=out
    return scaled(out,image,settings,ratio)
  }
  function dust(image,cover,settings,ratio=1){
@@ -2420,6 +2446,24 @@ function createPaintPad(){
    active.ink=visibleInk
    return {stack:layers.map(l=>({l,shown:l.shown,ref:l.ref})),owner:active,selection:maskSnapshot()}
  }
+ function insertArtwork(source,opacity=1){
+   if(layers.length>=layerLimit){
+     showHud('临时图层已满',paper.clientWidth/2,10,true)
+     redraw();return null
+   }
+   const layer=virtualLayer(),g=layer.bitmap.getContext('2d')
+   g.save();g.globalAlpha=clamp(opacity);g.drawImage(source,0,0);g.restore()
+   if(marquee){
+     const a=maskAt(),image=g.getImageData(0,0,canvas.width,canvas.height)
+     for(let i=0;i<a.length;i++)image.data[i*4+3]*=a[i]/255
+     g.putImageData(image,0,0)
+   }
+   layer.ink=true
+   rememberState(layerSnapshot())
+   layers.splice(activeAt()+1,0,layer)
+   setLayer(layer)
+   return layer
+ }
  function layerAction(act){
    const i=Number(act.at(-1)),pos=activeAt()
    if(/^paintLayer\d$/.test(act)){
@@ -2624,7 +2668,7 @@ function createPaintPad(){
  const warpIcons=['push','grow','pinch','pushLeft','pushRight','clockwise','counterClockwise']
  const shapeNames=['直线','正圆','椭圆'],repeatNames=['延伸','重复','折返','不绘制']
  let warpStrength=.7,warpHardness=.5,aligned=true,warpAA=true,warpLimit=false
- let gradCenter=false,gradDither=false,gradSnap=false
+ let gradCenter=false,gradDither=false,gradSnap=false,gradLayer=false
  function areaOptions(t){
    const activeFlag=(i,h,k,v,off=false)=>btn(i,h,'paintOpt'+k,off,v?'on':'')
    const row=html=>'<div class="areaMode">'+html+'</div>'
@@ -2756,7 +2800,8 @@ function createPaintPad(){
        '<div class="tools">'+btn('swap','反转渐层','paintGradReverse',false,reverseGradient?'on':'')+
        btn('target','从中心绘制','paintGradCenter',gradShape===0,gradCenter?'on':'')+
        btn('spray','抖动','paintGradDither',false,gradDither?'on':'')+
-       btn('lock','锁定角度','paintGradSnap',gradShape===1,gradSnap?'on':'')+'</div>'
+       btn('lock','锁定角度','paintGradSnap',gradShape===1,gradSnap?'on':'')+
+       btn('layers','在新临时图层绘制渐层','paintGradLayer',false,gradLayer?'on':'')+'</div>'
    }else if(t==='clone'){
      optionBox.innerHTML=btn('target','指定复制源  Alt + 单击','paintClonePick',false,clonePick?'on':'')+btn('move','跨笔保持取样偏移','paintAlign',false,aligned?'on':'')
    }else optionBox.innerHTML=areaOptions(t)
@@ -2936,6 +2981,7 @@ function createPaintPad(){
        aligned=b.cloneAligned!==false;clonePick=!!b.cloneSourceMode;cloneOffset=null
        reverseGradient=false;gradShape=b.gradient?.shape??0;gradRepeat=b.gradient?.repeat??0
        gradCenter=!!b.gradient?.center;gradDither=!!b.gradient?.dither;gradSnap=!!b.gradient?.snap
+       gradLayer=!!b.gradient?.makeLayer
        if(change){
          erase=false;mixOverride=null;navOverride='';eyedropMode=false
          if(n?.kind==='brush'&&!b.eraser)lastPen=n.id
@@ -3008,9 +3054,11 @@ function createPaintPad(){
    marquee=item;launchAt=null;refreshEdges();controls()
  }
  function patch(x,y,w,h,layer=active){
-   // A GPU canvas round trip can change partially covered RGB by one unit.
-   // Store the source bytes so history remains exact on anti-aliased edges.
-   const bitmap=layer.bitmap.getContext('2d').getImageData(x,y,w,h)
+   // Keep history in the same software-backed, premultiplied representation.
+   // Unpremultiplying with getImageData and then premultiplying again on
+   // putImageData may otherwise round semi-transparent color channels twice.
+   const bitmap=make(w,h)
+   bitmap.getContext('2d',{willReadFrequently:true}).drawImage(layer.bitmap,x,y,w,h,0,0,w,h)
    return {x,y,w,h,bitmap,owner:layer,ink:layer===active?visibleInk:layer.ink}
  }
  function rememberState(item){
@@ -3048,7 +3096,7 @@ function createPaintPad(){
      const {x,y,w,h,owner}=e
      rev=patch(x,y,w,h,owner)
      const ctx=owner.bitmap.getContext('2d')
-     ctx.putImageData(e.bitmap,x,y)
+     ctx.clearRect(x,y,w,h);ctx.drawImage(e.bitmap,x,y)
      active=owner;sheet=owner.bitmap;owner.ink=visibleInk=e.ink
    }
    if(e.selection){
@@ -3188,7 +3236,7 @@ function createPaintPad(){
    replaceMask(selectionFor(result,w,h))
  }
  function wholeMask(){return new Uint8Array(canvas.width*canvas.height).fill(255)}
- function paintRegion(coverage,color,opacity=1,eraseColor=false,rgba=null,replace=false,constrain=true){
+ function paintRegion(coverage,color,{opacity=1,erase=false,rgba=null,replace=false,constrain=true,under=null}={}){
    const w=canvas.width,h=canvas.height,rect=area.bounds(coverage,w,h)
    if(!rect||!active.shown||!opacity)return false
    const [l,t,r,b]=rect,width=r-l,height=b-t
@@ -3198,8 +3246,11 @@ function createPaintPad(){
    for(let y=t,k=0;y<b;y++)for(let x=l,i=y*w+l;x<r;x++,i++,k+=4){
      const m=opacity*coverage[i]/255*(limit?limit[i]/255:1)
      if(!m)continue
-     const f=eraseColor?0:m*(rgba?rgba[i*4+3]/255:1)
-     const g=p[k+3]/255*(1-(replace||eraseColor?m:f))
+     // Overfill up to the densest line pixel on a backing layer. On the
+     // drawing layer, composite that extra band behind existing line art.
+     const behind=under&&!under[i]&&!erase
+     const f=erase?0:m*(rgba?rgba[i*4+3]/255:1)*(behind?1-p[k+3]/255:1)
+     const g=p[k+3]/255*(behind?1:1-(replace||erase?m:f))
      const sum=f+g
      if(!sum){p[k]=p[k+1]=p[k+2]=p[k+3]=0;continue}
      for(let j=0;j<3;j++)p[k+j]=(g*p[k+j]+f*(rgba?rgba[i*4+j]:rgb[j]))/sum
@@ -3218,9 +3269,9 @@ function createPaintPad(){
      case 'paintExpandMask':case 'paintShrinkMask':
        if(a)newMask(area.scale(a,canvas.width,canvas.height,(act==='paintExpandMask'?1:-1)*opSize*scale))
        break
-     case 'paintInside':if(a)paintRegion(a,fgColor,1,true,null,false,false);break
-     case 'paintOutside':if(a)paintRegion(a.map(v=>255-v),fgColor,1,true,null,false,false);break
-     case 'paintFlood':paintRegion(a||wholeMask(),fgColor,1,transparentInk,null,false,false);break
+     case 'paintInside':if(a)paintRegion(a,fgColor,{erase:true,constrain:false});break
+     case 'paintOutside':if(a)paintRegion(a.map(v=>255-v),fgColor,{erase:true,constrain:false});break
+     case 'paintFlood':paintRegion(a||wholeMask(),fgColor,{erase:transparentInk,constrain:false});break
      case 'paintLink':
        if(marquee){navOverride='moveLayer';movingSelection=true;display()}
        break
@@ -3765,7 +3816,8 @@ function createPaintPad(){
    if(tap){
      const index=indexAt(pt)
      if(index<0)return
-     r.seeds=[index];r.ref=referenceImage(tempRef,t==='autoSelect'?e.ctrlKey:e.shiftKey)
+     r.seeds=[index];r.bucket={};r.fill={...tempFill}
+     r.ref=referenceImage(tempRef,t==='autoSelect'?e.ctrlKey:e.shiftKey)
    }else if(pen){
      r.tips=assets.tips.length?assets.tips.map(c=>tint(c,'#ffffff')):[solidTip(b,'#ffffff')]
      r.last=null
@@ -3808,9 +3860,9 @@ function createPaintPad(){
    if(r.tap){
      if(r.previewCount===r.seeds.length)return
      r.previewCount=r.seeds.length
-     // Reevaluate the whole gesture from the pre-stroke reference. Each drag
-     // is one operation and never fills a line just because it was crossed.
-     r.cover=area.bucket(r.ref,r.seeds,tempFill,scale,selecting(r.region)?null:maskAt())
+     const next=area.bucket(r.ref,r.seeds,r.fill,scale,selecting(r.region)?null:maskAt(),r.bucket)
+     if(next===r.cover)return
+     r.cover=next
      const g=prepareGuide(),p=new ImageData(canvas.width,canvas.height)
      const rgb=selecting(r.region)?[64,210,145]:r.erase?[240,98,67]:hexToRgb(r.fg)
      for(let i=0,k=0;i<r.cover.length;i++,k+=4)if(r.cover[i]){
@@ -3832,7 +3884,8 @@ function createPaintPad(){
    const exclude=r.erase&&t==='encloseFill'&&layers.length===1
    if(['shrinkSelect','encloseFill','fillPen'].includes(t)){
      const ref=referenceImage(exclude?{multiple:false}:tempRef,!selecting(t)&&r.shift)
-     coverage=area.enclosed(ref,coverage,tempFill,scale)
+     r.bucket={}
+     coverage=area.enclosed(ref,coverage,tempFill,scale,r.bucket)
    }
    let rgba=null,erase=r.erase,color=r.fg
    if(['dustPen','dustSelect','removeDust'].includes(t)){
@@ -3848,7 +3901,9 @@ function createPaintPad(){
      newMask(coverage,r.mode)
    }else{
      if(t==='contourFill'&&!erase)rgba=area.contour(r.ref,coverage,tempContour,hexToRgb(r.fg))
-     paintRegion(coverage,color,r.b.opacity,erase,rgba,t==='contourFill')
+     const f=r.fill||tempFill
+     const under=f.expand&&f.amount>0&&f.scaling===2&&t!=='contourFill'?r.bucket?.base:null
+     paintRegion(coverage,color,{opacity:r.b.opacity,erase,rgba,replace:t==='contourFill',under})
    }
  }
  function endRegion(r,e){
@@ -4229,7 +4284,7 @@ function createPaintPad(){
      }else if(t==='gradient'||figures.includes(t)){
        record.drag={start:pt,end:pt,shift:e.shiftKey}
        if(t==='gradient'){
-         record.gradient={...b.gradient,shape:gradShape,repeat:gradRepeat,center:gradCenter,dither:gradDither,snap:gradSnap}
+         record.gradient={...b.gradient,shape:gradShape,repeat:gradRepeat,center:gradCenter,dither:gradDither,snap:gradSnap,makeLayer:gradLayer}
          record.lut=colorRamp(b.gradient.stops,hexToRgb(fgColor),hexToRgb(bgColor),1024,b.gradient.mixing,b.gradient.brightness)
          if(reverseGradient)new Uint32Array(record.lut.buffer).reverse()
        }
@@ -4397,7 +4452,8 @@ function createPaintPad(){
      showHud(r.b.toolType==='curve'?'单击确定曲线':'单击确定角度',paper.clientWidth/2,10,true)
      return
    }
-   commitPreview(r.bounds,false,!!(r.clone||r.erase||r.mixImage||!r.b.opacity))
+   if(r.gradient?.makeLayer&&!r.erase&&r.bounds)insertArtwork(marks,r.b.opacity)
+   else commitPreview(r.bounds,false,!!(r.clone||r.erase||r.mixImage||!r.b.opacity))
    feedback();cursor.hidden=true;controls()
  }
  function setPaper(){
@@ -4458,7 +4514,7 @@ function createPaintPad(){
        maskCommand(act);return
      }
      if(areaOption(act))return
-     if(/^paint(Warp[0-6]|Smooth|Limit|Shape[0-2]|Edge[0-3]|Grad(Reverse|Center|Dither|Snap)|ClonePick|Align)$/.test(act)){
+     if(/^paint(Warp[0-6]|Smooth|Limit|Shape[0-2]|Edge[0-3]|Grad(Reverse|Center|Dither|Snap|Layer)|ClonePick|Align)$/.test(act)){
        if(act.startsWith('paintWarp'))liquifyMode=Number(act.at(-1))
        else if(act==='paintSmooth')warpAA=!warpAA
        else if(act==='paintLimit')warpLimit=!warpLimit
@@ -4468,6 +4524,7 @@ function createPaintPad(){
        else if(act==='paintGradCenter')gradCenter=!gradCenter
        else if(act==='paintGradDither')gradDither=!gradDither
        else if(act==='paintGradSnap')gradSnap=!gradSnap
+       else if(act==='paintGradLayer')gradLayer=!gradLayer
        else if(act==='paintClonePick')clonePick=!clonePick
        else if(act==='paintAlign'){aligned=!aligned;cloneOffset=null}
        optionBox.hidePopover();canvas.focus({preventScroll:true});display();return
