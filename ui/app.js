@@ -1,4 +1,11 @@
 const paths={
+ pad:'M4 4h11m5 8v8H4V4m4 11 4-1L22 4l-3-3L9 11zM16 4l3 3M7 17h5',
+ grip:'M9 5v.25m0 6.5V12m0 6.75V19M15 5v.25m0 6.5V12m0 6.75V19',
+ resize:'M5 20 20 5m-8 15 8-8m-2 8 2-2',
+ expand:'M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6',
+ shrink:'M10 4v6H4m16 0h-6V4m0 16v-6h6M4 14h6v6',
+ dynamics:'M3 20h18M3 20V4m2 13c13 0 5-12 15-12M17 5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0',
+ pressSize:'M4 19c8 0 5-14 16-14-6 4-2 14-16 14Z',
  sliders:'M3 6h4m4 0h10M3 12h11m4 0h3M3 18h5m4 0h9M7 4h4v4H7zM14 10h4v4h-4zM8 16h4v4H8z',
  update:'M4 12a8 8 0 1 1 3 6.2M4 17v4h4M12 7v10m-4-4 4 4 4-4',
  restart:'M5 8a8 8 0 1 1-1 7M5 3v5h5M12 9v6m-3-3 3-3 3 3',
@@ -244,7 +251,7 @@ async function poll(force=false){
    offline=true
    if(!S){
      $('rows').innerHTML='<div class="waiting">'+esc(e.message)+'<br>正在重试…</div>'
-     if(!$('bar').querySelector('[data-act="snapshot"]'))$('bar').innerHTML=btn('archive','备份与恢复笔刷配置','snapshot')
+     if(!$('bar').querySelector('[data-act="snapshot"]'))$('bar').innerHTML=btn('archive','备份与恢复笔刷配置','snapshot')+paintPad.trigger()
    }
    else renderBar()
    if(force)notifyError(e)
@@ -358,7 +365,7 @@ function renderBar(){
  btn('archive','备份与恢复笔刷配置','snapshot',false,snapshotActive()?'on':'')+
  btn('tray','草稿与备份  Ctrl S','review',false,dirty?'has':'')+
  btn('save',S.writeBlock?'核对草稿与写入限制':S.conflict?'核对布局冲突':S.running?'核对草稿并通过 CSP 应用':'预览并应用到 CSP','review',!dirty&&!S.conflict,'main')+sep+
- btn('right','显示或收起笔刷详情','right')
+ paintPad.trigger()+btn('right','显示或收起笔刷详情','right')
  $('pending').textContent=S.conflict?'草稿待核对':dirty?S.steps.length+' 步草稿已保存':'无待应用变更'
  $('pending').className=dirty?'dirty':''
  $('warning').hidden=!S.conflict&&!S.warnings.length
@@ -444,6 +451,7 @@ function openGroup(id,focus,select=false){
 }
 function inspect(){
  const n=by.get(focusId)
+ paintPad.selection(n)
  $('inspectbar').innerHTML=btn('target',follow?'停止跟随 CSP 当前笔刷':'定位并跟随 CSP 当前笔刷','locate',!by.has(S.current),follow?'on':'')+btn('x','收起详情','right')
  if(!n){$('inspector').innerHTML='<div class="waiting">'+icon('brush')+'未选择笔刷</div>';return}
  const fact=(label,v,pct)=>'<div class="fact"><span>'+label+'</span>'+
@@ -933,6 +941,7 @@ function pickAll(v){
 }
 function doAct(act,el){
  if(updateData?.phase==='installing')return
+ if(!busy&&act.startsWith('paint'))return paintPad.action(act)
  if(!busy&&(act==='updates'||act.startsWith('update_')))return updateAction(act)
  if(act==='close'&&!nativeBusy&&!writing&&$('dialog').open&&!confirmFn)return $('dialog').close()
  if(busy||!S&&!act.startsWith('snapshot')&&act!=='copy')return
@@ -1027,6 +1036,7 @@ $('query').oninput=()=>{
 }
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&!$('tooltip').hidden&&!$('dialog').open){e.preventDefault();hideTip();return}
+ if(!e.isComposing&&!busy&&!$('dialog').open&&paintPad.shortcut(e))return
  if(!S||e.isComposing||busy)return
  const k=e.key.toLowerCase(),ctrl=e.metaKey||e.ctrlKey
  if($('dialog').open){
@@ -1154,6 +1164,10 @@ document.addEventListener('drop',e=>{
 })
 document.addEventListener('dragend',()=>{hoverOpen(null);clearMark();drag=null})
 const tipDetails={
+ paint:'悬浮试画，选择其他笔刷即可换笔。试画内容仅在本次运行保留。',
+ paintEraser:'切换橡皮擦。翻转压感笔也可以临时擦除。',paintReset:'仅还原试画板的笔径，不会修改 CSP。',
+ paintForce:'独立测试笔压对线宽的影响，不改动 CSP 笔刷设置。',
+ paintClear:'清空画布后仍可撤销。',paintExpand:'放大试画区域，保留原来的笔迹。',
  move:'选择目标分组和插入位置，也可以直接拖到分组。',group:'新建分组，将所选笔刷移入其中。',
  rename:'可添加前后缀、替换文字或按顺序编号。',snapshot:'保存、校验或恢复 CSP 配置和关联素材。',
  refresh:'重新读取 CSP 已保存的分组、笔刷与预览。',sort:'按名称或类型排序，也可反转组内顺序。',
@@ -1234,6 +1248,468 @@ document.addEventListener('error',e=>{
    img.parentElement.innerHTML='<span class="noimg" data-tip="暂时无法读取预览">'+icon('warning')+'</span>'
  }
 },true)
+// Keep the pad in the same asset as the library so 1.5 portable installations
+// can load the new UI through their existing, fixed update manifest.
+function createPaintPad(){
+ const panel=$('paintPanel'),canvas=$('paintCanvas'),paper=$('paintPaper'),cursor=$('penCursor')
+ const make=(w=1,h=1)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+ const clamp=(v,min=0,max=1)=>Math.min(max,Math.max(min,v))
+ const line=[[0,0],[1,1]]
+ const basic={size:16,opacity:1,flow:1,hardness:1,spacing:.08,thickness:1,rotation:0,pressure:{size:line}}
+ const fallback={source:'linear',status:'missing',points:line,brush:null}
+ const scale=clamp(window.devicePixelRatio||1,1,2)
+ const onScreen=canvas.getContext('2d',{desynchronized:true})
+ const marks=make(),mask=make(),plain=make(128,128)
+ const ink=marks.getContext('2d'),past=[],future=[]
+ let sheet=make(),record=null,frame=0,placement=null,timer=0,requestID=0
+ let profile=fallback,brush=basic,applied='',loading=false,assets={tips:[],texture:null}
+ let calibrated=true,forceSize=false,erase=false,dark=false,visibleInk=false,device=''
+ const control=act=>panel.querySelector('[data-act="paint'+act+'"]')
+ const pressed=(el,v)=>{el.classList.toggle('on',v);el.setAttribute('aria-pressed',String(v))}
+ function label(el,text){el.dataset.tip=text;el.setAttribute('aria-label',text)}
+ const trigger=()=>btn('pad','试画板  Ctrl P','paint',false,panel.hidden?'':'on')
+ const current=()=>by?.get(focusId)
+ const isBrush=n=>n?.kind==='brush'
+ const key=()=>[S?.preview,current()?.id].join('/')
+ const full=()=>panel.classList.contains('expanded')
+ function response(points,p){
+   if(!points?.length)return 1
+   if(p<=points[0][0])return points[0][1]
+   for(let i=1;i<points.length;i++){
+     const [x,y]=points[i], [x0,y0]=points[i-1]
+     if(p<=x)return x>x0?y0+(y-y0)*(p-x0)/(x-x0):y
+   }
+   return points.at(-1)[1]
+ }
+ function sizes(size){
+   const slider=$('paintSize')
+   slider.value=clamp(size,.5,300)
+   $('paintSizeValue').textContent=slider.value+' px'
+   slider.setAttribute('aria-valuetext',slider.value+' 像素')
+   control('Reset').disabled=Math.abs(slider.value-clamp(brush.size,.5,300))<.06
+ }
+ function feedback(p=0){
+   const mouse=device==='mouse'
+   $('paintPressure').value=mouse?0:p
+   $('paintPercent').textContent=mouse?'鼠标':Math.round(p*100)+'%'
+ }
+ function controls(){
+   control('Undo').disabled=!past.length
+   control('Redo').disabled=!future.length
+   control('Clear').disabled=!visibleInk
+   pressed(control('Eraser'),erase)
+   pressed(control('Force'),forceSize)
+   pressed(control('Paper'),dark)
+   pressed(control('Pressure'),calibrated)
+   label(control('Paper'),dark?'切换为浅色画纸':'切换为深色画纸')
+   label(control('Expand'),full()?'还原试画板':'放大试画板')
+   control('Expand').innerHTML=icon(full()?'shrink':'expand')
+   const el=document.querySelector('[data-act="paint"]')
+   if(el){pressed(el,!panel.hidden);el.setAttribute('aria-expanded',String(!panel.hidden))}
+ }
+ function display(){
+   const n=current(),sync=calibrated&&profile.source==='csp'
+   $('paintName').textContent=isBrush(n)?n.name:'试画板'
+   const tip=isBrush(n)?n.name:'试画板'
+   $('paintName').dataset.tip=tip
+   const missing=brush.tips>assets.tips.length||brush.texture&&!assets.texture
+   const approximation=brush.dual||brush.ribbon||missing
+   const detail=!profile.brush?'使用基础圆笔试画。':approximation?'使用主笔尖近似试画，部分素材或特效未参与模拟。':'按当前笔刷的笔尖、间距和笔压参数模拟。'
+   $('paintName').dataset.detail=detail+' 试画不会写入 CSP。'
+   const curve=$('paintCurve')
+   curve.dataset.source=!calibrated?'raw':profile.source
+   const pts=calibrated?profile.points:line
+   curve.querySelector('path').setAttribute('d','M3 3v18h18M'+pts.map(([x,y])=>(4+16*x)+' '+(20-16*y)).join('L'))
+   const status={synced:'CSP 压感',default:'CSP 默认压感',missing:'线性压感',busy:'线性压感',unsupported:'线性压感',offline:'线性压感'}
+   const source=$('paintSource')
+   source.textContent=loading?'读取中…':calibrated?status[profile.status]||'线性压感':'原始压感'
+   source.classList.toggle('fallback',calibrated&&!sync&&!loading)
+   const note={synced:'已读取 CSP 保存的全局笔压曲线。',default:'CSP 当前使用默认线性笔压。',missing:'未找到 CSP 的笔压配置，暂用线性响应。',busy:'CSP 正在保存笔压配置，暂用线性响应。',unsupported:'无法识别 CSP 的笔压格式，暂用线性响应。',offline:'读取设置失败，暂用线性响应。'}
+   source.dataset.tip=source.textContent
+   source.dataset.detail=calibrated?note[profile.status]||'': '已跳过全局校正，仍应用笔刷自身的压感设置。'
+   label(control('Pressure'),calibrated?'对比原始笔压':'同步 CSP 压感')
+   control('Pressure').dataset.detail=source.dataset.detail
+   const linked=Object.values(brush.pressure||{}).some(c=>c?.length)
+   const kind=$('paintKind')
+   kind.textContent=erase?'橡皮擦':forceSize?'笔径试压':!profile.brush?'基础圆笔':!linked?'未绑定笔压':approximation?'近似试画':'笔刷模拟'
+   kind.dataset.tip=kind.textContent
+   kind.dataset.detail=!linked&&!forceSize?'这支笔没有启用笔压参数。可点左侧笔径图标试压。':detail
+   $('paintReadout').dataset.detail=device==='mouse'?'当前收到鼠标输入。如果正在用数位笔，请检查驱动中的 Windows Ink。':
+     '显示全局校正后的输入压力。每支笔刷再按自己的曲线响应。'
+   controls()
+ }
+ // Convert the library's same-origin thumbnails to alpha masks once per selection.
+ async function material(base,slot,index,reverse=false){
+   const img=new Image()
+   img.src=base+'/'+slot+'/'+index
+   await img.decode()
+   const f=Math.min(1,384/Math.max(img.naturalWidth,img.naturalHeight))
+   const c=make(Math.max(1,Math.round(img.naturalWidth*f)),Math.max(1,Math.round(img.naturalHeight*f)))
+   const ctx=c.getContext('2d',{willReadFrequently:true})
+   ctx.drawImage(img,0,0,c.width,c.height)
+   const image=ctx.getImageData(0,0,c.width,c.height),d=image.data
+   let low=255,high=0,alpha=255,sum=0
+   for(let i=0;i<d.length;i+=4){
+     const tone=(d[i]+d[i+1]+d[i+2])/3
+     low=Math.min(low,tone);high=Math.max(high,tone);sum+=tone;alpha=Math.min(alpha,d[i+3])
+   }
+   const opaque=alpha>244&&high-low>60&&sum*4/d.length>127
+   for(let i=0;i<d.length;i+=4){
+     const tone=(d[i]+d[i+1]+d[i+2])/765
+     if(slot===1)d[i+3]*=reverse?1-tone:tone
+     else if(opaque)d[i+3]*=1-tone
+     d[i]=d[i+1]=d[i+2]=255
+   }
+   ctx.putImageData(image,0,0)
+   return c
+ }
+ async function loadAssets(b,base){
+   const tips=Array.from({length:Math.min(12,b.tips||0)},(_,i)=>material(base,0,i).catch(()=>null))
+   const texture=b.texture?material(base,1,0,b.textureReverse).catch(()=>null):null
+   return {tips:(await Promise.all(tips)).filter(Boolean),texture:await texture}
+ }
+ async function readSettings(){
+   clearTimeout(timer)
+   if(panel.hidden)return
+   const id=++requestID,desired=key(),n=current(),uid=isBrush(n)?n.id:null
+   const change=applied!==desired
+   if(change){loading=true;canvas.setAttribute('aria-busy','true');display()}
+   try{
+     const data=await api('paint_settings',{uid})
+     if(id!==requestID||panel.hidden||desired!==key())return
+     const b=data.brush||basic
+     const changed=change||JSON.stringify(profile.brush)!==JSON.stringify(data.brush)
+     const images=changed?await loadAssets(b,'img/'+S?.preview+'/'+uid):assets
+     if(id!==requestID||panel.hidden||desired!==key())return
+     if(changed){
+       brush=b;assets=images;sizes(b.size)
+       if(change)erase=false
+     }
+     applied=desired;profile=data
+   }catch{
+     if(id!==requestID||panel.hidden)return
+     profile={...fallback,status:'offline'}
+     if(change){brush=basic;assets={tips:[],texture:null};sizes(basic.size)}
+     applied=''
+   }finally{
+     if(id===requestID&&!panel.hidden){
+       loading=false;canvas.removeAttribute('aria-busy');display()
+       timer=setTimeout(readSettings,2500)
+     }
+   }
+ }
+ function selection(n){
+   if(panel.hidden)return
+   if(applied!==key()||loading)readSettings()
+   else display()
+ }
+ function redraw(){
+   onScreen.clearRect(0,0,canvas.width,canvas.height)
+   onScreen.drawImage(sheet,0,0)
+ }
+ function sizePaper(){
+   if(panel.hidden)return
+   const w=Math.max(1,Math.round(paper.clientWidth*scale)),h=Math.max(1,Math.round(paper.clientHeight*scale))
+   if(canvas.width===w&&canvas.height===h)return
+   finish()
+   if(w>sheet.width||h>sheet.height){
+     const bigger=make(Math.max(w,sheet.width),Math.max(h,sheet.height))
+     bigger.getContext('2d').drawImage(sheet,0,0);sheet=bigger
+   }
+   canvas.width=marks.width=w;canvas.height=marks.height=h
+   redraw()
+ }
+ // A single bitmap patch per step is exchanged with its inverse on undo/redo.
+ // History is bounded even on a 4K tablet. Unrelated library undo is untouched.
+ function patch(x,y,w,h){
+   const bitmap=make(w,h)
+   bitmap.getContext('2d').drawImage(sheet,x,y,w,h,0,0,w,h)
+   return {x,y,w,h,bitmap,visible:visibleInk}
+ }
+ function remember(bounds){
+   future.length=0
+   past.push(patch(...bounds))
+   let bytes=0
+   for(let i=past.length-1;i>=0;i--){
+     bytes+=past[i].w*past[i].h*4
+     if(past.length-i>40||bytes>48*1024*1024&&i<past.length-1){past.splice(0,i+1);break}
+   }
+ }
+ function history(from,to){
+   if(!from.length)return
+   const {x,y,w,h,bitmap,visible}=from.pop(),ctx=sheet.getContext('2d')
+   to.push(patch(x,y,w,h))
+   ctx.clearRect(x,y,w,h);ctx.drawImage(bitmap,x,y)
+   visibleInk=visible;redraw()
+ }
+ function solidTip(b,color){
+   const g=plain.getContext('2d')
+   g.clearRect(0,0,128,128)
+   if(b.hardness<.97){
+     const gradient=g.createRadialGradient(64,64,0,64,64,64)
+     gradient.addColorStop(0,color);gradient.addColorStop(clamp(b.hardness,0,.96),color)
+     gradient.addColorStop(1,color+'00');g.fillStyle=gradient
+   }else g.fillStyle=color
+   if(b.pixel)g.fillRect(0,0,128,128)
+   else{g.beginPath();g.arc(64,64,64,0,Math.PI*2);g.fill()}
+   return plain
+ }
+ function tint(tip,color){
+   const c=make(tip.width,tip.height),g=c.getContext('2d')
+   g.drawImage(tip,0,0);g.globalCompositeOperation='source-in'
+   g.fillStyle=color;g.fillRect(0,0,c.width,c.height)
+   return c
+ }
+ function bounds(a,x0,y0,x1,y1){
+   if(!a)return [x0,y0,x1,y1]
+   return [Math.min(x0,a[0]),Math.min(y0,a[1]),Math.max(x1,a[2]),Math.max(y1,a[3])]
+ }
+ function present(){
+   if(frame)cancelAnimationFrame(frame)
+   frame=0
+   const r=record
+   if(!r?.dirty)return
+   const [x,y,x1,y1]=r.dirty,w=x1-x,h=y1-y
+   r.dirty=null
+   const src=[x,y,w,h,x,y,w,h]
+   let surface=marks
+   if(r.pattern){
+     if(mask.width<w)mask.width=w
+     if(mask.height<h)mask.height=h
+     const g=mask.getContext('2d')
+     g.save();g.clearRect(0,0,w,h);g.drawImage(marks,x,y,w,h,0,0,w,h)
+     g.globalCompositeOperation='destination-out';g.fillStyle=r.pattern
+     g.globalAlpha=clamp(r.b.textureDensity*response(r.b.pressure.texture,r.p))
+     g.translate(-x,-y);g.fillRect(x,y,w,h);g.restore()
+     surface=mask;src[0]=src[1]=0
+   }
+   onScreen.save();onScreen.clearRect(x,y,w,h)
+   onScreen.drawImage(sheet,x,y,w,h,x,y,w,h)
+   onScreen.globalCompositeOperation=r.erase?'destination-out':'source-over'
+   onScreen.globalAlpha=clamp(r.b.opacity)
+   onScreen.drawImage(surface,...src);onScreen.restore()
+ }
+ function tipAt(r){
+   const n=r.tips.length,i=r.index++,k=r.b.patternOrder
+   if(n===1)return r.tips[0]
+   if(k===1){const j=i%(2*n-2);return r.tips[j<n?j:2*n-2-j]}
+   if(k===2)return r.tips[Math.min(i,n-1)]
+   if(k===3||k===5)return r.tips[Math.floor(Math.random()*n)]
+   return r.tips[i%n]
+ }
+ function dab(r,x,y,p,angle){
+   const b=r.b,fx=name=>response(b.pressure[name],p)
+   const pressureSize=r.force?p:fx('size')
+   const width=Math.max(b.minPixel?1:0,r.size*pressureSize)
+   const thick=clamp(b.thickness*fx('thickness'),.01,4)
+   const span=b.spray?clamp(b.spraySize*r.size/b.size*fx('spraySize'),.3,300):width
+   const spacing=Math.max(b.spray?1:.4,span*b.spacing*fx('spacing'))
+   const density=clamp(b.flow*fx('flow')*fx('opacity'))
+   const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),0,24):1
+   if(span<.01||density<=0)return spacing
+   const alpha=1-Math.pow(1-density,clamp(2*spacing/Math.max(.01,span),.07,1))
+   for(let i=0;i<amount;i++){
+     const tip=tipAt(r),size=span*scale/Math.max(tip.width,tip.height)
+     let w=tip.width*size*(b.vertical?thick:1),h=tip.height*size*(b.vertical?1:thick)
+     let dx=x*scale,dy=y*scale
+     if(b.spray){
+       const azimuth=Math.random()*Math.PI*2,dist=Math.sqrt(Math.random())*width*scale*.5
+       dx+=Math.cos(azimuth)*dist;dy+=Math.sin(azimuth)*dist
+     }
+     if(b.pixel){dx=Math.round(dx);dy=Math.round(dy);w=Math.max(1,Math.round(w));h=Math.max(1,Math.round(h))}
+     const radius=Math.ceil(Math.hypot(w,h)*.5)+2
+     const x0=Math.max(0,Math.floor(dx-radius)),y0=Math.max(0,Math.floor(dy-radius))
+     const x1=Math.min(canvas.width,Math.ceil(dx+radius)),y1=Math.min(canvas.height,Math.ceil(dy+radius))
+     if(x1<=x0||y1<=y0)continue
+     ink.save();ink.translate(dx,dy)
+     const rotation=b.rotation+(b.rotationRandom||0)*(Math.random()*2-1)
+     ink.rotate(rotation*Math.PI/180+(b.followDirection?angle:0))
+     ink.globalAlpha=alpha;ink.imageSmoothingEnabled=!b.pixel
+     ink.drawImage(tip,-w/2,-h/2,w,h);ink.restore()
+     r.dirty=bounds(r.dirty,x0,y0,x1,y1)
+     r.bounds=bounds(r.bounds,x0,y0,x1,y1)
+   }
+   return spacing
+ }
+ function sample(r,e){
+   const x=e.clientX-r.box.left,y=e.clientY-r.box.top
+   const raw=r.pen?clamp(e.pressure):1
+   const p=r.pen?clamp(response(r.curve,raw)):1
+   const prev=r.last
+   if(!prev)r.until=dab(r,x,y,p,0)
+   else{
+     const dx=x-prev.x,dy=y-prev.y,len=Math.hypot(dx,dy),angle=Math.atan2(dy,dx)
+     // Resample by distance, including across batches of coalesced pen input.
+     // Keep the fractional gap instead of adding a new dot for every event.
+     if(len>0){
+       for(let step=0;r.until<=len&&step<8192;step++){
+         const t=r.until/len
+         r.until+=dab(r,prev.x+dx*t,prev.y+dy*t,prev.p+(p-prev.p)*t,angle)
+       }
+       r.until=Math.max(0,r.until-len)
+     }else if(Math.abs(prev.p-p)>.001)dab(r,x,y,p,angle)
+   }
+   r.last={x,y,p};r.p=p;r.raw=raw
+ }
+ function begin(e){
+   if(e.pointerType==='touch'){e.preventDefault();return}
+   const rubber=e.pointerType==='pen'&&(e.button===5||!!(e.buttons&32))
+   if(record||placement||loading||e.button!==0&&!rubber)return
+   e.preventDefault();hideTip();sizePaper()
+   canvas.focus({preventScroll:true})
+   try{canvas.setPointerCapture(e.pointerId)}catch{}
+   const erasing=erase||rubber,b=erasing?basic:brush
+   const color=$('paintColor').value
+   const tips=erasing||!assets.tips.length?[solidTip(b,color)]:assets.tips.map(t=>tint(t,color))
+   let pattern=null
+   if(!erasing&&assets.texture){
+     pattern=ink.createPattern(assets.texture,'repeat')
+     const f=clamp(b.textureScale,.05,8)*scale
+     pattern.setTransform(new DOMMatrix().rotate(b.textureRotation||0).scale(f))
+   }
+   ink.clearRect(0,0,marks.width,marks.height)
+   device=e.pointerType
+   record={id:e.pointerId,pen:device==='pen',erase:erasing,force:forceSize,box:canvas.getBoundingClientRect(),
+     b,tips,index:0,pattern,curve:calibrated?profile.points:line,size:Number($('paintSize').value)}
+   sample(record,e);feedback(record.p);present();positionCursor(e);display()
+ }
+ function positionCursor(e){
+   if(e.pointerType==='touch'||panel.hidden)return
+   const box=record?.box||canvas.getBoundingClientRect()
+   const x=e.clientX-box.left,y=e.clientY-box.top
+   cursor.hidden=x<0||x>box.width||y<0||y>box.height
+   cursor.style.left=x+'px';cursor.style.top=y+'px'
+   const f=record?(record.force?record.p:response(record.b.pressure.size,record.p)):1
+   cursor.style.width=cursor.style.height=Math.max(3,Number($('paintSize').value)*f)+'px'
+ }
+ function move(e){
+   if(e.pointerType==='touch'||record&&e.pointerId!==record.id)return
+   if(record){
+     if(!(e.buttons&33)){finish();return}
+     const events=e.getCoalescedEvents?.()
+     if(events?.length)for(const point of events)sample(record,point)
+     else sample(record,e)
+     feedback(record.p)
+     if(!frame)frame=requestAnimationFrame(present)
+   }
+   positionCursor(e)
+ }
+ function finish(e){
+   const r=record
+   if(!r||e&&e.pointerId!==r.id)return
+   if(e?.type==='pointerup'&&r.last&&(e.clientX!==r.last.x+r.box.left||e.clientY!==r.last.y+r.box.top)){
+     // A button release reports zero pressure. Don't turn it into a pressure
+     // spike on inverted curves, or bridge a lost device to a synthetic (0,0).
+     if(e.clientX||e.clientY)sample(r,{clientX:e.clientX,clientY:e.clientY,pressure:r.raw})
+   }
+   present();record=null
+   if(canvas.hasPointerCapture(r.id))canvas.releasePointerCapture(r.id)
+   if(r.bounds){
+     const [x,y,x1,y1]=r.bounds,w=x1-x,h=y1-y,ctx=sheet.getContext('2d')
+     remember([x,y,w,h]);ctx.clearRect(x,y,w,h);ctx.drawImage(canvas,x,y,w,h,x,y,w,h)
+     if(!r.erase)visibleInk=true
+   }
+   feedback();cursor.hidden=true;controls()
+ }
+ function setPaper(){
+   paper.classList.toggle('dark',dark)
+   const input=$('paintColor')
+   if(['#252932','#f5f3ed'].includes(input.value))input.value=dark?'#f5f3ed':'#252932'
+   input.parentElement.style.backgroundColor=input.value
+ }
+ function fit(x,y,w,h){
+   w=clamp(w,Math.min(innerWidth-12,306),innerWidth-12)
+   h=clamp(h,Math.min(innerHeight-12,230),innerHeight-12)
+   Object.assign(panel.style,{left:clamp(x,6,innerWidth-w-6)+'px',top:clamp(y,6,innerHeight-h-6)+'px',
+     width:w+'px',height:h+'px',bottom:'auto',right:'auto'})
+ }
+ function reposition(){
+   if(panel.hidden||full()||!panel.style.left)return
+   const b=panel.getBoundingClientRect()
+   fit(b.left,b.top,b.width,b.height)
+ }
+ function dragHandle(handle,resizing){
+   handle.onpointerdown=e=>{
+     if(e.button!==0||placement||record||full())return
+     e.preventDefault()
+     handle.setPointerCapture(e.pointerId)
+     placement={id:e.pointerId,x:e.clientX,y:e.clientY,box:panel.getBoundingClientRect()}
+   }
+   handle.onpointermove=e=>{
+     if(!placement||placement.id!==e.pointerId)return
+     const {x,y,box:b}=placement,dx=e.clientX-x,dy=e.clientY-y
+     if(resizing)fit(b.left,b.top,Math.min(b.width+dx,innerWidth-b.left-6),Math.min(b.height+dy,innerHeight-b.top-6))
+     else fit(b.left+dx,b.top+dy,b.width,b.height)
+   }
+   handle.onlostpointercapture=()=>{placement=null}
+ }
+ function action(act){
+   if(record)finish()
+   if(act==='paint'||act==='paintClose'){
+     if(!panel.hidden){
+       clearTimeout(timer);requestID++;panel.hidden=true;loading=false
+       document.querySelector('[data-act="paint"]')?.focus({preventScroll:true})
+     }else{
+       panel.hidden=false;reposition();sizePaper()
+       canvas.focus({preventScroll:true});readSettings()
+     }
+   }else if(!panel.hidden){
+     switch(act){
+       case 'paintExpand':panel.classList.toggle('expanded');reposition();sizePaper();break
+       case 'paintPaper':dark=!dark;setPaper();break
+       case 'paintPressure':calibrated=!calibrated;feedback();break
+       case 'paintEraser':erase=!erase;break
+       case 'paintForce':forceSize=!forceSize;erase=false;break
+       case 'paintReset':sizes(brush.size);break
+       case 'paintUndo':history(past,future);break
+       case 'paintRedo':history(future,past);break
+       case 'paintClear':
+         if(visibleInk){
+           remember([0,0,sheet.width,sheet.height])
+           sheet.getContext('2d').clearRect(0,0,sheet.width,sheet.height)
+           visibleInk=false;redraw()
+         }
+         break
+     }
+   }
+   display()
+ }
+ function shortcut(e){
+   const key=e.key.toLowerCase(),ctrl=e.ctrlKey||e.metaKey
+   if(ctrl&&key==='p'){e.preventDefault();if(!e.repeat)action('paint');return true}
+   if(panel.hidden)return false
+   if(key==='escape'&&full()){e.preventDefault();action('paintExpand');return true}
+   if(!panel.contains(e.target))return false
+   if(key==='escape')action(full()?'paintExpand':'paintClose')
+   else if(ctrl&&key==='z')action(e.shiftKey?'paintRedo':'paintUndo')
+   else if(ctrl&&key==='y')action('paintRedo')
+   else if(!ctrl&&(key==='['||key===']'))sizes(Number($('paintSize').value)*(key===']'?1.15:1/1.15))
+   else if(!ctrl&&(key==='b'||key==='e')){erase=key==='e';display()}
+   else return true
+   e.preventDefault();return true
+ }
+ $('paintWindow').innerHTML=btn('expand','放大试画板','paintExpand')+btn('x','收起试画板','paintClose')
+ $('paintInks').innerHTML=btn('eraser','切换橡皮擦','paintEraser')+btn('contrast','切换画纸底色','paintPaper')
+ $('paintEdit').innerHTML=btn('restore','还原笔径','paintReset')+sep+btn('undo','撤销笔迹  Ctrl Z','paintUndo')+
+  btn('redo','重做笔迹  Ctrl Y','paintRedo')+btn('trash','清空试画板','paintClear',true,'danger')
+ $('paintModes').innerHTML=btn('dynamics','同步 CSP 压感','paintPressure')+btn('pressSize','笔径试压','paintForce')
+ control('Pressure').querySelector('svg').id='paintCurve'
+ control('Eraser').dataset.key='E / B'
+ $('paintSize').oninput=e=>sizes(Number(e.target.value))
+ $('paintColor').oninput=()=>{erase=false;setPaper();display()}
+ canvas.onpointerdown=begin;canvas.onpointermove=move
+ for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,finish)
+ canvas.onpointerleave=()=>{cursor.hidden=true}
+ canvas.oncontextmenu=e=>e.preventDefault()
+ dragHandle($('paintGrip'),false);dragHandle($('paintResize'),true)
+ $('paintGrip').ondblclick=()=>action('paintExpand')
+ new ResizeObserver(sizePaper).observe(paper)
+ window.addEventListener('resize',reposition)
+ window.addEventListener('blur',()=>{finish();placement=null;cursor.hidden=true})
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)finish()})
+ return {trigger,selection,action,shortcut}
+}
+const paintPad=createPaintPad()
 document.querySelectorAll('[data-i]').forEach(el=>el.innerHTML=icon(el.dataset.i))
 $('tree').setAttribute('role','tree')
 window.addEventListener('focus',()=>poll())

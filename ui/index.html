@@ -36,6 +36,33 @@
   <span id="pending"></span>
   <div id="updates" class="tools"></div>
 </footer>
+<section id="paintPanel" aria-label="试画板" hidden>
+  <div id="paintHead">
+    <div id="paintGrip"><span data-i="grip"></span><span data-i="pad"></span><strong id="paintName"></strong></div>
+    <div class="tools" id="paintWindow"></div>
+  </div>
+  <div id="paintBar">
+    <div class="tools" id="paintInks"></div>
+    <label class="inkPicker" data-tip="选择试画颜色"><input id="paintColor" type="color" aria-label="试画颜色" value="#252932"></label>
+    <input id="paintSize" type="range" min="0.5" max="300" step="0.1" value="16" aria-label="试画笔径" data-tip="调整试画笔径" data-key="[ ]">
+    <output for="paintSize" id="paintSizeValue"></output>
+    <div class="tools" id="paintEdit"></div>
+  </div>
+  <div id="paintPaper">
+    <canvas id="paintCanvas" tabindex="0" aria-label="试画区域，支持压感笔和鼠标"></canvas>
+    <span id="penCursor" hidden></span>
+  </div>
+  <div id="paintFoot">
+    <div id="paintModes" class="tools"></div>
+    <span id="paintSource"></span>
+    <span id="paintKind"></span>
+    <div id="paintReadout" data-tip="当前笔压">
+      <meter min="0" max="1" value="0" id="paintPressure" aria-label="当前笔压"></meter>
+      <output id="paintPercent">0%</output>
+    </div>
+    <span id="paintResize" data-i="resize"></span>
+  </div>
+</section>
 <div id="toast" role="status" hidden></div>
 <dialog id="dialog" aria-labelledby="title"><div class="dialogtop"><b id="title"></b><div id="close"></div></div>
 <div id="content"></div><div id="dialogbuttons"></div></dialog>

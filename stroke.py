@@ -252,6 +252,108 @@ def orderseq(n,k,rng,count):
 CSPRAY,LSPRAY=35.,.90
 def aspx(size,unit):
     return max(.1,float(size or 1)*(10 if unit==2 else 1))
+
+
+_MAX_CURVE_POINTS = 256
+
+
+def decode_curve(blob):
+    """Read a complete CSP graph with strictly increasing normalized inputs."""
+    if not isinstance(blob, bytes) or len(blob) < 44:
+        return None
+    header, count, stride = unpack('>3I', blob, 0)
+    if (header != 12 or stride != 16 or not 2 <= count <= _MAX_CURVE_POINTS
+            or len(blob) != header + count * stride):
+        return None
+    points = []
+    for i in range(count):
+        x, y = unpack('>2d', blob, header + i * stride)
+        if not (0 <= x <= 1 and 0 <= y <= 1) or (points and x <= points[-1][0]):
+            return None
+        points.append([x, y])
+    if points[0][0] != 0 or points[-1][0] != 1:
+        return None
+    return points
+
+
+def pressure_curve(blob):
+    """Return the enabled pressure channel as [input, multiplier] pairs.
+
+    Follow eff()'s first channel, without baking in the simulated path's
+    tilt, velocity or random values. Other channels may follow the first.
+    """
+    if not (flags(blob) & 16) or len(blob) < 44:
+        return None
+    start, floor, length = u(blob, 0), u(blob, 12), u(blob, 32)
+    if (start not in (44, 48) or start + length > len(blob) or floor > 100
+            or length > 12 + 16 * _MAX_CURVE_POINTS):
+        return None
+    floor /= 100
+    if length == 0:
+        return [[0., floor], [1., 1.]]
+    points = decode_curve(blob[start:start + length])
+    if points is None:
+        return None
+    return [[x, floor + (1 - floor) * y] for x, y in points]
+
+
+def paint_settings(params, uid):
+    """Export only the selected brush's numeric controls, never paths or blobs."""
+    item = params.get(uid)
+    if not item:
+        return None
+    v = item['v']
+    tips, textures = item['active'][:2]
+
+    def number(key, default, low=0, high=100):
+        value = v.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value):
+            return default
+        return max(low, min(high, value))
+
+    def size(key, default):
+        # Match the palette preview's estimate when no canvas DPI is available.
+        return aspx(number(key, default, .01, 10000), v.get(key + 'Unit'))
+
+    mode = int(number('BrushAutoIntervalType', 0, 0, 3))
+    spacing = (number('BrushInterval', 10, .1, 2000) / 100, .25, .1, .045)[mode]
+    spray = bool(v.get('BrushUseSpray'))
+    rotation = 'BrushRotationInSpray' if spray else 'BrushRotation'
+    rotation_mask = int(number('BrushRotationEffectorInSpray' if spray else
+                               'BrushRotationEffector', 0, 0, 0xffffffff))
+    random_key = 'BrushRotationRandomInSpray' if spray else 'BrushRotationRandomScale'
+    curves = {
+        'size': 'BrushSize', 'opacity': 'BrushOpacity', 'flow': 'BrushFlow',
+        'thickness': 'BrushThickness', 'spacing': 'BrushInterval',
+        'texture': 'TextureDensity', 'spraySize': 'BrushSpraySize',
+        'sprayDensity': 'BrushSprayDensity',
+    }
+    pressure = {name: pressure_curve(v.get(key + 'Effector')) for name, key in curves.items()}
+    if not spray:
+        pressure['spraySize'] = pressure['sprayDensity'] = None
+    if not textures:
+        pressure['texture'] = None
+    return dict(
+        size=size('BrushSize', 1), opacity=number('Opacity', 100) / 100,
+        flow=number('BrushFlow', 100) / 100, hardness=number('BrushHardness', 100) / 100,
+        thickness=number('BrushThickness', 100, 1, 1000) / 100,
+        vertical=bool(v.get('BrushVerticalThicknes')),
+        rotation=number(rotation, 0, -360, 360), followDirection=bool(rotation_mask & 64),
+        rotationRandom=number(random_key, 100) * 1.8 if rotation_mask & 128 else 0,
+        spacing=spacing, minPixel=bool(v.get('BrushAtLeast1Pixel')),
+        patternOrder=int(number('BrushPatternOrderType', 0, 0, 5)),
+        tips=len(tips), texture=bool(textures),
+        textureScale=number('TextureScale2', number('TextureScale', 100, 1, 10000), 1, 10000) / 100,
+        textureDensity=number('TextureDensity', 100) / 100,
+        textureReverse=bool(v.get('TextureReverseDensity')),
+        textureRotation=number('TextureRotate', 0, -360, 360),
+        pixel=item['NodeInputOp'] == 14, spray=spray, spraySize=size('BrushSpraySize', 1),
+        sprayDensity=number('BrushSprayDensity', 1, 1, 100),
+        ribbon=bool(v.get('BrushRibbon')), dual=bool(v.get('UseDualBrush')),
+        pressure=pressure,
+    )
+
+
 def components(x,dual):
     v=x['v']
     p='Dual' if dual else 'Brush'

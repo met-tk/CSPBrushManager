@@ -306,4 +306,74 @@ body.busy,body.busy *{cursor:progress!important}
  #pending{padding-left:6px}
 }
 @media(max-width:360px){#total:has(+ #selection:not(:empty)){display:none}#bar button{width:26px}}
+/* The scratchpad floats above the library so selecting another brush stays one click away. */
+#paintPanel{
+ position:fixed;z-index:5;right:18px;bottom:46px;display:grid;
+ grid-template-columns:minmax(0,1fr);grid-template-rows:38px 40px minmax(0,1fr) 34px;
+ width:clamp(430px,46vw,740px);height:clamp(330px,52vh,620px);
+ max-width:calc(100vw - 12px);max-height:calc(100dvh - 12px);
+ border-radius:8px;background:#303135;box-shadow:0 10px 40px #090a0d94,0 0 0 1px #56595f;
+ overflow:hidden;container-type:inline-size
+}
+#paintPanel.expanded{inset:6px!important;width:auto!important;height:auto!important}
+#paintPanel :is(button,.inkPicker){width:28px;height:28px;flex:none}
+#paintPanel button svg{width:17px;height:17px}
+#paintPanel .tools{gap:2px}
+#paintHead,#paintBar,#paintGrip,#paintFoot,#paintReadout{display:flex;align-items:center}
+#paintHead{padding:0 6px;background:#36373c;border-bottom:1px solid #202125;gap:6px}
+#paintGrip{min-width:0;height:100%;gap:7px;flex:1;cursor:move;touch-action:none}
+.expanded #paintGrip{cursor:default}
+#paintGrip [data-i="grip"] svg{stroke-width:3;width:14px;color:#92959d}
+#paintGrip [data-i="pad"]{color:var(--blue)}
+#paintName{font-size:13px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#paintBar{padding:0 9px;gap:8px;box-shadow:inset 0 -1px #1d1e21}
+#paintBar .inkPicker{width:23px;height:23px;position:relative;background:#252932;border-radius:50%;box-shadow:0 0 0 1px #868a91,inset 0 0 0 3px #303135}
+#paintColor{position:absolute;width:100%;height:100%;opacity:0;inset:0;cursor:pointer}
+.inkPicker:focus-within{outline:2px solid var(--blue);outline-offset:2px}
+#paintSize{margin:0 0 0 5px;height:20px;width:0;flex:1 1 0;min-width:32px;accent-color:var(--blue);cursor:ew-resize;appearance:none;background:none}
+#paintSize::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#56595f}
+#paintSize::-webkit-slider-thumb{appearance:none;background:#c6dfff;width:12px;height:12px;border-radius:50%;margin-top:-4px}
+#paintSizeValue,#paintPercent{font-size:12px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#paintSizeValue{min-width:52px}
+#paintPaper{position:relative;min-height:0;overflow:hidden;background:#efeee9;isolation:isolate}
+#paintPaper.dark{background:#26282e}
+#paintCanvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair;outline-offset:-2px;-webkit-user-select:none}
+#paintCanvas:focus:not(:focus-visible){outline:0}
+#paintCanvas[aria-busy="true"]{cursor:progress}
+#penCursor{position:absolute;pointer-events:none;border:1px solid #fff;mix-blend-mode:difference;border-radius:50%;transform:translate(-50%,-50%)}
+#paintFoot{font-size:11px;padding:0 6px 0 8px;gap:8px;color:var(--dim);border-top:1px solid #191a1c}
+#paintFoot button{height:24px;width:26px}
+#paintSource,#paintKind{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#paintSource{color:#d8dce3}
+#paintSource.fallback{color:var(--warn)}
+#paintKind{flex:1;min-width:0;text-align:right}
+#paintReadout{gap:5px;flex:none}
+#paintPressure{height:11px;width:74px}
+#paintPressure::-webkit-meter-optimum-value{background:var(--teal)}
+#paintPercent{width:32px;color:#e2e3e7}
+#paintResize{cursor:nwse-resize;touch-action:none;color:#888d95;padding:6px 0 0 3px}
+#paintResize svg{width:13px;height:13px}
+.expanded #paintResize{visibility:hidden}
+@container (max-width:452px){
+ #paintBar{gap:5px;padding:0 5px}
+ #paintPanel :is(#paintEdit,#paintInks) button{width:25px}
+ #paintPanel .tools{gap:0}
+ #paintBar .sep{display:none}
+ #paintFoot{gap:4px}#paintPressure{width:46px}
+ #paintSizeValue{font-size:11px;min-width:45px}
+ #paintKind{font-size:10px}
+}
+@container (max-width:342px){
+ #paintPanel :is(#paintEdit,#paintInks) button{width:22px}
+ #paintSize{margin:0;min-width:20px}
+ #paintBar .inkPicker{width:18px;height:18px}
+ #paintBar{gap:3px}
+ #paintKind{display:none}
+ #paintReadout{margin-left:auto}
+}
+@media(max-width:540px){
+ #paintPanel{right:6px;bottom:36px}
+ #bar button{width:26px}
+}
+@media(max-height:400px){#paintPanel{bottom:6px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}

@@ -26,6 +26,50 @@ def memory(data):
         yield db
     finally:db.close()
 
+def pressure_profile(path):
+    """Read only the last saved global adjustment, independently of the brush DB."""
+    def linear(status):
+        return dict(points=[[0, 0], [1, 1]], source='csp' if status=='default' else 'linear',
+                    status=status)
+
+    try:
+        info=snapshots._check_path(path)
+        if not 0 < info.st_size <= 1024*1024:
+            return linear('unsupported')
+    except FileNotFoundError:
+        return linear('missing')
+    except ValueError:
+        return linear('unsupported')
+    except OSError:
+        return linear('busy')
+    try:
+        data=io.read_stable(path)
+    except (ValueError,OSError):
+        return linear('busy')
+    if not data.startswith(b'SQLite format 3\0') or data[18:20]!=b'\x01\x01':
+        return linear('unsupported')
+    try:
+        with memory(data) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='Pressure'").fetchone():
+                return linear('unsupported')
+            rows=db.execute('SELECT Version, PressureGraphInitialized, PressureGraph FROM Pressure LIMIT 2').fetchall()
+    except (sqlite3.Error,ValueError,OverflowError):
+        return linear('unsupported')
+    if len(rows)!=1:
+        return linear('unsupported')
+    version,initialized,graph=rows[0]
+    if version!=1:
+        return linear('unsupported')
+    if initialized==0 and graph in (None,b''):
+        return linear('default')
+    if initialized!=1 or not isinstance(graph,bytes):
+        return linear('unsupported')
+    # A custom profile is only usable if it matches CSP's known XY graph format.
+    points=stroke.decode_curve(graph)
+    if not points:
+        return linear('unsupported')
+    return dict(points=points,source='csp',status='synced')
+
 def operations(batches):
     return [op for b in batches for op in b['ops']]
 
@@ -190,6 +234,16 @@ class Library:
     def command(self,body):
         with self.lock:
             cmd=body['cmd']
+            if cmd=='paint_settings':
+                # No refresh, reconciliation or writes. Recheck the small settings
+                # file even when the tool database revision has not changed.
+                response=pressure_profile(self.path.with_name('AdjustPressure.prgr'))
+                uid=body.get('uid')
+                response['brush']=None
+                if (isinstance(uid,str) and uid in self.params
+                        and body.get('rev',self.revision)==self.revision):
+                    response['brush']=stroke.paint_settings(self.params,uid)
+                return response
             if cmd.startswith('snapshot_'):
                 response=self.snapshots.command(body)
                 if cmd=='snapshot_restore':
