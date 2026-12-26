@@ -137,6 +137,142 @@ class PaintSettingsTests(unittest.TestCase):
         self.assertIsNone(off['pressure']['mixAmount'])
         self.assertIsNone(off['pressure']['mixDensity'])
 
+    def test_dual_tips_have_independent_units_textures_and_dynamics(self):
+        data = params(BrushSize=20, Opacity=40, BrushOpacityEffector=channel(),
+                      BrushUseWaterColor=1, BrushUseSpray=0, TextureScale2=40,
+                      UseDualBrush=1, SyncDualBrushSize=1, DualBrushCompositeMode=12,
+                      DualSize=3, DualSizeUnit=2, DualSizeEffector=channel(floor=15),
+                      DualAntiAlias=0, DualFlow=25, DualAdjustFlowByInterval=1,
+                      DualUseSpray=1, DualSpraySize=2, DualSpraySizeUnit=2,
+                      DualSpraySizeSyncBrushSize=0, DualSprayBias=-75,
+                      DualSprayDensity=16, DualSprayDensityEffector=channel(floor=10),
+                      DualRotationInSpray=90, DualRotationEffectorInSpray=128,
+                      DualRotationRandomInSpray=50, DualBlendPatternByDarken2=1,
+                      DualPatternReverseHorizontal=2, DualPatternReverseVertical=3,
+                      DualTextureDensityEffector=channel(floor=30), DualTextureScale=120,
+                      DualTextureForPlot=1, DualTextureBrightness=-20, DualTextureContrast=40,
+                      DualTextureCompositeMode=7)
+        data['A']['active'][2:] = [[Path('second-1'), Path('second-2')], [Path('paper-2')]]
+        main = stroke.paint_settings(data, 'A')
+        self.assertEqual((main['dual'], main['dualMode'], main['dualSync']), (True, 12, True))
+        self.assertEqual((main['size'], main['opacity'], main['textureScale']), (20, .4, .4))
+        self.assertIsNone(main['pressure']['sprayDensity'])
+        other = main['secondary']
+        self.assertEqual((other['tips'], other['size'], other['flow'], other['antiAlias']), (2, 30, .25, 0))
+        self.assertEqual((other['opacity'], other['pressure']['opacity'], other['mix']), (1, None, False))
+        self.assertEqual(other['pressure']['size'], [[0, .15], [1, 1]])
+        self.assertEqual(other['pressure']['sprayDensity'], [[0, .1], [1, 1]])
+        self.assertEqual((other['spraySize'], other['sprayBias'], other['spraySync']), (20, -75, False))
+        self.assertEqual((other['rotation'], other['rotationRandom']), (90, 90))
+        self.assertEqual((other['adjustFlow'], other['darken'], other['flipX'], other['flipY']),
+                         (True, True, 2, 3))
+        self.assertEqual((other['texture'], other['textureScale'], other['texturePerDab']), (True, 1.2, True))
+        self.assertEqual((other['textureBrightness'], other['textureContrast'], other['textureMode']),
+                         (-20, 40, 7))
+        self.assertEqual(other['pressure']['texture'], [[0, .3], [1, 1]])
+        self.assertNotIn('second-', json.dumps(main, allow_nan=False))
+        data['A']['v']['UseDualBrush'] = 0
+        off = stroke.paint_settings(data, 'A')
+        self.assertIsNone(off['secondary'])
+        self.assertFalse(off['dualSync'])
+
+    def test_inactive_spray_ribbon_and_mixing_parameters_do_not_leak(self):
+        data = params(BrushUseWaterColor=1, BrushUseWaterColor2=None, BrushBlur=1.5,
+                      BrushBlurUnit=2, BrushBlurLinkSize=1, BrushBlurEffector=channel(),
+                      BrushUseSpray=1, BrushSpraySizeSyncBrushSize=1, BrushSprayBias=100,
+                      BrushRibbon=1, BrushIntervalEffector=channel(), BrushAutoIntervalType=1,
+                      BrushPatternOrderType=0, BrushPatternOrderType2=5)
+        main = stroke.paint_settings(data, 'A')
+        self.assertEqual((main['mixBlur'], main['mixBlurAuto']), (15, True))
+        self.assertEqual(main['pressure']['mixBlur'], [[0, 0], [1, 1]])
+        self.assertEqual((main['ribbon'], main['spraySync'], main['sprayBias']), (False, True, 100))
+        self.assertEqual(main['patternOrder'], 5)
+        self.assertIsNone(main['pressure']['spacing'])
+        data['A']['v'].update(BrushUseSpray=0, BrushUseWaterColor2=0, BrushAutoIntervalType=0)
+        ribbon = stroke.paint_settings(data, 'A')
+        self.assertTrue(ribbon['ribbon'])
+        self.assertEqual((ribbon['spraySync'], ribbon['sprayBias'], ribbon['mixBlurAuto']), (False, 0, False))
+        self.assertIsNone(ribbon['pressure']['mixBlur'])
+        data['A']['active'][0].clear()
+        plain = stroke.paint_settings(data, 'A')
+        self.assertFalse(plain['ribbon'])
+        self.assertEqual(plain['pressure']['spacing'], [[0, 0], [1, 1]])
+
+    def test_eraser_keeps_its_tip_and_disables_paint_mixing(self):
+        for op, mode in ((12, 0), (10, 27), (11, 27)):
+            with self.subTest(op=op):
+                data = params(CompositeMode=mode, BrushUseWaterColor=1, BrushFlow=24,
+                              BrushMixColorEffector=channel(), BrushFlowEffector=channel())
+                data['A']['NodeInputOp'] = op
+                out = stroke.paint_settings(data, 'A')
+                self.assertEqual((out['toolType'], out['eraser'], out['mix']), ('eraser', True, False))
+                self.assertEqual((out['tips'], out['texture'], out['flow']), (1, True, .24))
+                self.assertEqual(out['pressure']['flow'], [[0, 0], [1, 1]])
+                self.assertIsNone(out['pressure']['mixAmount'])
+
+
+class SpecializedToolTests(unittest.TestCase):
+    def settings(self, tool_type, **values):
+        data = params(**values)
+        data['A']['toolType'] = tool_type
+        data['A']['active'] = [[], [], [], []]
+        result = stroke.paint_settings(data, 'A')
+        self.assertEqual(result['toolType'], tool_type)
+        json.dumps(result, allow_nan=False)
+        return result
+
+    def test_clone_and_navigation_keep_their_own_controls(self):
+        clone = self.settings('clone', StampAdjustPosition=0, StampSetReferPointMode=1,
+                              BrushSize=32, BrushHardness=30, BrushSizeEffector=channel())
+        self.assertEqual((clone['cloneAligned'], clone['cloneSourceMode']), (False, 1))
+        self.assertEqual((clone['size'], clone['hardness']), (32, .3))
+        self.assertEqual(clone['pressure']['size'], [[0, 0], [1, 1]])
+        self.assertNotIn('cloneAligned', self.settings('hand', StampAdjustPosition=1))
+        zoom = self.settings('zoom', ZoomExpand=0, ZoomDragType=1)
+        self.assertEqual((zoom['zoomExpand'], zoom['zoomDragType']), (False, 1))
+        rotate = self.settings('rotate', RotateLockAngle=1, RotateLockAngleStep=15, RotateDoubleClick=0)
+        self.assertEqual((rotate['rotateLock'], rotate['rotateStep'], rotate['rotateDoubleClick']),
+                         (True, 15, 0))
+
+    def test_eyedropper_layer_and_display_sources(self):
+        layer = self.settings('eyedropper', SpuitReferType=0, SpuitUseAroundPixel=1,
+                              SpuitAroundPixel=1.2, SpuitAroundPixelUnit=2, SpuitNotReferPaper=1)
+        self.assertEqual((layer['pickSource'], layer['pickRadius'], layer['pickNoPaper']), (0, 12, True))
+        screen = self.settings('eyedropper', SpuitReferType=2, SpuitUseAroundPixel=0, SpuitAroundPixel=5)
+        self.assertEqual((screen['pickSource'], screen['pickRadius']), (2, 0))
+
+    def test_liquify_strength_has_a_distinct_pressure_curve(self):
+        liquify = self.settings('liquify', BrushSize=24, BrushSizeEffector=channel(mask=0),
+                                LiquifyOperation=6, LiquifyStrength=70, LiquifyDensity=50,
+                                LiquifyStrengthEffector=channel(floor=15),
+                                LiquifyReferDraggedArea=1, LiquifyAntiAlias=0)
+        self.assertEqual((liquify['size'], liquify['liquifyMode'], liquify['liquifyStrength'],
+                          liquify['liquifyDensity']), (24, 6, .7, .5))
+        self.assertEqual((liquify['liquifyReferDragged'], liquify['liquifyAntiAlias']), (True, False))
+        self.assertIsNone(liquify['pressure']['size'])
+        self.assertEqual(liquify['pressure']['liquifyStrength'], [[0, .15], [1, 1]])
+
+    def test_gradient_eraser_keeps_the_gradient_operation(self):
+        blob = struct.pack('>4I', 16, 28, 2, 16)
+        blob += struct.pack('>7I', 0, 0, 0, 0xffffffff, 1, 0, 0)
+        blob += struct.pack('>7I', 0, 0, 0, 0, 1, 32768, 0)
+        out = self.settings('gradient', CompositeMode=27, Opacity=65, GradationData=blob,
+                            GradationShapeKind=2, GradationRepeatType=3)
+        self.assertTrue(out['eraser'])
+        self.assertEqual((out['opacity'], out['gradient']['shape'], out['gradient']['repeat']),
+                         (.65, 2, 3))
+        self.assertEqual([s['alpha'] for s in out['gradient']['stops']], [1, 0])
+
+    def test_geometry_uses_line_or_shape_constraints(self):
+        line = self.settings('line', LineLockAngle=1, LineLockAngleStep=5, ShapeLockAngleStep=45)
+        self.assertEqual((line['geometry']['lockAngle'], line['geometry']['angleStep']), (True, 5))
+        shape = self.settings('rectangle', ShapeStartCenter=1, FixedShapeUseAspect=1,
+                              FixedShapeWidthRate=3, FixedShapeHeightRate=2, RotateShape=1,
+                              FixedShapeUseRoundCorner=1, FixedShapeRoundSize=2, FixedShapeRoundSizeUnit=2,
+                              FixedShapeRoundValueType=0, ShapeStrokeAndFillType=0)['geometry']
+        self.assertTrue(shape['center'] and shape['lockAspect'] and shape['rotateAfter'])
+        self.assertEqual((shape['aspect'], shape['roundRadius'], shape['paintMode']), (1.5, 20, 0))
+
 
 if __name__ == '__main__':
     unittest.main()

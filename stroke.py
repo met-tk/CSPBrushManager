@@ -45,7 +45,8 @@ def readrefs(d):
     return out
 
 def active(v,i):
-    return bool((i<2 or v['UseDualBrush']) and (i%2==1 or v[('BrushUsePatternImage','DualUsePatternImage')[i//2]]))
+    return bool((i<2 or v.get('UseDualBrush')) and
+                (i%2==1 or v.get(('BrushUsePatternImage','DualUsePatternImage')[i//2])))
 def parseblocks(at,dt):
     assert at[20:38].decode('utf-16be')=='Parameter'
     w,h,nx,ny,fmt,am,cm,bpp=unpack('>8I',at,38)
@@ -126,22 +127,164 @@ def resolve(ref,mat,dirs):
     parts[:3]=dirs.get(parts[2],parts[:3])
     return mat.joinpath(*parts,'thumbnail','thumbnail.png')
 
-def assemble(db,ids,mat,dirs):
-    res={}
-    for row in db.execute("select v.*,n.NodeInputOp from Variant v join Node n on n.NodeVariantID=v.VariantID"):
-        v=dict(row)
-        item=ids.get(v['VariantID'])
-        if not item or item['kind']!='brush':continue
-        x={'v':v,'NodeInputOp':v['NodeInputOp']}
+# Observed CSP 145 input/output pairs. The same input may paint, select,
+# create a balloon or edit vectors. A tool's name, icon and group are editable.
+_TOOL_TYPES = {
+    (1, 1): 'zoom', (2, 2): 'hand', (3, 3): 'rotate',
+    (12, 12): 'eraser', (13, 13): 'clone', (14, 14): 'pixel',
+    (30, 20): 'selection', (31, 20): 'selection', (33, 20): 'selection',
+    (50, 20): 'autoSelect', (31, 31): 'lassoFill', (40, 40): 'moveLayer',
+    (41, 41): 'eyedropper', (34, 42): 'selectLayer', (45, 45): 'object',
+    (50, 50): 'fill', (10, 51): 'fillPen', (31, 51): 'encloseFill',
+    (52, 52): 'gradient', (10, 53): 'fillPen', (30, 53): 'encloseFill',
+    (50, 54): 'contourFill', (10, 60): 'frame', (30, 60): 'frame',
+    (33, 60): 'frame', (10, 61): 'balloon', (30, 61): 'balloon',
+    (33, 61): 'balloon', (62, 62): 'balloonTail', (63, 63): 'divideFrame',
+    (30, 64): 'focusLines', (33, 64): 'focusLines', (33, 65): 'speedLines',
+    (70, 70): 'text', (80, 80): 'vector', (10, 81): 'vector',
+    (82, 82): 'vector', (10, 83): 'vector', (84, 84): 'vector',
+    (85, 85): 'vector', (10, 90): 'ruler', (30, 90): 'ruler',
+    (32, 90): 'ruler', (33, 90): 'ruler', (91, 91): 'ruler',
+    (92, 92): 'ruler', (93, 93): 'ruler', (100, 100): 'lightTable',
+    (110, 110): 'timeline', (120, 120): 'liquify',
+}
+_CANVAS_TOOLS = {'zoom', 'hand', 'rotate', 'eyedropper', 'gradient', 'liquify'}
+_STROKE_TOOLS = {'eraser', 'clone', 'line', 'curve', 'rectangle', 'ellipse', 'polygon'}
+
+
+def tool_type(v):
+    pair = v.get('NodeInputOp'), v.get('NodeOutputOp')
+    if pair in ((10, 10), (11, 11)):
+        if v.get('CompositeMode') == 27:
+            return 'eraser'
+        if not _mix_enabled(v):
+            return None
+        if v.get('BrushMixColor') == v.get('BrushMixAlpha') == 0:
+            if v.get('BrushWaterColor') == 1:
+                return 'smudge' if v.get('BrushBlur') == 0 else 'blur'
+            return 'blend'
+        return 'watercolor'
+    if pair == (10, 20):
+        return 'selectionEraser' if v.get('SelectCreateType') == 2 else 'selectionPen'
+    if pair == (30, 30):
+        return {0:'rectangle', 1:'ellipse', 2:'polygon'}.get(v.get('FixedShapeKind'), 'shape')
+    if pair == (32, 32):
+        return {0:'line', 1:'curve'}.get(v.get('LineCurveKind'), 'shape')
+    if pair == (33, 33):
+        return {0:'polyline', 1:'spline', 3:'bezier'}.get(v.get('PolylineCurveKind'), 'shape')
+    return _TOOL_TYPES.get(pair)
+
+
+def _gradient_stops(blob):
+    # GradationData: big-endian header, a contiguous stop table, then each
+    # stop's mixing-rate curve. Newer headers contain two extra words.
+    if not isinstance(blob, bytes) or not 16 <= len(blob) <= 1024 * 1024:
+        return []
+    head, stride, count, point = unpack('>4I', blob)
+    if head not in (16, 24) or stride != 28 or point != 16 or not 2 <= count <= 4096:
+        return []
+    offset = head + count * stride
+    if offset > len(blob):
+        return []
+    stops = []
+    previous = 0
+    for i in range(count):
+        r, g, b, a, flags, pos, n = unpack('>7I', blob, head + i * stride)
+        if (not previous <= pos <= 32768 or flags & ~0x13 or flags & 3 == 3
+                or n > 256 or offset + n * point > len(blob)):
+            return []
+        previous = pos
+        curve = []
+        for _ in range(n):
+            x, y = unpack('>2d', blob, offset)
+            offset += point
+            if not (0 <= x <= 1 and 0 <= y <= 1) or (curve and curve[-1][0] > x):
+                return []
+            curve.append([x, y])
+        # Preserve endpoint jumps (e.g. the stripes preset ends at [1, 0]).
+        # An inactive curve can still have saved points in the blob.
+        stops.append(dict(pos=pos / 32768, rgb=[round(c * 255 / 0xffffffff) for c in (r,g,b)],
+                          alpha=a / 0xffffffff, ref=flags & 3,
+                          curve=curve if flags & 16 and n >= 2 else []))
+    return stops if offset == len(blob) else []
+
+
+def gradient_settings(v):
+    """Decode the saved gradient without exposing binary data or resolving UI colors."""
+    shape, repeat, angle = (v.get(k) for k in ('GradationShapeKind', 'GradationRepeatType',
+                                              'LineLockAngleStep'))
+    blob = v.get('GradationData')
+    stops = _gradient_stops(blob)
+    mixing, brightness = unpack('>2i', blob, 16) if stops and u(blob, 0) == 24 else (0, 0)
+    return dict(stops=stops, mixing=mixing if 0 <= mixing <= 3 else 0,
+                brightness=brightness if 0 <= brightness <= 4 else 0,
+                shape=shape if shape in (0, 1, 2) else 0,
+                repeat=repeat if repeat in (0, 1, 2, 3) else 0,
+                center=bool(v.get('ShapeStartCenter')), dither=bool(v.get('GradationDither')),
+                snap=bool(v.get('LineLockAngle')),
+                angleStep=angle if isinstance(angle, (int, float)) and 0 < angle <= 360 else 45,
+                makeLayer=bool(v.get('GradationMakeLayer')))
+
+
+def _materials(v, mat, dirs):
+    paths, names = [], []
+    for slot, key in enumerate(cols):
+        paths.append([])
+        names.append([])
+        if not active(v, slot):
+            continue
         try:
-            rr=[readrefs(v[col]) if active(v,i) else [] for i,col in enumerate(cols)]
-            x['active']=[[resolve(r,mat,dirs) for r in seq] for seq in rr]
-            item.update(style=category(x),refs=[[r[2] for r in seq] for seq in rr],
-                size=round(v['BrushSize'] or 0,2),unit='mm' if v['BrushSizeUnit']==2 else 'px',
-                opacity=v['Opacity'],flow=v['BrushFlow'],dual=bool(v['UseDualBrush']))
-            res[item['id']]=x
-        except (ValueError,AssertionError,struct.error,IndexError):
-            item.update(style='unknown')
+            refs = readrefs(v.get(key))
+        except (ValueError, TypeError, struct.error, IndexError):
+            continue
+        for ref in refs:
+            try:
+                path = resolve(ref, mat, dirs)
+            except ValueError:
+                continue
+            paths[-1].append(path)
+            names[-1].append(ref[2])
+    return paths, names
+
+
+def assemble(db, ids, mat, dirs):
+    res = {}
+    for row in db.execute("SELECT v.*, n.NodeInputOp, n.NodeOutputOp FROM Variant v "
+                          "JOIN Node n ON n.NodeVariantID=v.VariantID"):
+        v = dict(row)
+        item = ids.get(v['VariantID'])
+        if not item:
+            continue
+        tool = tool_type(v)
+        if tool:
+            item['toolType'] = tool
+        # The layout kind remains the sole authority for editing. Canvas and
+        # geometry tools can be tried without granting any new write access.
+        if item['kind'] != 'brush' and tool not in _CANVAS_TOOLS and tool not in _STROKE_TOOLS:
+            continue
+        x = dict(v=v, NodeInputOp=v['NodeInputOp'], toolType=tool, active=[[], [], [], []])
+        item['paintable'] = True
+        res[item['id']] = x
+        if tool in _CANVAS_TOOLS:
+            if tool == 'gradient':
+                gradient = gradient_settings(v)
+                item.update(gradientStops=gradient['stops'], gradientMixing=gradient['mixing'],
+                            gradientBrightness=gradient['brightness'])
+            elif tool == 'liquify':
+                item.update(size=round(v.get('BrushSize') or 1, 2),
+                            unit='mm' if v.get('BrushSizeUnit') == 2 else 'px')
+            continue
+        # Older databases omit some optional brush columns. Also, dot pens
+        # have a fixed one-pixel nib and no saved BrushSize.
+        for key, default in (('BrushSize', 1), ('BrushSizeUnit', 0), ('AntiAlias', 0),
+                             ('BrushOpacityEffector', None), ('UseDualBrush', 0),
+                             ('DualBrushCompositeMode', 0), ('Opacity', 100), ('BrushFlow', 100)):
+            if v.get(key) is None:
+                v[key] = default
+        x['active'], refs = _materials(v, mat, dirs)
+        item.update(style=category(x), refs=refs, size=round(v['BrushSize'], 2),
+                    unit='mm' if v['BrushSizeUnit'] == 2 else 'px',
+                    opacity=v['Opacity'], flow=v['BrushFlow'], dual=bool(v['UseDualBrush']))
     return res
 
 def png(img):
@@ -168,12 +311,12 @@ def preview(x):
 def category(x):
     v=x['v']
     if x['NodeInputOp']==14:return 'dot'
-    if v['BrushUsePatternImage'] and not x['active'][0]:return 'no-tip'
-    if v['BrushUseSpray']:return 'spray'
-    if v['BrushRibbon'] and x['active'][0]:return 'ribbon'
-    if v['UseDualBrush']:return 'dual'
-    if not x['active'][0]:return 'basic'
-    if v['BrushAutoIntervalType']==0 and v['BrushInterval']>=50:return 'space'
+    if v.get('BrushUsePatternImage') and not x['active'][0]:return 'no-tip'
+    if v.get('BrushUseSpray'):return 'spray'
+    if v.get('BrushRibbon') and x['active'][0]:return 'ribbon'
+    if v.get('UseDualBrush'):return 'dual'
+    if not x['active'][0]:return 'tex' if x['active'][1] else 'basic'
+    if v.get('BrushAutoIntervalType')==0 and (v.get('BrushInterval') or 0)>=50:return 'space'
     if len(x['active'][0])>1:return 'multi'
     if x['active'][1]:return 'tex'
     return 'mask'
@@ -297,72 +440,181 @@ def pressure_curve(blob):
     return [[x, floor + (1 - floor) * y] for x, y in points]
 
 
-def paint_settings(params, uid):
-    """Export only the selected brush's numeric controls, never paths or blobs."""
-    item = params.get(uid)
-    if not item:
-        return None
-    v = item['v']
-    tips, textures = item['active'][:2]
+def _paint_number(v, key, default, low=0, high=100):
+    value = v.get(key)
+    if type(value) not in (int, float) or not math.isfinite(value):
+        return default
+    return max(low, min(high, value))
+
+
+def _paint_distance(v, key, default=0):
+    # The pad has no document DPI. Match aspx(), but allow a zero radius.
+    return _paint_number(v, key, default, 0, 10000) * (10 if v.get(key + 'Unit') == 2 else 1)
+
+
+def _mix_enabled(v):
+    return bool(_paint_number(v, 'BrushUseWaterColor2', _paint_number(v, 'BrushUseWaterColor', 0)))
+
+
+def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
+    """Decode one tip. The second tip has its own dynamics and texture fields."""
+    prefix = 'Dual' if secondary else 'Brush'
+    texture = 'DualTexture' if secondary else 'Texture'
 
     def number(key, default, low=0, high=100):
-        value = v.get(key)
-        if type(value) not in (int, float) or not math.isfinite(value):
-            return default
-        return max(low, min(high, value))
+        return _paint_number(v, key, default, low, high)
 
     def size(key, default):
         # Match the palette preview's estimate when no canvas DPI is available.
         return aspx(number(key, default, .01, 10000), v.get(key + 'Unit'))
 
-    mode = int(number('BrushAutoIntervalType', 0, 0, 3))
-    spacing = (number('BrushInterval', 10, .1, 2000) / 100, .25, .1, .045)[mode]
-    spray = bool(v.get('BrushUseSpray'))
-    rotation = 'BrushRotationInSpray' if spray else 'BrushRotation'
-    rotation_mask = int(number('BrushRotationEffectorInSpray' if spray else
-                               'BrushRotationEffector', 0, 0, 0xffffffff))
-    random_key = 'BrushRotationRandomInSpray' if spray else 'BrushRotationRandomScale'
-    curves = {
-        'size': 'BrushSize', 'opacity': 'BrushOpacity', 'flow': 'BrushFlow',
-        'thickness': 'BrushThickness', 'spacing': 'BrushInterval',
-        'texture': 'TextureDensity', 'spraySize': 'BrushSpraySize',
-        'sprayDensity': 'BrushSprayDensity',
-        'mixAmount': 'BrushMixColor', 'mixDensity': 'BrushMixAlpha',
-    }
-    pressure = {name: pressure_curve(v.get(key + 'Effector')) for name, key in curves.items()}
-    mix = bool(v.get('BrushUseWaterColor'))
-    if not spray:
-        pressure['spraySize'] = pressure['sprayDensity'] = None
-    if not textures:
-        pressure['texture'] = None
-    if not mix:
-        pressure['mixAmount'] = pressure['mixDensity'] = None
+    def tip(key, default=0, low=0, high=100):
+        return number(prefix + key, default, low, high)
+
+    def curve(key, enabled=True):
+        return pressure_curve(v.get(prefix + key + 'Effector')) if enabled else None
+
+    mode = int(tip('AutoIntervalType', 0, 0, 3))
+    spacing = (tip('Interval', 10, .1, 2000) / 100, .25, .1, .045)[mode]
+    spray = bool(tip('UseSpray'))
+    ribbon = bool(tips and tip('Ribbon') and not spray)
+    rotation = 'RotationInSpray' if spray else 'Rotation'
+    rotation_mask = int(tip('RotationEffectorInSpray' if spray else
+                            'RotationEffector', 0, 0, 0xffffffff))
+    random_key = 'RotationRandomInSpray' if spray else 'RotationRandomScale'
+    # Older brushes have only the first generation of these fields.
+    order = tip('PatternOrderType', 0, 0, 5)
+    scale = number(texture + 'Scale', 100, 1, 10000)
+    darken = tip('BlendPatternByDarken')
+    if secondary:
+        darken = tip('BlendPatternByDarken2', darken)
+    else:
+        order = tip('PatternOrderType2', order, 0, 5)
+        scale = number('TextureScale2', scale, 1, 10000)
+    # Opacity and color mixing apply to the composed stroke, once.
+    mix = not secondary and not eraser and _mix_enabled(v)
+    blur = _paint_distance(v, prefix + 'Blur')
+    pressure = dict(
+        size=curve('Size'), opacity=curve('Opacity', not secondary), flow=curve('Flow'),
+        thickness=curve('Thickness'), spacing=curve('Interval', not mode and not ribbon),
+        texture=pressure_curve(v.get(texture + 'DensityEffector')) if textures else None,
+        spraySize=curve('SpraySize', spray), sprayDensity=curve('SprayDensity', spray),
+        mixAmount=curve('MixColor', mix), mixDensity=curve('MixAlpha', mix),
+        mixBlur=curve('Blur', mix),
+    )
     return dict(
-        size=size('BrushSize', 1), opacity=number('Opacity', 100) / 100,
-        flow=number('BrushFlow', 100) / 100, hardness=number('BrushHardness', 100) / 100,
-        thickness=number('BrushThickness', 100, 1, 1000) / 100,
-        vertical=bool(v.get('BrushVerticalThicknes')),
-        rotation=number(rotation, 0, -360, 360), followDirection=bool(rotation_mask & 64),
-        rotationRandom=number(random_key, 100) * 1.8 if rotation_mask & 128 else 0,
-        spacing=spacing, minPixel=bool(v.get('BrushAtLeast1Pixel')),
-        patternOrder=int(number('BrushPatternOrderType', 0, 0, 5)),
+        size=size(prefix + 'Size', 1), opacity=1 if secondary else number('Opacity', 100) / 100,
+        antiAlias=int(number('DualAntiAlias' if secondary else 'AntiAlias', 1, 0, 3)),
+        flow=tip('Flow', 100) / 100, hardness=tip('Hardness', 100) / 100,
+        thickness=tip('Thickness', 100, 1, 1000) / 100,
+        vertical=bool(tip('VerticalThicknes')),
+        rotation=tip(rotation, 0, -360, 360), followDirection=bool(rotation_mask & 64),
+        rotationRandom=tip(random_key, 100) * 1.8 if rotation_mask & 128 else 0,
+        spacing=spacing, minPixel=bool(tip('AtLeast1Pixel')),
+        patternOrder=int(order) if tips else 0,
+        flipX=int(tip('PatternReverseHorizontal', 0, 0, 3)) if tips else 0,
+        flipY=int(tip('PatternReverseVertical', 0, 0, 3)) if tips else 0,
+        adjustFlow=bool(tip('AdjustFlowByInterval')), darken=bool(darken),
         tips=len(tips), texture=bool(textures),
-        textureScale=number('TextureScale2', number('TextureScale', 100, 1, 10000), 1, 10000) / 100,
-        textureDensity=number('TextureDensity', 100) / 100,
-        textureReverse=bool(v.get('TextureReverseDensity')),
-        textureRotation=number('TextureRotate', 0, -360, 360),
-        pixel=item['NodeInputOp'] == 14, spray=spray, spraySize=size('BrushSpraySize', 1),
-        sprayDensity=number('BrushSprayDensity', 1, 1, 100),
-        ribbon=bool(v.get('BrushRibbon')), dual=bool(v.get('UseDualBrush')),
-        mix=mix, mixMode=int(number('BrushWaterColor', 0, 0, 2)),
-        mixAmount=number('BrushMixColor', 70) / 100,
-        mixDensity=number('BrushMixAlpha', 70) / 100,
-        mixStretch=number('BrushMixColorExtension', 35) / 100,
-        mixBlur=number('BrushBlur', 0, 0, 200),
-        mixPerceptual=int(number('BrushColorMixingMode', 0, 0, 1)) == 1,
-        mixLinearity=int(number('BrushLMSLinearity', 0, 0, 4)),
+        textureScale=scale / 100, textureDensity=number(texture + 'Density', 100) / 100,
+        textureReverse=bool(number(texture + 'ReverseDensity', 0)),
+        textureRotation=number(texture + 'Rotate', 0, -360, 360),
+        textureBrightness=number(texture + 'Brightness', 0, -100, 100),
+        textureContrast=number(texture + 'Contrast', 0, -100, 100),
+        textureMode=int(number(texture + 'CompositeMode', 0, 0, 9)),
+        texturePerDab=bool(textures and number(texture + 'ForPlot', 0)),
+        pixel=False, spray=spray, spraySize=size(prefix + 'SpraySize', 1),
+        sprayDensity=tip('SprayDensity', 1, 1, 100),
+        spraySync=spray and bool(tip('SpraySizeSyncBrushSize')),
+        sprayBias=tip('SprayBias', 0, -100, 100) if spray else 0,
+        ribbon=ribbon, dual=False,
+        mix=mix, mixMode=int(tip('WaterColor', 0, 0, 2)),
+        mixAmount=tip('MixColor', 70) / 100, mixDensity=tip('MixAlpha', 70) / 100,
+        mixStretch=tip('MixColorExtension', 35) / 100,
+        mixBlur=blur, mixBlurAuto=mix and bool(tip('BlurLinkSize')),
+        mixPerceptual=int(tip('ColorMixingMode', 0, 0, 1)) == 1,
+        mixLinearity=int(tip('LMSLinearity', 0, 0, 4)),
         pressure=pressure,
     )
+
+
+def _tool_settings(primary, v):
+    """Only expose controls belonging to the selected input/output operation."""
+    tool = primary['toolType']
+
+    def number(key, default=0, low=0, high=100):
+        return _paint_number(v, key, default, low, high)
+
+    if tool == 'clone':
+        primary.update(cloneAligned=bool(number('StampAdjustPosition', 1)),
+                       cloneSourceMode=int(number('StampSetReferPointMode', 0, 0, 2)))
+    elif tool == 'zoom':
+        primary.update(zoomExpand=bool(number('ZoomExpand', 1)),
+                       zoomDragType=int(number('ZoomDragType', 1, 0, 2)))
+    elif tool == 'rotate':
+        primary.update(rotateLock=bool(number('RotateLockAngle')),
+                       rotateStep=number('RotateLockAngleStep', 45, 1, 360),
+                       rotateDoubleClick=int(number('RotateDoubleClick', 1, 0, 2)))
+    elif tool == 'eyedropper':
+        primary.update(pickSource=int(number('SpuitReferType', 2, 0, 2)),
+                       pickRadius=_paint_distance(v, 'SpuitAroundPixel', 5)
+                       if number('SpuitUseAroundPixel') else 0,
+                       pickNoPaper=bool(number('SpuitNotReferPaper')))
+    elif tool == 'liquify':
+        primary.update(liquifyMode=int(number('LiquifyOperation', 0, 0, 6)),
+                       liquifyStrength=number('LiquifyStrength', 70) / 100,
+                       liquifyDensity=number('LiquifyDensity', 50) / 100,
+                       liquifyReferDragged=bool(number('LiquifyReferDraggedArea')),
+                       liquifyAntiAlias=bool(number('LiquifyAntiAlias', 1)))
+        primary['pressure']['liquifyStrength'] = pressure_curve(v.get('LiquifyStrengthEffector'))
+    elif tool == 'gradient':
+        primary['gradient'] = gradient_settings(v)
+    elif tool in ('line', 'curve', 'rectangle', 'ellipse', 'polygon'):
+        angle = 'LineLockAngle' if tool in ('line', 'curve') else 'ShapeLockAngle'
+        rounded = bool(number('FixedShapeUseRoundCorner'))
+        relative = number('FixedShapeRoundValueType') == 1
+        width = number('FixedShapeWidthRate', 1, .01, 10000)
+        height = number('FixedShapeHeightRate', 1, .01, 10000)
+        if number('FixedShapeAspectType') == 1:
+            width = max(.01, _paint_distance(v, 'FixedShapeWidth', 100))
+            height = max(.01, _paint_distance(v, 'FixedShapeHeight', 100))
+        primary['geometry'] = dict(
+            center=bool(number('ShapeStartCenter')),
+            vertices=int(number('FixedShapeVertexNumber', 6, 3, 100)),
+            lockAspect=bool(number('FixedShapeUseAspect')), aspect=width / height,
+            lockAngle=bool(number(angle)), angleStep=number(angle + 'Step', 45, 1, 360),
+            rotateAfter=bool(number('RotateShape')),
+            roundRadius=_paint_distance(v, 'FixedShapeRoundSize') if rounded and not relative else 0,
+            roundRate=number('FixedShapeRoundRate') / 100 if rounded and relative else 0,
+            paintMode=int(number('ShapeStrokeAndFillType', 1, 0, 2)),
+        )
+
+
+def paint_settings(params, uid):
+    """Export the selected tool's controls, never material paths or blobs."""
+    item = params.get(uid)
+    if not item:
+        return None
+    v, active = item['v'], item['active']
+    mode = v.get('CompositeMode')
+    mode = mode if type(mode) is int and 0 <= mode <= 255 else 0
+    tool_type = item.get('toolType') or 'brush'
+    eraser = item['NodeInputOp'] == 12 or mode == 27 or tool_type == 'eraser'
+    # A gradient can also erase. Keep its drag geometry and color stops.
+    if eraser and (tool_type == 'brush' or item['NodeInputOp'] == 12):
+        tool_type = 'eraser'
+    primary = _paint_channel(v, *active[:2], eraser=eraser)
+    dual = bool(v.get('UseDualBrush'))
+    dual_mode = v.get('DualBrushCompositeMode')
+    primary.update(
+        toolType=tool_type, eraser=eraser, compositeMode=mode,
+        pixel=item['NodeInputOp'] == 14, dual=dual,
+        dualMode=dual_mode if type(dual_mode) is int and 0 <= dual_mode <= 12 else 1,
+        dualSync=dual and bool(v.get('SyncDualBrushSize')),
+        secondary=_paint_channel(v, *active[2:4], secondary=True) if dual else None,
+    )
+    _tool_settings(primary, v)
+    return primary
 
 
 def components(x,dual):
@@ -390,7 +642,7 @@ def baseparams(x,dual,rng):
         thick=np.maximum(1.0/width,thick)
     return v,p,g,rs,tex,width,flow,thick,capped,size
 def opacity(v,rng):
-    return (v.get('Opacity') or 100)*.01*np.interp(ax,X,eff(v['BrushOpacityEffector'],T,rng))
+    return _paint_number(v,'Opacity',100)*.01*np.interp(ax,X,eff(v.get('BrushOpacityEffector'),T,rng))
 def simple(x,params,rng):
     v,p,g,rs,tex,width,flow,thick,capped,size=params
     # First-order elliptical cross-section along the local normal
