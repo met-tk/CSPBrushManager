@@ -58,3 +58,15 @@ for(const {a,b} of rays){
  assert.ok(Math.abs(geo.distance(c,b)-geo.distance(c,a)-60)<.001)
 }
 console.log('PASS frame gutters, shape bounds, hit tests, joined tails, grouping, deterministic speed and focus lines')
+const axes=geo.symmetry(p(100,100),Math.PI/2,2,true)
+assert.equal(axes.length,2)
+assert.ok(geo.distance(geo.transform(axes[1],p(30,19)),p(170,19))<1e-6)
+for(const n of [3,4,6,15,16]){
+ const passes=geo.symmetry(p(75,85),.48,n,true)
+ for(const m of passes)assert.ok(Math.abs(geo.distance(geo.transform(m,p(65,85)),p(75,85))-10)<1e-6)
+}
+const along=geo.constrain({kind:'parallel',points:[p(0,0),p(10,10)]},p(5,7))
+assert.equal(along(p(90,80)).y-along(p(90,80)).x,2)
+const circle=geo.constrain({kind:'concentric',points:[p(0,0),p(100,50)]},p(50,0))
+assert.ok(geo.distance(circle(p(0,12)),p(0,25))<1e-6)
+console.log('PASS rotation, reflection, parallel and concentric constraints')

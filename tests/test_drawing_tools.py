@@ -11,6 +11,18 @@ import stroke
 
 
 class DrawingToolTests(unittest.TestCase):
+    def test_ruler_kinds_scopes_and_snap_flags(self):
+        for src, kind in [(10,'pen'), (30,'figure'), (32,'line'), (33,'curve'), (92,'perspective'), (93,'symmetry')]:
+            settings = self.settings(src, 90 if src < 90 else src, RulerCurrentLayer=1,
+                                     SymmetryRulerLineNumber=99, SymmetryRulerLineSymmetry=0)
+            self.assertEqual(settings['ruler']['kind'], kind)
+            self.assertTrue(settings['ruler']['local'])
+            self.assertEqual(settings['ruler']['number'], 16)
+            self.assertFalse(settings['ruler']['reflect'])
+        self.assertEqual(self.settings(91,91,SpecialRulerKind=4)['ruler']['kind'], 'guide')
+        self.assertTrue(self.settings(50,20,EnableSnapSymmetry=1)['snapSymmetry'])
+        self.assertFalse(self.settings(10,10,BrushEnableSnap=0)['snap'])
+
     def test_text_is_bounded_and_never_exports_fonts_as_paths(self):
         p = self.settings(70, 70, TextFontName='Iwata Antic Std B', TextFontSize=30,
                           TextLayoutCircularEnabled=1, TextLayoutCircularRadius=50, TextVertical=1)

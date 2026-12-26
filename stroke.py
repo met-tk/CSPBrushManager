@@ -157,7 +157,7 @@ _STREAMS = {'focusLines', 'speedLines'}
 _COMIC_SHAPES = {'balloon', 'frame'} | _STREAMS
 _CANVAS_TOOLS = ((_SELECT_TOOLS | _FILL_TOOLS | _DUST_TOOLS) - _AREA_PENS) | _STREAMS | {
     'zoom', 'hand', 'rotate', 'eyedropper', 'gradient', 'liquify', 'lassoFill',
-    'moveLayer', 'selectLayer', 'object', 'balloonTail', 'divideFrame', 'text',
+    'moveLayer', 'selectLayer', 'object', 'balloonTail', 'divideFrame', 'text', 'ruler', 'moveGrid',
 }
 _POLY_TOOLS = {'polyline', 'spline', 'quadratic', 'bezier'}
 _STROKE_TOOLS = _AREA_PENS | _POLY_TOOLS | {
@@ -745,16 +745,41 @@ def _text_settings(v):
                 bgAlpha=number('BackgroundAlpha', 100) / 100)
 
 
+def _ruler_settings(primary, v):
+    op = v['NodeInputOp']
+    special = v.get('SpecialRulerKind')
+    options = {0: 'parallel', 1: 'parallelCurve', 2: 'radial', 3: 'radialCurve',
+               4: 'guide', 5: 'concentric', 6: 'multipleCurve'}
+    kind = {10: 'pen', 30: 'figure', 32: 'line', 33: 'curve',
+            91: options.get(special, 'parallel'), 92: 'perspective', 93: 'symmetry'}[op]
+    primary['input'] = 'path' if kind in ('curve', 'parallelCurve', 'multipleCurve', 'radialCurve') else kind
+    primary['selectShape'] = _figure_kind(v)
+    if primary['input'] == 'path':
+        prop = 'SpecialRulerCurveKind' if op == 91 else 'PolylineCurveKind'
+        primary['poly'] = dict(kind=int(_paint_number(v, prop, 1, 0, 3)), close=bool(v.get('PolylineClose')))
+    primary['ruler'] = dict(kind=kind,
+                            local=bool(_paint_number(v, 'RulerCurrentLayer', int(op not in (91, 92)))),
+                            number=int(_paint_number(v, 'SymmetryRulerLineNumber', 2, 2, 16)),
+                            reflect=bool(_paint_number(v, 'SymmetryRulerLineSymmetry', 1)),
+                            rotate=kind == 'concentric' and bool(_paint_number(v, 'SpecialRulerRotate', 1)),
+                            lock=bool(_paint_number(v, 'SpecialRulerLockAngle', 0)),
+                            step=_paint_number(v, 'SpecialRulerLockAngleStep', 45, 1, 360))
+
+
 def _tool_settings(primary, v):
     """Only expose controls belonging to the selected input/output operation."""
     tool = primary['toolType']
     primary.update(_area_settings(tool, v))
     if tool in _COMIC_SHAPES or tool in ('balloonTail', 'divideFrame'):
         _comic_settings(primary, v)
+    if tool == 'ruler':
+        _ruler_settings(primary, v)
 
     def number(key, default=0, low=0, high=100):
         return _paint_number(v, key, default, low, high)
 
+    if tool in ('fill', 'autoSelect'):
+        primary['snapSymmetry'] = bool(number('EnableSnapSymmetry', 0))
     if tool == 'text':
         primary['text'] = _text_settings(v)
         primary['size'] = primary['text']['size'] * 4 / 3
@@ -783,7 +808,7 @@ def _tool_settings(primary, v):
     elif tool == 'gradient':
         primary['gradient'] = gradient_settings(v)
     elif tool in _POLY_TOOLS or tool in _COMIC_SHAPES or tool in (
-            'line', 'curve', 'rectangle', 'ellipse', 'polygon', 'selection', 'removeDust', 'polySelect'):
+            'line', 'curve', 'rectangle', 'ellipse', 'polygon', 'selection', 'removeDust', 'polySelect', 'ruler'):
         angle = 'LineLockAngle' if tool in _POLY_TOOLS or tool in ('line', 'curve', 'polySelect') else 'ShapeLockAngle'
         rounded = bool(number('FixedShapeUseRoundCorner'))
         relative = number('FixedShapeRoundValueType') == 1
@@ -828,6 +853,7 @@ def paint_settings(params, uid):
         dualSync=dual and bool(v.get('SyncDualBrushSize')),
         secondary=_paint_channel(v, *active[2:4], secondary=True) if dual else None,
     )
+    primary['snap'] = bool(_paint_number(v, 'BrushEnableSnap', _paint_number(v, 'ShapeEnableSnap', 1)))
     _tool_settings(primary, v)
     return primary
 
