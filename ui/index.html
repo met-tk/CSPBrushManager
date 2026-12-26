@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark"><title>正在打开笔刷库</title>
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="app.css">
+<script defer src="app.js"></script></head>
+<body class="tiles">
+<header>
+  <div class="brand"><img src="mark.svg" alt="" width="29" height="29"><b>CSP 笔刷管理器</b></div>
+  <div id="sync"><i></i><span>读取工具库</span></div>
+  <label class="search"><span data-i="search"></span><input id="query" type="search" aria-label="全库搜索" placeholder="搜索笔刷、分组或笔尖" autocomplete="off"><kbd>Ctrl F</kbd></label>
+  <div id="bar" class="tools"></div>
+</header>
+<main>
+  <nav id="rail" aria-label="工具"></nav>
+  <aside id="left">
+    <div class="caption"><span>分组树</span><div class="tools" id="folders"></div></div>
+    <nav id="tree" aria-label="CSP 工具组"></nav>
+  </aside>
+  <section id="center">
+    <div id="toolbar"><div id="crumb"></div><div class="tools" id="actions"></div></div>
+    <div id="shelf" role="tablist" aria-label="辅助工具分组"></div>
+    <div id="warning" hidden></div>
+    <div class="cols grid"><div id="allBox"></div><span>笔触预览</span><span>名称</span><span class="styleCol">类型</span><span></span><div id="viewbar" class="tools"></div></div>
+    <div id="rows" role="listbox" aria-label="笔刷" aria-multiselectable="true" tabindex="0">
+      <div class="waiting">正在读取工具库…</div>
+    </div>
+  </section>
+  <aside id="right"><div class="caption"><span><span data-i="sliders"></span>工具属性</span><div class="tools" id="inspectbar"></div></div><div id="inspector"></div></aside>
+</main>
+<footer>
+  <span id="total"></span>
+  <span id="selection"></span>
+  <div class="grow"></div>
+  <span class="legend"><i></i>原生预览<i class="approx"></i>模拟预览</span>
+  <span id="pending"></span>
+  <div id="updates" class="tools"></div>
+</footer>
+<div id="toast" role="status" hidden></div>
+<dialog id="dialog" aria-labelledby="title"><div class="dialogtop"><b id="title"></b><div id="close"></div></div>
+<div id="content"></div><div id="dialogbuttons"></div></dialog>
+<div id="tooltip" role="tooltip" hidden></div>
+</body></html>
