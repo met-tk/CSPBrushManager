@@ -357,7 +357,7 @@ body.busy,body.busy *{cursor:progress!important}
 #toolOptions select{margin-left:auto;min-width:0;max-width:176px;background:#25262b;color:var(--ink);padding:3px 5px;border:1px solid #56595f;border-radius:3px}
 #toolOptions input:focus-visible,#padLayers button:focus-visible,#areaLauncher button:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 #toolOptions{max-height:calc(100dvh - 12px);overflow:auto}
-#padLayers{position:fixed;inset:auto;margin:0;width:203px;padding:6px;max-height:min(348px,92vh);background:#303135;
+#padLayers{position:fixed;inset:auto;margin:0;width:min(262px,calc(100vw - 12px));padding:6px;max-height:min(348px,92vh);background:#303135;
  color:var(--ink);border:1px solid #56595f;border-radius:6px;box-shadow:0 5px 18px #0008}
 #padLayers .layerLine{display:flex;align-items:center;border-radius:3px;margin-bottom:2px;gap:2px}
 #padLayers .layerLine.active{background:#46546d}

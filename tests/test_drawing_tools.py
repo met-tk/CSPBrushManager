@@ -11,6 +11,16 @@ import stroke
 
 
 class DrawingToolTests(unittest.TestCase):
+    def test_vector_variants_and_vector_eraser(self):
+        cases = [(80,80,'control'), (10,81,'simplify'), (82,82,'pinch'), (10,83,'width'),
+                 (84,84,'redrawWidth'), (85,85,'redraw')]
+        for src, dst, mode in cases:
+            self.assertEqual(self.settings(src,dst)['vector']['mode'],mode)
+        self.assertEqual(self.settings(10,81,VectorUseConnect=1)['vector']['mode'],'connect')
+        self.assertEqual(self.settings(10,83,LineWidthAddValue=1.4,LineWidthAddValueUnit=2)['vector']['widths'][0],14)
+        self.assertEqual(self.settings(12,12,BrushUseVectorEraser=1,BrushVectorEraserType=1)['eraseVector'],1)
+        self.assertEqual(self.settings(12,12,BrushUseVectorEraser=0,BrushVectorEraserType=1)['eraseVector'],0)
+
     def test_ruler_kinds_scopes_and_snap_flags(self):
         for src, kind in [(10,'pen'), (30,'figure'), (32,'line'), (33,'curve'), (92,'perspective'), (93,'symmetry')]:
             settings = self.settings(src, 90 if src < 90 else src, RulerCurrentLayer=1,

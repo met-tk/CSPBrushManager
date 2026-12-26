@@ -157,7 +157,7 @@ _STREAMS = {'focusLines', 'speedLines'}
 _COMIC_SHAPES = {'balloon', 'frame'} | _STREAMS
 _CANVAS_TOOLS = ((_SELECT_TOOLS | _FILL_TOOLS | _DUST_TOOLS) - _AREA_PENS) | _STREAMS | {
     'zoom', 'hand', 'rotate', 'eyedropper', 'gradient', 'liquify', 'lassoFill',
-    'moveLayer', 'selectLayer', 'object', 'balloonTail', 'divideFrame', 'text', 'ruler', 'moveGrid',
+    'moveLayer', 'selectLayer', 'object', 'balloonTail', 'divideFrame', 'text', 'ruler', 'moveGrid', 'vector',
 }
 _POLY_TOOLS = {'polyline', 'spline', 'quadratic', 'bezier'}
 _STROKE_TOOLS = _AREA_PENS | _POLY_TOOLS | {
@@ -766,6 +766,39 @@ def _ruler_settings(primary, v):
                             step=_paint_number(v, 'SpecialRulerLockAngleStep', 45, 1, 360))
 
 
+def _vector_settings(v):
+    def num(key, default=0, low=0, high=100):
+        return _paint_number(v, key, default, low, high)
+
+    def distance(key, default):
+        return min(1000, _paint_distance(v, key, default))
+
+    op = v.get('NodeOutputOp')
+    mode = {80: 'control', 81: 'connect' if num('VectorUseConnect') else 'simplify',
+            82: 'pinch', 83: 'width', 84: 'redrawWidth', 85: 'redraw'}[op]
+    out = dict(mode=mode, allLayers=bool(num('VectorAllLayer', int(op in (80, 82, 85)))),
+               whole=bool(num('VectorWhole')) or (op == 81 and bool(num('VectorWholeForSmooth'))))
+    if op == 80:
+        out.update(point=int(num('VectorPointOperation', 1, 0, 6)))
+    elif op == 81:
+        out.update(smooth=bool(num('VectorUseSmooth', int(mode == 'simplify'))),
+                   tolerance=num('VectorSmoothLevel', 5, 0, 20), corner=bool(num('VectorSmoothCorner')),
+                   link=num('VectorConnectLevel', 10, 0, 20), different=bool(num('VectorConnectDifferent')),
+                   dust=distance('VectorDustSize', 5) if num('VectorUseDust') else 0)
+    elif op in (82, 85):
+        out.update(radius=distance('VectorPinchArea', 30),
+                   strength=num('VectorPinchLevel', 10, 1, 20),
+                   pressure=bool(num('VectorPressureForPinchLevel')),
+                   fix=int(num('VectorPinchOperation', 0, 0, 2)))
+    elif op == 83:
+        out.update(widthMode=int(num('LineWidthOperation', 0, 0, 4)),
+                   widths=[distance('LineWidthAddValue', 1), distance('LineWidthSubtractValue', 1),
+                           num('LineWidthMultiplyValue', 1.1, 1, 10), num('LineWidthDivideValue', .9, .01, 1),
+                           distance('LineWidthConstantValue', 5)],
+                   keep=bool(num('LineWidthRemainCoreLine')))
+    return out
+
+
 def _tool_settings(primary, v):
     """Only expose controls belonging to the selected input/output operation."""
     tool = primary['toolType']
@@ -780,6 +813,17 @@ def _tool_settings(primary, v):
 
     if tool in ('fill', 'autoSelect'):
         primary['snapSymmetry'] = bool(number('EnableSnapSymmetry', 0))
+    if tool in _FILL_TOOLS and number('FillReferVectorCenter'):
+        primary['reference']['vectorCenter'] = True
+    if 'lasso' in primary and number('SelectSnapToVectorCenter'):
+        primary['lasso']['vectorCenter'] = True
+    if tool == 'vector':
+        primary['vector'] = _vector_settings(v)
+    if tool == 'eraser':
+        primary['eraseVector'] = int(number('BrushVectorEraserType', 0, 0, 2)) if number(
+            'BrushUseVectorEraser', 1) else 0
+        primary['eraseReferAll'] = bool(number('BrushVectorEraserReferAllLayer'))
+        primary['eraseAll'] = bool(number('BrushEraseAllLayer'))
     if tool == 'text':
         primary['text'] = _text_settings(v)
         primary['size'] = primary['text']['size'] * 4 / 3
