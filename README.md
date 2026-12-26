@@ -43,10 +43,35 @@
 1. 画一圈线稿，打开标题栏的图层图标，点旗帜标为参照。点下方带加号的图层图标，在它下方新建图层。
 2. 切换到「参照其他图层」填充，点线稿内部。可以用吸管旁的设置切换当前图层、所有可见图层或已标记的参照图层。
 3. 按 K 移动图层，Alt 拖动保留原图，Shift 限制方向。按 D 后点有颜色的位置可选中对应图层。Ctrl + Shift + N 在上方新建图层。
+4. 点铅笔或锁图标标记草稿层、锁定图层。填充、自动选择按预设过滤参照对象，可排除草稿、锁定层、文字或当前层。Alt + [ 和 Alt + ] 切换图层。Ctrl + Shift 单击画面可选择所在图层。
 
-**模拟范围**　画板支持最多 8 个临时位图图层，退出后不保存。渐层提交后无法像 CSP 的渐层对象一样编辑色标。选区、闭合间隙、选区吸附和等高线按像素模拟，极细线、半透明边缘和复杂交叉区域可能有差异。复制贴图读取当前笔画开始前的画面，矢量橡皮按接触区域擦除。液化位移、渐层感知混色和图形填充依据设置近似模拟。笔刷最多使用前 64 个主笔尖和第一张纹理，双重笔刷、连续图案、混色、倾斜、速度和喷散等效果可能与 CSP 有差异。试画笔径范围为 0.5 到 300 像素，毫米单位沿用预览的估算比例。尚未支持的文字、矢量修正等工具仅供查看。
+### 选区与变换
+
+- **从图层取选区**　按住 Ctrl 单击图层缩略图，按图层不透明度载入选区。再按住 Shift 追加，按住 Alt 减去，同时按住两者取交集。可在选区旁的图标中扩缩或模糊边界。
+- **快速蒙版**　画板里按 Q 或点快速蒙版图标。用笔刷或填充涂出红色区域，用橡皮减去。再按 Q 转成选区，Esc 放弃这次蒙版。编辑蒙版时可以独立撤销。
+- **缩放与旋转**　按 Ctrl + T 变换选区内的图像，无选区时变换当前图层。框内拖动移动，手柄缩放，框外拖动旋转。可移动中心点、翻转或只变换选区边界。Enter 或双击确认，Esc 取消，一次撤销同时恢复像素和选区。
+
+### 需要先建立对象的工具
+
+| 工具 | 试用步骤 |
+| --- | --- |
+| 矢量线修正 | 在图层面板新建矢量图层，用画笔画几条相交的线。选择控制点、重画、捏线、简化、连接或线宽工具进行修正。矢量橡皮按预设擦除接触部分、到交点或整条线。 |
+| 对白框与文字 | 画好对白框，从框内向外拖出尾巴。用文字工具单击输入，拖出文本框或圆形半径。Ctrl + Enter 确认，Esc 放弃。用文字工具单击已有文字可重新编辑。 |
+| 分格、效果线和对象 | 拖出分格，在分格内绘制，横穿边框可分割。集中线从中心向外拖，速度线指定参考线。按 O 切到对象工具后拖动、缩放或旋转，Alt 拖动复制。 |
+| 尺规与网格 | 先画尺规，再用支持吸附的画笔描线。透视尺规要画两条相交的辅助线。对称尺规可配合画笔、填充和自动选择。Ctrl + 1、2、3 分别切换普通尺规、特殊尺规和网格吸附。 |
+| 移动网点 | 在图层面板从选区创建网点，没有选区时覆盖整张纸。拖动移动网点图案，蒙版留在原位。换成移动图层工具可以一起移动。 |
+| 时间轴与透光桌 | 在时间轴设置中新建或复制帧，单击、左右拖动或按 Page Up、Page Down 换帧。透光桌可登记当前图层或上一帧，Alt 拖动临时切换移动和旋转。参考图不参与取色与填充。 |
+
+### 模拟范围
+
+- 每帧最多 8 个临时图层，最多 12 帧，实际数量受画板尺寸与内存限制。关闭管理器后清空，不能保存为 `.clip`。只读子工具可以试用，不参与工具库批量编辑。
+- 画板按本机预设模拟。渐层提交为位图，局部像素编辑或选区变换可能把文字、对象和矢量线栅格化。字体替换、网点印刷效果、复杂交点、动画、尺规和文字排版可能与 CSP 有差异。
+- 极细线、半透明边缘、闭合间隙、磁性吸附和等高线依赖画板分辨率。复制贴图读取当前笔开始前的画面。液化位移、感知混色和图形填充均为近似计算。
+- 笔刷最多使用前 64 个主笔尖和第一张纹理，双重笔刷、连续图案、混色、倾斜、速度和喷散效果可能有差异。试画笔径范围为 0.5 到 300 像素，毫米单位使用预览的估算比例。
 
 操作参考 CELSYS 的[填充](https://help.clip-studio.com/en-us/manual_en/420_fill/Fill_Tool.htm)、[选区](https://help.clip-studio.com/en-us/manual_en/330_selection/Selection_area.htm)、[自动选择](https://help.clip-studio.com/en-us/manual_en/330_selection/Auto_select_tool.htm)、[等高线](https://help.clip-studio.com/en-us/manual_en/420_fill/Freeform_gradient.htm)、[复制贴图](https://help.clip-studio.com/en-us/manual_en/240_brushes/Special_brushes.htm)、[渐层](https://help.clip-studio.com/en-us/manual_en/420_fill/Gradient_Tool.htm)、[液化](https://help.clip-studio.com/en-us/manual_en/360_transform/Liquify_tool.htm)和[视图快捷键](https://help.clip-studio.com/en-us/manual_en/780_shortcuts/Shortcuts_usable_during_operation.htm)说明。工具库字段按本机版本 145 的副本核对。
+
+更多操作参考 CELSYS 的[高级选区](https://help.clip-studio.com/en-us/manual_en/330_selection/Advanced_Selection_Functions.htm)、[变换](https://help.clip-studio.com/en-us/manual_en/360_transform/Types_of_transformations.htm)、[矢量图层](https://help.clip-studio.com/en-us/manual_en/180_layers/Vector_layers.htm)、[分格](https://help.clip-studio.com/en-us/manual_en/540_comic/Frames_and_Panels.htm)、[文字](https://help.clip-studio.com/en-us/manual_en/480_text/Adding_text.htm)、[尺规](https://help.clip-studio.com/en-us/manual_en/510_ruler/Basics_of_creating_rulers.htm)、[网点](https://help.clip-studio.com/en-us/manual_en/540_comic/Screentones.htm)、[透光桌](https://help.clip-studio.com/en-us/manual_en/600_animation/Using_light_table_layers.htm)、[笔尖浓度](https://help.clip-studio.com/en-us/manual_en/810_subtools/B.htm)和[颜料混色](https://help.clip-studio.com/en-us/manual_en/810_subtools/I.htm)说明。
 
 已用 CSP 5.1.0 的默认笔压配置验证读取。自定义全局曲线按已识别的控制点格式读取，当前仅用模拟的全局配置和实际笔刷曲线验证。配置缺失、正在保存或格式未知时，底栏提示「线性压感」，悬停可查看原因。
 
@@ -145,10 +170,27 @@ python -B -X utf8 tests/ui_smoke.py
 python -B -X utf8 tests/paint_ui_smoke.py
 python -B -X utf8 tests/tool_paint_ui_smoke.py
 python -B -X utf8 tests/area_ui_smoke.py
+python -B -X utf8 tests/reference_ui_smoke.py
+python -B -X utf8 tests/mask_ui_smoke.py
+python -B -X utf8 tests/transform_ui_smoke.py
+python -B -X utf8 tests/drawing_ui_smoke.py
+python -B -X utf8 tests/text_ui_smoke.py
+python -B -X utf8 tests/ruler_ui_smoke.py
+python -B -X utf8 tests/vector_ui_smoke.py
+python -B -X utf8 tests/tone_ui_smoke.py
+python -B -X utf8 tests/animation_ui_smoke.py
 node tests/gradient_render_smoke.js
 node tests/area_render_smoke.js
+node tests/drawing_geometry_smoke.js
 python -B -X utf8 tests/native_ui_smoke.py
 python -B -X utf8 tests/snapshot_ui_smoke.py
 python -B -X utf8 tests/update_ui_smoke.py
 .\.runtime\python.exe -B -X utf8 tests\update_handoff_smoke.py
+.\.runtime\python.exe -B -X utf8 tests\launcher_smoke.py --case release
+```
+
+以下整库检查需要本机的 CSP 工具库和矩形选区预设。脚本复制工具库到项目的 `.qa` 临时目录，核对预设解码、只读入口和工具设置。在命令末尾加 `--strokes` 会逐一试画笔刷和橡皮，用两种颜色与透明区域检验笔迹和撤销。主动设为零不透明度等不会产生笔迹的预设需要单独核查。
+
+```powershell
+python -B -X utf8 tests/pad_library_smoke.py --strokes
 ```
