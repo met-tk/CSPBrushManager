@@ -61,6 +61,23 @@ assert.equal(count(bucket(grad,0,0,{ignore:[0,0,0]})),0)
 const empty=image(4,3)
 set(empty,2,0,[255,33,111,0])
 assert.equal(count(bucket(empty,0,0)),12,'hidden RGB split a transparent area')
+// A full-canvas read and a cropped read of the same premultiplied ink
+// can round the straight red channel in opposite directions at alpha 245.
+const seam=image(6,1),sampleColors=[[39,99,216,245],[38,99,216,245],[37,99,216,245],[39,99,216,244],
+  [38,99,216,255],[39,99,216,255]]
+sampleColors.forEach((color,x)=>set(seam,x,0,color))
+assert.deepEqual([...bucket(seam,0,0)],[255,255,0,0,0,0])
+assert.equal(count(bucket(seam,1,0,{connected:false})),2)
+assert.equal(count(bucket(seam,3,0,{connected:false})),1,'different alpha was merged')
+assert.equal(count(bucket(seam,4,0)),1,'distinct opaque channels were merged')
+const seamRun=image(7,3)
+for(let y=0;y<3;y++)for(let x=0;x<7;x++)set(seamRun,x,y,[38,99,216,245])
+set(seamRun,3,1,[39,99,216,245])
+const scan=mask(seamRun)
+for(let y=0;y<3;y++)scan.fill(255,at(seamRun,1,y),at(seamRun,6,y))
+assert.equal(count(area.enclosed(seamRun,scan,{...base,target:0})),0,'readback seam looked like an enclosed spot')
+set(seamRun,3,1,[42,99,216,245])
+assert.equal(count(area.enclosed(seamRun,scan,{...base,target:0})),1,'genuine enclosed spot was lost')
 const shape=mask(img)
 for(let y=2;y<=18;y++)shape.fill(255,at(img,2,y),at(img,21,y))
 const closed=(target=7,cover=shape,opts={})=>area.enclosed(img,cover,{...base,...opts,target})

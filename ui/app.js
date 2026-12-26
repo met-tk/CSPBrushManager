@@ -2446,6 +2446,10 @@ function createAreaEngine(){
    const out=settings.expand?scale(mask,w,h,settings.amount*ratio,settings.scaling,image):mask
    return settings.antiAlias?smooth(out,w,h):out
  }
+ // Canvas exposes straight RGB. Bulk and single-pixel readback can round
+ // the same translucent ink differently. Compare its stored 8-bit value.
+ function pigment(v,a){return a===255?v:Math.round(v*a/255)}
+ function straight(v,a){return a===255?v:a?Math.round(pigment(v,a)*255/a):0}
  // A drag keeps the original image, tolerance and selection. Crossing an
  // outline should only add a seed after it reaches another compatible island.
  function bucket(image,seeds,settings,ratio=1,limit=null,gesture=null){
@@ -2461,8 +2465,8 @@ function createAreaEngine(){
      if(!changed)return gesture.cover
    }else{
      if(s==null||s<0||s>=open.length||limit&&!limit[s])return open
-     const j=s*4,a=p[j+3],r=p[j]*a,g=p[j+1]*a,b=p[j+2]*a
-     const t=Math.round(settings.margin*2.55),c=t*255,ignore=settings.ignore
+     const j=s*4,a=p[j+3],r=pigment(p[j],a),g=pigment(p[j+1],a),b=pigment(p[j+2],a)
+     const t=Math.round(settings.margin*2.55),ignore=settings.ignore
      if(ignore&&a===255&&ignore.every((v,i)=>v===p[j+i]))return open
      // Compare premultiplied color and alpha against the original tap.
      // Fully transparent pixels do not have a meaningful RGB value.
@@ -2471,7 +2475,8 @@ function createAreaEngine(){
      }else for(let i=0,k=0;i<open.length;i++,k+=4){
        if(limit&&!limit[i])continue
        const z=p[k+3]
-       if(Math.abs(z-a)<=t&&Math.abs(p[k]*z-r)<=c&&Math.abs(p[k+1]*z-g)<=c&&Math.abs(p[k+2]*z-b)<=c)open[i]=255
+       if(Math.abs(z-a)<=t&&Math.abs(pigment(p[k],z)-r)<=t&&Math.abs(pigment(p[k+1],z)-g)<=t&&
+          Math.abs(pigment(p[k+2],z)-b)<=t)open[i]=255
      }
    }
    const base=settings.connected?connected(open,w,h,seeds,settings,ratio):open
@@ -2523,15 +2528,15 @@ function createAreaEngine(){
        const seen=new Uint8Array(n),span=new Int32Array(n)
        for(let start=0;start<n;start++){
          if(!cover[start]||seen[start]||p[start*4+3]<=t)continue
-         const j=start*4
+         const j=start*4,a=p[j+3],red=straight(p[j],a),green=straight(p[j+1],a),blue=straight(p[j+2],a)
          let l=0,r=1,ok=true
          span[0]=start;seen[start]=1
          function visit(i){
            if(!cover[i]){ok=false;return}
            if(seen[i])return
-           const k=i*4
-           if(Math.abs(p[k]-p[j])>t||Math.abs(p[k+1]-p[j+1])>t||
-              Math.abs(p[k+2]-p[j+2])>t||Math.abs(p[k+3]-p[j+3])>t)return
+           const k=i*4,z=p[k+3]
+           if(Math.abs(z-a)>t||Math.abs(straight(p[k],z)-red)>t||Math.abs(straight(p[k+1],z)-green)>t||
+              Math.abs(straight(p[k+2],z)-blue)>t)return
            seen[i]=1;span[r++]=i
          }
          while(l<r){
