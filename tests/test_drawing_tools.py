@@ -11,6 +11,16 @@ import stroke
 
 
 class DrawingToolTests(unittest.TestCase):
+    def test_light_table_and_timeline_settings(self):
+        self.assertEqual(self.settings(110, 110)['timeline'], dict(forward=True, rightNext=True))
+        t = self.settings(110, 110, TimeLineNext=0, TimeLineDragType=0)
+        self.assertEqual(t['timeline'], dict(forward=False, rightNext=False))
+        t = self.settings(100, 100, LightTableClickOperation=1, LightTableDragOperation=1,
+                          LightTableTouchOperation=99)
+        self.assertEqual(t['light'], dict(rotate=True, pivot=True, touch=2))
+        self.assertNotIn('timeline', t)
+        self.assertNotIn('light', self.settings(10, 10))
+
     def test_vector_variants_and_vector_eraser(self):
         cases = [(80,80,'control'), (10,81,'simplify'), (82,82,'pinch'), (10,83,'width'),
                  (84,84,'redrawWidth'), (85,85,'redraw')]

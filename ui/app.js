@@ -187,6 +187,9 @@ const paths={
  check:'m4 12 5 5L20 6',x:'M6 6l12 12M18 6 6 18',
  vectorNew:'M3 16Q4 4 16 3M2 15h4v4H2zm12-14h4v4h-4zm2 11v10m-5-5h10',
  toneDots:'M7 5a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M15 5a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M11 12a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M7 19a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M18 12v10m-5-5h10',
+ lightSheet:'M4 8 12 3l8 5-8 5zM4 12l8 5 8-5M4 16l8 5 8-5',
+ prevCel:'M5 5v14M18 5l-9 7 9 7z',nextCel:'M19 5v14M6 5l9 7-9 7z',
+ flipVertical:'M2 12h20M6 8l10-6v6zm0 8 10 6v-6z',
  ruleMark:'M3 15 15 3l6 6L9 21zM7 11l3 3m0-6 2 2m1-5 3 3',
  symLine:'M12 2v20M8 6 2 16h6zm8 0 6 10h-6z',net:'M4 4h16v16H4zM4 12h16M12 4v16',
  arrowType:'M4 5h9M8.5 5v13M6 18h5M18 5v14m-3-3 3 3 3-3',
@@ -259,6 +262,7 @@ const toolAliases={gradient:'渐变 渐层 漸層 gradient',clone:'复制贴图 
  balloon:'对白框 对话框 气泡 台词框 speech balloon',balloonTail:'对白框尾部 气泡尾巴 balloon tail',frame:'分镜 分格边框 frame',
  divideFrame:'分割分镜 分格切割 divide frame',object:'物件 对象 操作 object',focusLines:'放射线 集中线 效果线 focus lines',
  speedLines:'速度线 流线 动感线 speed lines',text:'文字 文本 圆形文字 圓形文字 text',
+ moveTone:'移动网点 移動網點 网点图案 tone pattern',lightTable:'透光桌 拷贝台 light table',timeline:'编辑时间轴 时间线 timeline',
  ruler:'尺子 尺規 标尺 ruler',moveGrid:'移动网格 移動網格 grid',vector:'矢量线 向量線 线条修正 vector correct line'}
 const selectionTools=['selection','lassoSelect','polySelect','shrinkSelect','magneticSelect','autoSelect','selectionPen','selectionEraser','dustSelect']
 const shapeLabel=kind=>({rectangle:'矩形',ellipse:'椭圆',polygon:'多边形'}[kind]||'矩形')
@@ -2755,7 +2759,7 @@ function createPaintPad(){
  const selecting=t=>selectionTools.includes(t)
  const isArea=t=>areaTools.includes(t)
  const isPath=t=>multipoint.includes(t)||t==='polySelect'||(drawings.includes(t)||t==='ruler')&&brush.input==='path'
- const noDiameter=t=>['moveLayer','selectLayer','balloonTail','divideFrame','object','ruler','moveGrid','moveTone'].includes(t)||
+ const noDiameter=t=>['moveLayer','selectLayer','balloonTail','divideFrame','object','ruler','moveGrid','moveTone','timeline','lightTable'].includes(t)||
    t==='vector'&&['control','redraw','pinch'].includes(brush.vector?.mode)||isArea(t)&&!areaPens.includes(t)
  const defaultMode=t=>t==='selectionEraser'?2:t==='selectionPen'?1:0
  const dxToPixel=point=>({x:point.x*scale,y:point.y*scale})
@@ -2776,7 +2780,7 @@ function createPaintPad(){
  // layer undo can restore the previous shape along with its pixels.
  const geo=createDrawingGeometry()
  const drawings=['frame','balloon','speedLines','focusLines']
- const artTools=[...drawings,'balloonTail','divideFrame','object','text','ruler','moveGrid','moveTone','vector']
+ const artTools=[...drawings,'balloonTail','divideFrame','object','text','ruler','moveGrid','moveTone','timeline','lightTable','vector']
  let objectFocus=null
  const isArtwork=t=>artTools.includes(t)
  const resolveColor=v=>v==='sub'?bgColor:v==='main'||!v?fgColor:v
@@ -3607,9 +3611,206 @@ function createPaintPad(){
    r.updated=dx||dy?{...t,x:t.x+dx,y:t.y+dy}:null
  }
 
+ // Animation frames hold independent artwork and selections. Stepping the
+ // playhead is navigation. Undo targets the frame where the edit was made.
+ const frameBox=$('padFrames'),celLimit=12
+ let cel={},cels=[cel]
+ const celIndex=()=>cels.indexOf(cel)
+ const celCount=()=>(celIndex()+1)+' / '+cels.length
+ function persistCel(){
+   active.ink=visibleInk
+   Object.assign(cel,{layers,active,marquee,previousMask,rules,grid})
+ }
+ function switchCel(next){
+   if(!next||next===cel)return
+   persistCel();cel=next
+   const w=sheet.width,h=sheet.height
+   layers=next.layers;active=next.active
+   for(const l of layers)ensureSize(l,w,h)
+   sheet=active.bitmap;visibleInk=active.ink
+   marquee=next.marquee;previousMask=next.previousMask;launchAt=null
+   rules=next.rules;grid=next.grid;firstRay=null;objectFocus=null
+   clonePoint=cloneOffset=null
+   redraw();redrawLayers();refreshEdges();display()
+ }
+ function stepCel(i){
+   switchCel(cels[clamp(i,0,cels.length-1)])
+ }
+ function frameControls(){
+   const i=celIndex()
+   frameBox.hidden=cels.length===1&&tool()!=='timeline'
+   if(frameBox.hidden)return
+   frameBox.querySelector('output').textContent=celCount()
+   control('PrevCel').disabled=i<=0
+   control('NextCel').disabled=i>=cels.length-1
+ }
+ function editCels(act){
+   if(act==='paintNextCel'||act==='paintPrevCel'){
+     stepCel(celIndex()+(act==='paintNextCel'?1:-1));return
+   }
+   const i=celIndex(),drop=act==='paintDropCel',copy=act==='paintCopyCel'
+   if(drop?cels.length<2:cels.length>=celLimit)return
+   persistCel()
+   if(!drop){
+     // Limit backing-store growth for expanded, high DPI pads.
+     const total=cels.reduce((n,c)=>n+c.layers.reduce((m,l)=>m+l.bitmap.width*l.bitmap.height,0),0)
+     if(total+(copy?layers.length:1)*sheet.width*sheet.height>64*1024*1024){
+       showHud('临时画板内存已满',paper.clientWidth/2,10,true);return
+     }
+   }
+   rememberState({sequence:cels})
+   cels=cels.slice()
+   if(drop){
+     cels.splice(i,1);stepCel(i)
+   }else{
+     const stack=copy?layers.map(l=>{
+       const result=virtualLayer(l.id)
+       result.bitmap.getContext('2d').drawImage(l.bitmap,0,0)
+       return {...l,bitmap:result.bitmap}
+     }):[virtualLayer()]
+     const next={layers:stack,active:stack[copy?activeAt():0],marquee:copy?marquee:null,
+       previousMask:copy?previousMask:null,rules:copy?rules:[],grid:copy?grid:null}
+     cels.splice(i+1,0,next);switchCel(next)
+   }
+ }
+ function scrub(r,e){
+   const delta=e.clientX-r.clientX
+   r.offset=Math.abs(delta)<5?0:Math.sign(delta)*(1+Math.floor((Math.abs(delta)-5)/64))*(r.b.timeline?.rightNext===false?-1:1)
+   if(r.offset)r.scrubbed=true
+ }
+ function timelineEnd(r,commit){
+   if(!commit)stepCel(r.origin)
+   else if(!r.scrubbed&&cels.length===1){
+     showHud('在时间轴设置中新建或复制帧',paper.clientWidth/2,12,true)
+     // Opening inside pointerup would be dismissed by the same click.
+     requestAnimationFrame(()=>{
+       if(!panel.hidden&&tool()==='timeline'&&cels.length===1&&!optionBox.matches(':popover-open'))optionBox.showPopover()
+     })
+   }else stepCel(r.origin+(r.scrubbed?r.offset:r.b.timeline?.forward===false?-1:1))
+ }
+
+ // Light-table images live behind the current cel on their own surface.
+ // They are never part of a fill reference, a stamp or a clipboard capture.
+ const lightSurface=$('paintLight')
+ let light=null
+ function newLight(previous=false){
+   const source=previous?cels[celIndex()-1]?.layers:visibleInk||active.frame?[active]:null
+   if(!source)return null
+   const image=make(sheet.width,sheet.height),g=image.getContext('2d',{willReadFrequently:true})
+   for(const l of source)if(!previous||l.shown)composeLayer(g,l)
+   return resetLight({image,opacity:light?.opacity??.35})
+ }
+ function resetLight(s){
+   return {...s,m:new DOMMatrix(),pivot:{x:canvas.width/(2*scale),y:canvas.height/(2*scale)},zoom:1,shown:true}
+ }
+ function drawLight(s=light){
+   const c=lightSurface
+   c.hidden=!s?.shown
+   if(c.hidden)return
+   if(c.width!==canvas.width||c.height!==canvas.height){c.width=canvas.width;c.height=canvas.height}
+   const g=c.getContext('2d',{willReadFrequently:true}),m=s.m
+   g.clearRect(0,0,c.width,c.height);g.save()
+   g.setTransform(m.a,m.b,m.c,m.d,m.e*scale,m.f*scale)
+   g.globalAlpha=s.opacity;g.drawImage(s.image,0,0);g.restore()
+ }
+ function saveLight(next){
+   if(next===light)return
+   rememberState({light});light=next
+   drawLight();controls()
+ }
+ function shiftLight(s,dx,dy){
+   return {...s,pivot:geo.move(s.pivot,dx,dy),m:new DOMMatrix().translate(dx,dy).multiply(s.m)}
+ }
+ function transformLight(s,angle=0,zoom=s.zoom,flipX=1,flipY=1){
+   const {x,y}=s.pivot,k=zoom/s.zoom
+   const m=new DOMMatrix().translate(x,y).rotate(angle).scale(k*flipX,k*flipY).translate(-x,-y).multiply(s.m)
+   return {...s,m,zoom}
+ }
+ function lightPoint(r,p,shift){
+   const s=r.source,d=geo.distance(r.start,p)*view.zoom
+   r.updated=null
+   if(d<2)return
+   if(r.b.light?.rotate){
+     const c=s.pivot,angle=q=>Math.atan2(q.y-c.y,q.x-c.x)
+     let degrees=(angle(p)-angle(r.start))*180/Math.PI
+     if(shift)degrees=15*Math.round(degrees/15)
+     r.updated=transformLight(s,degrees)
+   }else{
+     let dx=p.x-r.start.x,dy=p.y-r.start.y
+     if(shift){if(Math.abs(dx)>Math.abs(dy))dy=0;else dx=0}
+     r.updated=shiftLight(s,dx,dy)
+   }
+ }
+ function previewLight(r){
+   const s=r.updated||r.source
+   drawLight(s)
+   if(!r.b.light?.rotate&&!r.b.light?.pivot)return
+   const g=prepareGuide(),{x,y}=s.pivot,u=6/view.zoom
+   g.strokeStyle='#2786d8';g.beginPath();g.arc(x,y,u,0,Math.PI*2)
+   g.moveTo(x-u*1.5,y);g.lineTo(x+u*1.5,y)
+   g.moveTo(x,y-u*1.5);g.lineTo(x,y+u*1.5);g.stroke()
+ }
+ function lightAction(act){
+   if(act==='paintRegisterLight')saveLight(newLight())
+   else if(act==='paintPrevLight')saveLight(newLight(true))
+   else if(light){
+     if(act==='paintResetLight')saveLight(resetLight(light))
+     if(act==='paintFlipLight')saveLight(transformLight(light,0,light.zoom,-1,1))
+     if(act==='paintFlipYLight')saveLight(transformLight(light,0,light.zoom,1,-1))
+     if(act==='paintDropLight')saveLight(null)
+     if(act==='paintShowLight'){light={...light,shown:!light.shown};drawLight()}
+   }
+ }
+ // A single touch never paints or starts a gesture. Two contacts on the
+ // light table affect the registered reference only, using the CSP preset.
+ const lightContacts=new Map()
+ function lightTouchDown(e){
+   if(tool()!=='lightTable'||!light?.shown||e.target!==canvas||loading||record||gesture||placement)return
+   if(lightContacts.size>=2)return
+   lightContacts.set(e.pointerId,clientToCanvas(e.clientX,e.clientY))
+   try{canvas.setPointerCapture(e.pointerId)}catch{}
+   if(lightContacts.size===2){
+     const [a,b]=lightContacts.values()
+     record={art:'lightTouch',source:light,b:brush,a,b0:b}
+     launcher.hidden=true
+   }
+ }
+ function lightTouchMove(e){
+   const r=record
+   if(!lightContacts.has(e.pointerId))return
+   lightContacts.set(e.pointerId,clientToCanvas(e.clientX,e.clientY))
+   if(r?.art!=='lightTouch')return
+   const [a,b]=lightContacts.values(),s=r.source,mode=r.b.light?.touch??2
+   if(mode===0)r.updated=shiftLight(s,(a.x+b.x-r.a.x-r.b0.x)/2,(a.y+b.y-r.a.y-r.b0.y)/2)
+   else if(mode===1)r.updated=transformLight(s,0,clamp(s.zoom*geo.distance(a,b)/Math.max(1,geo.distance(r.a,r.b0)),.1,8))
+   else{
+     const angle=(a,b)=>Math.atan2(b.y-a.y,b.x-a.x)
+     r.updated=transformLight(s,(angle(a,b)-angle(r.a,r.b0))*180/Math.PI)
+   }
+   drawLight(r.updated)
+ }
+ function endLightTouch(e){
+   if(e&&!lightContacts.has(e.pointerId))return false
+   const r=record
+   if(!lightContacts.size)return false
+   const ids=[...lightContacts.keys()]
+   lightContacts.clear()
+   for(const id of ids)if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id)
+   if(r?.art!=='lightTouch')return false
+   record=null
+   if(e?.type==='pointerup'&&r.updated)saveLight(r.updated)
+   else drawLight()
+   positionLauncher();return true
+ }
+
  function artStart(t,pt,box,e){
    hideHud();device=e.pointerType;feedback()
    const r={art:t,start:pt,last:pt,id:e.pointerId,box,b:brush,points:[pt],style:styleFor(brush),seed:(Math.random()*4294967296)>>>0}
+   if(t==='timeline'){r.origin=celIndex();r.clientX=e.clientX;r.offset=0}
+   if(t==='lightTable'){
+     r.source=light?{...light,shown:true}:newLight()
+     if(!r.source){showHud('先画一笔或在设置中登记上一帧',e.clientX-box.left,e.clientY-box.top,true);return}
+   }
    if(t==='moveTone'){
      if(!active.tone){showHud('请在图层或工具设置中新建网点',e.clientX-box.left,e.clientY-box.top,true);return}
      r.tone=active.tone
@@ -3630,6 +3831,8 @@ function createPaintPad(){
    if(isVectorEdit(t))vectorPreview(r)
  }
  function artPoint(r,p,shift,e){
+   if(r.art==='timeline'){scrub(r,e);return}
+   if(r.art==='lightTable'){lightPoint(r,p,shift);return}
    if(r.art==='moveTone'){tonePoint(r,p,shift);return}
    if(isVectorEdit(r.art)){vectorPoint(r,p,e);return}
    r.last=p
@@ -3647,6 +3850,8 @@ function createPaintPad(){
    }
  }
  function artPreview(r){
+   if(r.art==='timeline'){stepCel(r.origin+r.offset);return}
+   if(r.art==='lightTable'){previewLight(r);return}
    if(r.art==='moveTone'){if(r.updated)drawTone(onScreen,r.updated);else redraw();return}
    if(isVectorEdit(r.art)){vectorPreview(r);return}
    if(r.art==='moveGrid'){redrawRules(r.net);return}
@@ -3679,9 +3884,20 @@ function createPaintPad(){
    if(frame)cancelAnimationFrame(frame)
    frame=0;record=null
    if(canvas.hasPointerCapture(r.id))canvas.releasePointerCapture(r.id)
+   if(e?.type!=='pointerup'){
+     if(r.art==='lightTable')drawLight()
+     if(r.art==='timeline')timelineEnd(r,false)
+   }
    if(e?.type==='pointerup'){
      const p=clientToCanvas(e.clientX,e.clientY)
      artPoint(r,p,e.shiftKey,e)
+     if(r.art==='timeline'){timelineEnd(r,true);endGuide();controls();return}
+     if(r.art==='lightTable'){
+       const pivot=!r.updated&&r.b.light?.pivot
+       if(r.updated||pivot||!light?.shown)saveLight(r.updated||(pivot?{...r.source,pivot:p}:r.source))
+       else drawLight()
+       endGuide();controls();return
+     }
      if(r.art==='moveTone'){if(r.updated)saveTone(r.updated);endGuide();controls();return}
      if(isVectorEdit(r.art)){vectorEnd(r);endGuide();feedback();controls();return}
      if(r.art==='text'){beginType(r);return}
@@ -3731,7 +3947,7 @@ function createPaintPad(){
      if(active.shown&&active.frame&&dest===below)ctx.drawImage(active.frame.back,0,0)
    }
    if(layerBox.matches(':popover-open'))renderLayers()
-   redrawRules()
+   redrawRules();drawLight()
    updatePaperCursorMode()
  }
  function referenceImage(options={},toggle=false){
@@ -3932,8 +4148,8 @@ function createPaintPad(){
    const zooming=gesture?.kind==='zoom'||(spaceDown&&(ctrlDown||altDown))||t==='zoom'
    const panning=gesture?.kind==='pan'||(spaceDown&&!ctrlDown&&!altDown)||(!spaceDown&&((t==='hand'&&!altDown)||(t==='rotate'&&altDown)))
    const picking=gesture?.kind==='pick'||(!sizing&&!zooming&&!panning&&(t==='eyedropper'||(altDown&&!ctrlDown&&!selecting(t)&&!isPath(t)&&!['clone','liquify','hand','moveLayer','object'].includes(t))))
-   paper.classList.toggle('moving',t==='moveTone'||t==='moveLayer'||t==='object'||selecting(t)&&ctrlDown)
-   paper.classList.toggle('blocked',!active.shown&&!selecting(t)&&!viewTools.includes(t)&&!['eyedropper','selectLayer'].includes(t))
+   paper.classList.toggle('moving',['lightTable','moveTone','timeline'].includes(t)||t==='moveLayer'||t==='object'||selecting(t)&&ctrlDown)
+   paper.classList.toggle('blocked',!active.shown&&!selecting(t)&&!viewTools.includes(t)&&!['eyedropper','selectLayer','lightTable','timeline'].includes(t))
    paper.classList.toggle('sizing',sizing)
    paper.classList.toggle('zooming',zooming)
    paper.classList.toggle('zoomOut',zooming&&((brush.zoomExpand===false)!==altDown))
@@ -4116,6 +4332,28 @@ function createPaintPad(){
          '<option value="'+v+'"'+(v===s.kind?' selected':'')+'>'+ruleModes[v]+'</option>').join('')+'</select></label>'
      }
      if(s.kind==='concentric')html+=row(activeFlag('refresh','确定形状后旋转','RuleRotate',s.rotate))
+   }else if(t==='lightTable'){
+     const s=brush.light||{},none=!light
+     html+=row(btn('lightSheet','将当前图层登记为透光桌参考','paintRegisterLight',!visibleInk&&!active.frame)+
+       btn('prevCel','使用上一帧作为参考','paintPrevLight',celIndex()===0)+sep+
+       activeFlag('transform','拖动移动','LightMove',!s.rotate)+activeFlag('clockwise','拖动旋转','LightRotate',s.rotate)+
+       activeFlag('target','单击移动旋转中心','LightPivot',s.pivot)+
+       '<span class="spacer"></span>'+btn('trash','移除参考','paintDropLight',none,'danger'))
+     if(light){
+       html+=row(btn('restore','还原参考位置','paintResetLight')+
+         btn('symLine','围绕中心水平翻转','paintFlipLight')+btn('flipVertical','围绕中心垂直翻转','paintFlipYLight'))
+       html+=range('lightAlpha','不透明度',100*light.opacity,0,100,1,'%')+range('lightScale','缩放',100*light.zoom,10,800,1,'%')
+     }
+     html+='<label>双指操作<select data-tune="lightTouch" aria-label="双指操作">'+
+       ['移动','缩放','旋转'].map((title,i)=>'<option value="'+i+'"'+(i===(s.touch??2)?' selected':'')+'>'+title+'</option>').join('')+'</select></label>'
+   }else if(t==='timeline'){
+     const s=brush.timeline||{},full=cels.length>=celLimit
+     html+=row(btn('layerNew','在后面新建空白帧','paintAddCel',full)+btn('copy','复制当前帧','paintCopyCel',full)+
+       '<output class="frameCount" aria-label="当前帧和帧数">'+celCount()+'</output>'+
+       btn('trash','删除当前帧','paintDropCel',cels.length<=1,'danger'))
+     html+=row(activeFlag('prevCel','单击前往上一帧','CelBack',s.forward===false)+
+       activeFlag('nextCel','单击前往下一帧','CelForward',s.forward!==false)+sep+
+       activeFlag('flipType','反转左右拖动方向','CelReverse',s.rightNext===false))
    }else if(t==='moveTone'){
      const s=active.tone||toneDefaults
      html+=row(btn('toneDots','从选区新建网点图层','paintToneLayer',layers.length>=layerLimit)+
@@ -4170,6 +4408,10 @@ function createPaintPad(){
    if(key.startsWith('Mode'))selectionMode=Number(key.at(-1))
    else if(key.startsWith('Scale'))tempFill.scaling=Number(key.at(-1))
    else switch(key){
+     case 'LightMove':case 'LightRotate':brush.light={...brush.light,rotate:key==='LightRotate'};break
+     case 'LightPivot':brush.light={...brush.light,pivot:!brush.light?.pivot};break
+     case 'CelBack':case 'CelForward':brush.timeline={...brush.timeline,forward:key==='CelForward'};break
+     case 'CelReverse':brush.timeline={...brush.timeline,rightNext:brush.timeline?.rightNext===false};break
      case 'Link':linkImage=!linkImage;break
      case 'Keep':layerMovesCopy=!layerMovesCopy;break
      case 'Clicked':brush.move={...brush.move,clicked:!brush.move?.clicked};break
@@ -4224,6 +4466,9 @@ function createPaintPad(){
  function tuneArea(el){
    const key=el.dataset.tune,value=Number(el.value)
    if(['margin','gap','amount','target'].includes(key))tempFill[key]=value
+   else if(key==='lightTouch')brush.light={...brush.light,touch:value}
+   else if(key==='lightAlpha'&&light)drawLight({...light,opacity:value/100})
+   else if(key==='lightScale'&&light)drawLight(transformLight(light,0,value/100))
    else if(key.startsWith('tone')){
      const prop=key[4].toLowerCase()+key.slice(5)
      toneDefaults={...toneDefaults,[prop]:value}
@@ -4299,6 +4544,8 @@ function createPaintPad(){
  }
  optionBox.onchange=e=>{
    const {tune}=e.target.dataset
+   if(tune==='lightAlpha'&&light){saveLight({...light,opacity:Number(e.target.value)/100});return}
+   if(tune==='lightScale'&&light){saveLight(transformLight(light,0,Number(e.target.value)/100));return}
    if(!tune?.startsWith('tone')||!active.tone||!active.shown)return
    const prop=tune[4].toLowerCase()+tune.slice(5),value=Number(e.target.value)
    if(active.tone[prop]!==value)saveTone({...active.tone,[prop]:value})
@@ -4309,6 +4556,10 @@ function createPaintPad(){
    placePopover(optionBox,control('Options'))
  })
  function controls(){
+   frameControls()
+   control('ShowLight').hidden=!light
+   pressed(control('ShowLight'),!!light?.shown)
+   label(control('ShowLight'),light?.shown?'隐藏透光桌参考':'显示透光桌参考')
    control('Undo').disabled=!past.length
    control('Redo').disabled=!future.length
    control('Clear').disabled=!visibleInk
@@ -4375,6 +4626,8 @@ function createPaintPad(){
      text:'单击输入文字，拖动设定文本框或圆形半径。Ctrl + Enter 确认，Esc 取消。单击已输入的文字可再编辑。',
      ruler:'拖出尺规，再切回画笔描画。透视尺规需要两条相交辅助线。Ctrl + 1 和 Ctrl + 2 分别切换普通与特殊尺规吸附。',
      moveGrid:'拖动调整网格原点。Ctrl + 3 开关网格吸附。',
+     lightTable:'在设置中登记当前图层或上一帧。拖动移动或旋转参考图，单击可指定旋转中心。',
+     timeline:'在设置中新建或复制帧。单击换帧，左右拖动连续切换。',
      moveTone:'从选区或整张画纸新建网点图层。拖动只移动图案，Shift 限制水平或垂直方向。',
      vector:'先在图层面板新建矢量图层，画出线条后修正。可在工具设置中调整处理范围和方式。',
      clone:'按 Alt 单击取样，拖动复制。可在图章设置里切换连续对齐。',liquify:'拖动变形，按 Alt 反向。点模式图标切换效果、强度和硬度。',
@@ -4568,12 +4821,16 @@ function createPaintPad(){
  }
  function rememberState(item){
    future.length=0
+   item.cel=cel
    past.push(item)
    let bytes=0
    const seen=new Set()
    function charge(value,n){if(value&&!seen.has(value)){seen.add(value);bytes+=n}}
    for(let i=past.length-1;i>=0;i--){
      const e=past[i]
+     if(e.light)charge(e.light.image,e.light.image.width*e.light.image.height*4)
+     if(e.sequence)for(const old of e.sequence)if(!cels.includes(old))
+       for(const l of old.layers)charge(l,l.bitmap.width*l.bitmap.height*4)
      if(e.bitmap)bytes+=e.w*e.h*4
      if(e.selection)for(const m of [e.selection.current,e.selection.previous])if(m)charge(m,m.a.byteLength)
      if(e.stack)for(const {l} of e.stack){
@@ -4594,6 +4851,12 @@ function createPaintPad(){
    const e=from.pop()
    let rev={}
    active.ink=visibleInk
+   if(e.sequence){
+     rev={sequence:cels,cel};cels=e.sequence;switchCel(e.cel)
+     to.push(rev);controls();return
+   }
+   switchCel(e.cel)
+   if('light' in e){rev.light=light;light=e.light}
    if(e.stack){
      rev=layerSnapshot()
      layers=e.stack.map(({l,shown,ref})=>{
@@ -4616,6 +4879,7 @@ function createPaintPad(){
      rev.selection=maskSnapshot()
      marquee=e.selection.current;previousMask=e.selection.previous;launchAt=null
    }
+   rev.cel=cel
    to.push(rev)
    redraw();redrawLayers();refreshEdges()
  }
@@ -5750,7 +6014,7 @@ function createPaintPad(){
  }
 
  function begin(e){
-   if(e.pointerType==='touch'){e.preventDefault();return}
+   if(e.pointerType==='touch'){e.preventDefault();lightTouchDown(e);return}
    if(typeBox.contains(e.target))return
    if(launcher.contains(e.target))return
    if(chain&&e.button===2){e.preventDefault();chainBack();return}
@@ -5822,7 +6086,7 @@ function createPaintPad(){
    if(!toolErase&&!navOverride&&current()&&(!canPaint(current())||!profile.brush)){
      showHud(canPaint(current())?'工具设置未就绪':'仅供查看',px,py,true);return
    }
-   if(!active.shown&&!selecting(t)&&!['moveLayer','selectLayer','object'].includes(t)){
+   if(!active.shown&&!selecting(t)&&!['moveLayer','selectLayer','object','lightTable','timeline'].includes(t)){
      showHud('当前图层已隐藏',px,py,true);return
    }
    if(t==='moveLayer'||t==='selectLayer')return moveStart(e,pt,box,t)
@@ -5922,7 +6186,7 @@ function createPaintPad(){
    cursor.style.width=cursor.style.height=Math.max(3,Number($('paintSize').value)*f*view.zoom)+'px'
  }
  function move(e){
-   if(e.pointerType==='touch')return
+   if(e.pointerType==='touch')return lightTouchMove(e)
    if(launcherDrag||launcher.contains(e.target)&&!record&&!gesture)return
    if(ctrlDown!==e.ctrlKey||altDown!==e.altKey){
      ctrlDown=e.ctrlKey;altDown=e.altKey;updatePaperCursorMode()
@@ -6024,6 +6288,7 @@ function createPaintPad(){
    positionCursor(e)
  }
  function finish(e){
+   if(endLightTouch(e))return
    if(e&&chainUp(e))return
    if(gesture&&(!e||e.pointerId===gesture.id)){
      const g=gesture;gesture=null
@@ -6135,6 +6400,17 @@ function createPaintPad(){
      }
    }else if(!panel.hidden){
      if(act==='paintOptions'||act==='paintLayers')return
+     if(/^paint((Prev|Next|Add|Copy|Drop)Cel|(Register|Prev|Reset|Flip|FlipY|Drop|Show)Light)$/.test(act)){
+       if(act.endsWith('Cel'))editCels(act)
+       else lightAction(act)
+       if(optionBox.matches(':popover-open')){
+         if(act.endsWith('Light')){
+           optionsPanel();placePopover(optionBox,control('Options'))
+           optionBox.querySelector('[data-act="'+act+'"]:enabled')?.focus({preventScroll:true})
+         }else{optionBox.hidePopover();canvas.focus({preventScroll:true})}
+       }
+       display();return
+     }
      if(act==='paintToneLayer'||act==='paintToneReset'){
        if(act==='paintToneLayer')addTone()
        else if(active.tone)saveTone({...active.tone,x:0,y:0})
@@ -6266,6 +6542,7 @@ function createPaintPad(){
    if((k===' '||k==='enter')&&e.target.closest('button'))return true
    if(k===' '){spaceDown=true;updatePaperCursorMode();e.preventDefault();return true}
    if(ctrl&&['1','2','3'].includes(k))toggleSnap(Number(k))
+   else if(!ctrl&&!e.altKey&&cels.length>1&&['pageup','pagedown'].includes(k))action(k==='pageup'?'paintPrevCel':'paintNextCel')
    else if(tool()==='ruler'&&!marquee&&['delete','backspace'].includes(k))removeRule()
    else if(tool()==='moveGrid'&&!marquee&&['delete','backspace'].includes(k)){recordGuides(rules,null);snapGrid=false}
    else if(ctrl&&k==='a')action('paintSelectAll')
@@ -6318,7 +6595,10 @@ function createPaintPad(){
    e.preventDefault();return true
  }
  // Build toolbar controls (strictly icon-only buttons with SVG, aria-label and data-tip).
- $('paintWindow').innerHTML=btn('ruleMark','尺规和网格','paintRulers')+btn('layers','临时图层','paintLayers')+btn('expand','放大试画板','paintExpand')+btn('x','收起试画板','paintClose')
+ $('paintWindow').innerHTML=btn('lightSheet','透光桌参考','paintShowLight')+btn('ruleMark','尺规和网格','paintRulers')+btn('layers','临时图层','paintLayers')+btn('expand','放大试画板','paintExpand')+btn('x','收起试画板','paintClose')
+ control('ShowLight').hidden=true
+ frameBox.innerHTML=btn('prevCel','上一帧  Page Up','paintPrevCel')+'<output aria-label="当前帧和帧数"></output>'+
+   btn('nextCel','下一帧  Page Down','paintNextCel')
  control('Rulers').hidden=true
  control('Layers').setAttribute('popovertarget','padLayers')
  makeLauncher()

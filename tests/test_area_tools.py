@@ -44,7 +44,8 @@ class AreaToolTests(unittest.TestCase):
                 (31, 51, 51, 'encloseFill'), (10, 51, 51, 'fillPen'), (30, 53, 53, 'removeDust'),
                 (10, 53, 53, 'dustPen'), (50, 54, 0, 'contourFill'), (33, 33, 0, 'bezier'),
                 (40, 40, 0, 'moveLayer'), (34, 42, 0, 'selectLayer'), (40, 40, 0, 'moveGrid'),
-                (40, 40, 0, 'moveTone'), (31, 20, 99, None)]
+                (40, 40, 0, 'moveTone'), (100, 100, 0, 'lightTable'), (110, 110, 0, 'timeline'),
+                (31, 20, 99, None)]
         ids = {}
         for i, (src, dst, op, expected) in enumerate(rows):
             ids[i] = dict(id=str(i), kind='other', name='renamed', icon=99)

@@ -52,6 +52,7 @@
   <div id="paintPaper">
     <div id="paintStage">
       <canvas id="paintBelow" aria-hidden="true" hidden></canvas>
+      <canvas id="paintLight" aria-hidden="true" hidden></canvas>
       <canvas id="paintCanvas" tabindex="0" aria-label="试画区域，支持压感笔和鼠标"></canvas>
       <canvas id="paintAbove" aria-hidden="true" hidden></canvas>
       <canvas id="paintRulers" aria-hidden="true" hidden></canvas>
@@ -70,6 +71,7 @@
   </div>
   <div id="paintFoot">
     <div id="paintModes" class="tools"></div>
+    <div id="padFrames" class="tools" role="group" aria-label="临时动画帧" hidden></div>
     <span id="paintSource"></span>
     <span id="paintKind"></span>
     <div id="paintReadout" data-tip="当前笔压">

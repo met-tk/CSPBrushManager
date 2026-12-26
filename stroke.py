@@ -158,7 +158,7 @@ _COMIC_SHAPES = {'balloon', 'frame'} | _STREAMS
 _CANVAS_TOOLS = ((_SELECT_TOOLS | _FILL_TOOLS | _DUST_TOOLS) - _AREA_PENS) | _STREAMS | {
     'zoom', 'hand', 'rotate', 'eyedropper', 'gradient', 'liquify', 'lassoFill',
     'moveLayer', 'selectLayer', 'object', 'balloonTail', 'divideFrame', 'text', 'ruler', 'moveGrid', 'vector',
-    'moveTone',
+    'moveTone', 'lightTable', 'timeline',
 }
 _POLY_TOOLS = {'polyline', 'spline', 'quadratic', 'bezier'}
 _STROKE_TOOLS = _AREA_PENS | _POLY_TOOLS | {
@@ -818,6 +818,13 @@ def _tool_settings(primary, v):
         primary['reference']['vectorCenter'] = True
     if 'lasso' in primary and number('SelectSnapToVectorCenter'):
         primary['lasso']['vectorCenter'] = True
+    if tool == 'timeline':
+        primary['timeline'] = dict(forward=bool(number('TimeLineNext', 1)),
+                                   rightNext=bool(number('TimeLineDragType', 1)))
+    if tool == 'lightTable':
+        primary['light'] = dict(rotate=bool(number('LightTableDragOperation')),
+                                pivot=bool(number('LightTableClickOperation')),
+                                touch=int(number('LightTableTouchOperation', 2, 0, 2)))
     if tool == 'vector':
         primary['vector'] = _vector_settings(v)
     if tool == 'eraser':
