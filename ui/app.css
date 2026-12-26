@@ -380,6 +380,9 @@ body.busy,body.busy *{cursor:progress!important}
 #padTransform button:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 #paintPaper.transforming:not(.panning) #paintCanvas{cursor:var(--transform-cursor,move)}
 #paintPaper.transforming #penCursor,#paintPaper.transforming #cloneMarker{display:none}
+#paintPaper .padFilter{position:absolute;pointer-events:none}
+#paintPaper.quickMask #paintCanvas{filter:url(#maskTint)}
+#paintWindow button[data-act=paintQuick].on{color:#ffd9d9;background:#693740}
 #paintStage>canvas:not(#paintCanvas){pointer-events:none;position:absolute;inset:0;width:100%;height:100%}
 #paintPaper.moving #paintCanvas{cursor:move}
 #paintPaper.typing #paintCanvas{cursor:text}
@@ -462,7 +465,7 @@ body.busy,body.busy *{cursor:progress!important}
  #paintKind{font-size:10px}
 }
 @container (max-width:356px){
-#paintPanel #areaLauncher button{width:20px}
+#paintPanel #areaLauncher button{width:clamp(17px,6.6cqw,21px)}
  #areaLauncher .sep{display:none}
  #paintPanel :is(#paintEdit,#paintInks) button{width:21px}
  #paintInks button[data-act="paintSwatch"]{width:22px}
