@@ -3,6 +3,8 @@
 Use system Python with Playwright for this file. The settings check runs under
 the project's portable Python and never opens the installed database for writes.
 Pass --strokes to also exercise every brush and eraser against a two-color sample.
+Pass --drawings for real mouse gestures on gradients, figures and comic tools.
+Pass --workflows to exercise the remaining tools on prepared layers and selections.
 """
 import collections
 import hashlib
@@ -111,6 +113,65 @@ def exercise_brushes(page, nodes, errors):
     print("PASS drawing and pixel-exact undo for", len(brushes), "brush and eraser presets", flush=True)
 
 
+DRAWING_TYPES = {
+    "gradient", "line", "ellipse", "curve", "rectangle", "polygon",
+    "polyline", "spline", "quadratic", "bezier", "lassoFill",
+    "frame", "balloon", "speedLines", "focusLines",
+}
+
+
+def exercise_drawing(page, node, canvas):
+    """Test the preset's input gesture and a single undo, including frame overlays."""
+    kind = node["toolType"]
+    brush = page.evaluate("async uid => (await api('paint_settings', {uid})).brush", node["id"])
+    history = page.locator("[data-act=paintUndo]")
+    assert history.is_disabled(), (kind, "uncleared history")
+    box = page.locator("#paintPaper").bounding_box()
+
+    def move(x, y, steps=1):
+        page.mouse.move(box["x"] + x * box["width"], box["y"] + y * box["height"], steps=steps)
+
+    def stroke(*points):
+        move(*points[0])
+        page.mouse.down()
+        for pt in points[1:]:
+            move(*pt, steps=5)
+        page.mouse.up()
+
+    def has_output(eraser=False):
+        return page.evaluate("""erase => ['paintCanvas','paintBelow','paintAbove'].some(id => {
+            const c = document.getElementById(id)
+            if (c.hidden || !c.width || !c.height) return false
+            const p = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
+            for (let i = 3; i < p.length; i += 4) if (erase ? p[i] < 255 : p[i]) return true
+            return false
+        })""", eraser)
+
+    canvas.focus()
+    erase = brush.get("eraser", False)
+    if erase:
+        page.keyboard.press("Alt+Delete")
+        assert not has_output(True), "Eraser needs an opaque test surface"
+    if brush.get("input") == "path" or kind in {"polyline", "spline", "quadratic", "bezier"}:
+        for pt in ((.19, .27), (.40, .64), (.68, .38), (.70, .74)):
+            stroke(pt)
+        page.keyboard.press("Enter")
+    elif brush.get("input") == "pen" or kind == "lassoFill":
+        stroke((.25, .22), (.67, .22), (.70, .71), (.23, .69), (.24, .24))
+    elif kind == "focusLines":
+        stroke((.48, .44), (.73, .74))
+    else:
+        stroke((.25, .26), (.72, .69))
+    if kind == "curve" or brush.get("geometry", {}).get("rotateAfter") or brush.get("gradient", {}).get("shape") == 2:
+        stroke((.65, .35))
+    assert history.is_enabled() and has_output(erase), (kind, node["id"], "no output")
+    page.keyboard.press("Control+z")
+    if erase:
+        assert not has_output(True), (kind, "eraser undo")
+        page.keyboard.press("Control+z")
+    assert not has_output() and history.is_disabled(), (kind, node["id"], "undo")
+
+
 def ui_check(work, url, page):
     from playwright.sync_api import expect
 
@@ -134,8 +195,7 @@ def ui_check(work, url, page):
     canvas = page.locator("#paintCanvas")
     page.locator('[data-act="paint"]').click()
     expect(canvas).to_be_visible()
-    if "--strokes" in sys.argv:
-        exercise_brushes(page, nodes, errors)
+    drawn = 0
     panel = page.locator("#toolOptions")
     checked = collections.Counter()
     for n in nodes:
@@ -164,11 +224,22 @@ def ui_check(work, url, page):
                         b.dataset.tip && b.querySelector('svg path[d]'))
             }"""), (kind, "invalid controls")
             page.keyboard.press("Escape")
+        if "--drawings" in sys.argv and kind in DRAWING_TYPES:
+            exercise_drawing(page, n, canvas)
+            drawn += 1
         assert not errors, (kind, errors[:2])
         checked[kind] += 1
         if sum(checked.values()) % 50 == 0:
             print("Checked", sum(checked.values()), "read-only tools", flush=True)
     assert sum(checked.values()) == sum(n["kind"] == "other" for n in nodes)
+    if "--drawings" in sys.argv:
+        assert drawn == sum(totals[kind] for kind in DRAWING_TYPES)
+        print("PASS mouse gestures and undo for", drawn, "drawing presets", flush=True)
+    if "--strokes" in sys.argv:
+        exercise_brushes(page, nodes, errors)
+    if "--workflows" in sys.argv:
+        from pad_workflows import exercise_workflows
+        exercise_workflows(page, nodes, DRAWING_TYPES)
     assert before == hashlib.sha256(sample.read_bytes()).digest()
     assert not (work / "data/draft.json").exists()
     assert not errors
