@@ -189,8 +189,12 @@ python -B -X utf8 tests/update_ui_smoke.py
 .\.runtime\python.exe -B -X utf8 tests\launcher_smoke.py --case release
 ```
 
-以下整库检查需要本机的 CSP 工具库和矩形选区预设。脚本复制工具库到项目的 `.qa` 临时目录，核对预设解码、只读入口和工具设置。在命令末尾加 `--strokes` 会逐一试画笔刷和橡皮，用两种颜色与透明区域检验笔迹和撤销。主动设为零不透明度等不会产生笔迹的预设需要单独核查。
+整库检查需要本机的 CSP 工具库。脚本将副本放在项目的 `.qa` 临时目录，核对预设解码、只读入口和工具设置。以下三项可单独启用。
+
+- `--drawings` 用鼠标逐一试画渐层、几何图形、分格、对白框和效果线，确认每个预设能按输入方式提交和撤销。擦除型预设使用不透明底色。
+- `--strokes` 使用矩形选区预设准备两种颜色和透明区域，逐支验证笔刷、橡皮及撤销。主动设为零不透明度等不会产生笔迹的预设需要单独核查。
+- `--workflows` 在预先绘制的线稿、色块、矢量线和临时帧上验证填充、选区等需要底图或对象的工具。测试按版本 145 的工具设置匹配预设。缺少必要的基础工具，或用户修改了默认行为时，需要单独核查。
 
 ```powershell
-python -B -X utf8 tests/pad_library_smoke.py --strokes
+python -B -X utf8 tests/pad_library_smoke.py --strokes --drawings --workflows
 ```
