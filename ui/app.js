@@ -185,6 +185,10 @@ const paths={
  stop:'M6 6h12v12H6z',
  save:'M4 4h13l3 3v13H4zM8 4v6h7V4M8 20v-6h8v6',
  check:'m4 12 5 5L20 6',x:'M6 6l12 12M18 6 6 18',
+ arrowType:'M4 5h9M8.5 5v13M6 18h5M18 5v14m-3-3 3 3 3-3',
+ boldType:'M6 4h7a4 4 0 0 1 0 8H6zM6 12h8a4 4 0 0 1 0 8H6zM8 4v16',
+ italicType:'M10 4h9M5 20h9M15 4 9 20',flipType:'M4 8h16l-4-4m4 12H4l4 4',
+ wrapType:'M3 5h18M3 11h14a4 4 0 1 1 0 8h-4l3-3m-3 3 3 3M3 17h5',
  left:'M3 4h18v16H3zM9 4v16',right:'M3 4h18v16H3zM15 4v16',
  folder:'M3 6v13h18V7h-9l-2-3H3z',
  folderadd:'M12 19H3V5h7l2 3h9v4M18 14v8m-4-4h8',
@@ -250,7 +254,7 @@ const toolAliases={gradient:'渐变 渐层 漸層 gradient',clone:'复制贴图 
  contourFill:'等高线填充 自由渐变 自由渐层 freeform gradient',dustPen:'补漏 填补缝隙 填充剩余',removeDust:'除尘 去除灰尘 畚斗',
  balloon:'对白框 对话框 气泡 台词框 speech balloon',balloonTail:'对白框尾部 气泡尾巴 balloon tail',frame:'分镜 分格边框 frame',
  divideFrame:'分割分镜 分格切割 divide frame',object:'物件 对象 操作 object',focusLines:'放射线 集中线 效果线 focus lines',
- speedLines:'速度线 流线 动感线 speed lines'}
+ speedLines:'速度线 流线 动感线 speed lines',text:'文字 文本 圆形文字 圓形文字 text'}
 const selectionTools=['selection','lassoSelect','polySelect','shrinkSelect','magneticSelect','autoSelect','selectionPen','selectionEraser','dustSelect']
 const shapeLabel=kind=>({rectangle:'矩形',ellipse:'椭圆',polygon:'多边形'}[kind]||'矩形')
 function areaTerms(n){
@@ -2522,7 +2526,7 @@ function createPaintPad(){
  // layer undo can restore the previous shape along with its pixels.
  const geo=createDrawingGeometry()
  const drawings=['frame','balloon','speedLines','focusLines']
- const artTools=[...drawings,'balloonTail','divideFrame','object']
+ const artTools=[...drawings,'balloonTail','divideFrame','object','text']
  let objectFocus=null
  const isArtwork=t=>artTools.includes(t)
  const resolveColor=v=>v==='sub'?bgColor:v==='main'||!v?fgColor:v
@@ -2576,7 +2580,8 @@ function createPaintPad(){
  }
  function drawObject(g,o){
    g.save();g.globalAlpha*=o.style.opacity
-   if(o.stream)drawStreams(g,o)
+   if(o.text)drawText(g,o)
+   else if(o.stream)drawStreams(g,o)
    else{
      if(o.style.paint!==1){
        g.save();g.globalAlpha*=o.style.fillOpacity
@@ -2631,6 +2636,8 @@ function createPaintPad(){
    let base=null
    if(active.objects?.some(item=>item.type===o.type)&&
       (o.type==='balloon'?b.balloon?.add!==false:b.stream?.layer===2))base=active
+   if(o.type==='balloon'&&b.balloon?.joinText!==false&&active.objects?.some(item=>
+      item.type==='text'&&geo.inside(o.points,geo.rect(item.points))))return saveObjects([o,...active.objects],active)
    return saveObjects([...(base?.objects||[]),o],base)
  }
  function frameLayer(parts,base=null){
@@ -2697,6 +2704,162 @@ function createPaintPad(){
    const cover=area.combine(a,f,3)
    active.frame.combined={a,f,cover};return cover
  }
+ const typeBox=$('padType'),typeField=$('padTypeInput')
+ let editing=null
+ $('padTypeActions').innerHTML=btn('check','确定文字  Ctrl Enter','paintTypeDone',false,'main')+
+   btn('x','取消文字  Esc','paintTypeCancel')
+ const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter('zh',{granularity:'grapheme'}):null
+ const glyphs=s=>segmenter?Array.from(segmenter.segment(s),part=>part.segment):Array.from(s)
+ function fontFor(s){
+   const family=s.font?'"'+s.font+'",':''
+   return (s.italic?'italic ':'')+(s.bold?'bold ':'')+s.px+'px '+family+'"Microsoft YaHei UI","Meiryo",sans-serif'
+ }
+ function typeset(value,s){
+   const measure=plain.getContext('2d')
+   measure.save();measure.font=fontFor(s)
+   const lines=[],lineH=s.px*s.leading,box=s.frame,pad=2+(s.edge?s.edgeWidth:0)
+   const available=box&&s.wrap?(s.vertical?box.h:box.w)-2*pad:Infinity
+   for(const line of value.split('\n')){
+     let text='',span=0
+     for(const ch of glyphs(line)){
+       const adv=s.vertical?s.px:measure.measureText(ch).width
+       if(text&&span+adv>available){lines.push({text,span});text='';span=0}
+       text+=ch;span+=adv
+     }
+     lines.push({text,span})
+   }
+   measure.restore()
+   const max=Math.max(s.px,...lines.map(l=>l.span))
+   let w=box?.w||2*pad+(s.vertical?lines.length*lineH:max)
+   let h=box?.h||2*pad+(s.vertical?max:lines.length*lineH)
+   if(s.circular)w=h=2*s.radius+s.px+2*pad
+   return {w,h,pad,lines,lineH}
+ }
+ function drawText(g,o){
+   const s=o.text,{w,h,pad,lines,lineH}=o.layout,[p,q,,r]=o.points
+   g.save()
+   g.transform((q.x-p.x)/w,(q.y-p.y)/w,(r.x-p.x)/h,(r.y-p.y)/h,p.x,p.y)
+   g.beginPath();g.rect(0,0,w,h);g.clip()
+   if(s.bg){g.save();g.globalAlpha*=s.bgAlpha;g.fillStyle=s.bg;g.fillRect(0,0,w,h);g.restore()}
+   g.font=fontFor(s);g.fillStyle=o.style.line;g.textBaseline='middle'
+   if(s.edge){g.strokeStyle=s.edge;g.lineWidth=2*s.edgeWidth;g.lineJoin='round'}
+   const draw=(text,x,y)=>{
+     if(s.edge)g.strokeText(text,x,y)
+     g.fillText(text,x,y)
+   }
+   if(s.circular){
+     const sign=s.reverse?-1:1,chars=glyphs(s.value.replaceAll('\n',' '))
+     const angles=chars.map(c=>Math.max(.01,g.measureText(c).width/s.radius))
+     const total=angles.reduce((a,b)=>a+b,0)
+     let at=-Math.min(total,Math.PI*2)/2,used=0
+     g.textAlign='center'
+     for(let i=0;i<chars.length&&used<Math.PI*2;i++){
+       const theta=sign*(at+angles[i]/2)
+       g.save();g.translate(w/2+s.radius*Math.sin(theta),h/2-s.radius*Math.cos(theta))
+       g.rotate(theta+(sign<0?Math.PI:0));draw(chars[i],0,0);g.restore()
+       at+=angles[i];used+=angles[i]
+     }
+   }else{
+     for(let i=0;i<lines.length;i++){
+       const {text,span}=lines[i],slack=(s.vertical?h:w)-2*pad-span
+       const offset=pad+Math.max(0,slack)*(s.align===2 ? .5 :s.align===1?1:0)
+       const inset=pad+lineH*(i+.5)
+       if(s.vertical){
+         g.textAlign='center'
+         let y=offset+s.px*.5
+         for(const ch of glyphs(text)){draw(ch,w-inset,y);y+=s.px}
+       }else draw(text,offset,inset)
+     }
+   }
+   g.restore()
+ }
+ function typePreview(){
+   if(!editing)return
+   const r=editing,s={...r.text,value:typeField.value},layout=typeset(s.value,s)
+   const {w,h}=layout,old=r.hit?.o
+   const anchor=r.start
+   let points
+   if(old){
+     const [a,b,,d]=old.points
+     const u=geo.mix(a,b,w/old.layout.w),v=geo.mix(a,d,h/old.layout.h)
+     points=[a,u,geo.move(v,u.x-a.x,u.y-a.y),v]
+   }else{
+     const x=anchor.x-(s.circular?w/2:0),y=anchor.y-(s.circular?h/2:0)
+     points=[{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}]
+   }
+   r.object={type:'text',text:s,style:r.style,points,closed:true,layout}
+   const g=prepareGuide()
+   drawObject(g,r.object)
+   g.save();g.lineWidth=1/view.zoom;g.strokeStyle='#2374ce'
+   g.setLineDash([4/view.zoom,3/view.zoom]);g.stroke(pathFrom(points,true))
+   if(s.circular){
+     const rect=geo.rect(points)
+     g.beginPath();g.arc(rect.x,rect.y,s.radius,0,Math.PI*2);g.stroke()
+   }
+   g.restore()
+   const {l,t,b}=geo.rect(points),x=view.x+view.zoom*(l*Math.cos(view.angle)-t*Math.sin(view.angle))
+   const y=view.y+view.zoom*(l*Math.sin(view.angle)+b*Math.cos(view.angle))
+   const bh=typeBox.offsetHeight,above=view.y+view.zoom*t-bh-7
+   typeBox.style.left=clamp(x,4,Math.max(4,paper.clientWidth-typeBox.offsetWidth-4))+'px'
+   typeBox.style.top=clamp(y+bh+7<paper.clientHeight?y+7:above,4,Math.max(4,paper.clientHeight-bh-4))+'px'
+ }
+ function beginType(r){
+   const dragged=geo.distance(r.start,r.last)*view.zoom>=5
+   const hit=!dragged?hitArt(r.start,'text'):null
+   const span=geo.rect([r.start,r.last])
+   const s={font:'',align:0,leading:1.2,wrap:true,circular:false,radius:100,...r.b.text,px:r.style.size}
+   if(dragged){
+     if(s.circular)s.radius=clamp(geo.distance(r.start,r.last),4,2048)
+     else{s.frame={w:Math.max(s.px,span.w),h:Math.max(s.px*s.leading+4,span.h)};r.start={x:span.l,y:span.t}}
+   }
+   if(hit){
+     if(hit.l!==active)setLayer(hit.l)
+     onScreen.clearRect(0,0,canvas.width,canvas.height)
+     onScreen.save();onScreen.scale(scale,scale)
+     renderObjects(onScreen,hit.l.objects.filter(o=>o!==hit.o))
+     onScreen.restore()
+   }
+   editing={start:r.start,hit,text:hit?.o.text||s,style:hit?.o.style||{...r.style,line:resolveColor(s.color)}}
+   typeBox.hidden=false;launcher.hidden=true;cursor.hidden=true
+   typeField.value=hit?.o.text.value||''
+   typePreview()
+   typeField.focus({preventScroll:true})
+   if(hit)typeField.select()
+ }
+ function finishType(accept,focus=true){
+   if(!editing)return
+   const {object:o,hit}=editing
+   editing=null;typeBox.hidden=true;typeField.value=''
+   if(accept&&o.text.value.trim()){
+     if(hit){
+       if(hit.o.text.value!==o.text.value)changedArt(hit,o)
+     }else if(marquee)insertArtwork(surfaceObjects([o]))
+     else{
+       const balloon=hitArt(o.points[0],'balloon')||hitArt(geo.rect(o.points),'balloon')
+       const base=balloon?.l
+       saveObjects([...(base?.objects||[]),o],base)
+     }
+   }
+   endGuide();controls()
+   if(focus)canvas.focus({preventScroll:true})
+ }
+ typeField.oninput=typePreview
+ typeBox.onpointerdown=e=>e.stopPropagation()
+ typeBox.onpointermove=e=>e.stopPropagation()
+ typeBox.onkeydown=e=>{
+   e.stopPropagation()
+   if(e.isComposing)return
+   if(e.key==='Escape'||e.key==='Enter'&&(e.ctrlKey||e.metaKey)){
+     e.preventDefault();finishType(e.key!=='Escape')
+   }
+ }
+ document.addEventListener('pointerdown',e=>{
+   if(!editing||typeBox.contains(e.target)||e.button!==0)return
+   const canvasHit=paper.contains(e.target)
+   finishType(true,canvasHit)
+   if(canvasHit){e.preventDefault();e.stopPropagation()}
+ },true)
+
  function hitArt(p,type=null){
    for(let j=layers.length-1;j>=0;j--){
      const l=layers[j]
@@ -2807,6 +2970,10 @@ function createPaintPad(){
    }
  }
  function artPreview(r){
+   if(r.art==='text'){
+     const o=figurePath(r.b.text?.circular?'ellipse':'rectangle',{center:r.b.text?.circular},r.start,r.last,null,r.b.text?.circular)
+     regionOutline(o.points,true);return
+   }
    if(r.art==='object'){
      const g=prepareGuide()
      if(r.object){
@@ -2830,6 +2997,7 @@ function createPaintPad(){
    if(e?.type==='pointerup'){
      const p=clientToCanvas(e.clientX,e.clientY)
      artPoint(r,p,e.shiftKey)
+     if(r.art==='text'){beginType(r);return}
      if(r.art==='object'){
        if(r.object)objectFocus=changedArt(r.hit,r.object,r.copy)
      }else if(r.art==='balloonTail')addTail(r)
@@ -3066,6 +3234,7 @@ function createPaintPad(){
    paper.classList.toggle('rotating',gesture?.kind==='rotate'||!panning&&(t==='rotate'||t==='hand'))
    paper.classList.toggle('panning',panning)
    paper.classList.toggle('picking',picking)
+   paper.classList.toggle('typing',t==='text')
    paper.classList.toggle('dragging',dragging)
    updateCloneMarker()
  }
@@ -3208,7 +3377,13 @@ function createPaintPad(){
      html+=row(activeFlag('nodePath','闭合线条','Closed',!!brush.poly?.close)+
        activeFlag('lock','锁定角度','Angle',!!brush.geometry?.lockAngle))
    }
-   if(drawings.includes(t)){
+   if(t==='text'){
+     const s=brush.text||{}
+     html+=row(activeFlag('selEllipse','圆形文字','Circular',s.circular)+activeFlag('arrowType','竖排文字','Vertical',s.vertical,s.circular)+
+       activeFlag('boldType','粗体','Bold',s.bold)+activeFlag('italicType','斜体','Italic',s.italic)+sep+
+       activeFlag('flipType','反向排列','TypeReverse',s.reverse,!s.circular)+activeFlag('wrapType','在框内换行','Wrap',s.wrap,s.circular))
+     if(s.circular)html+=range('typeRadius','半径',s.radius??100,4,Math.max(512,s.radius||0),1,' px')
+   }else if(drawings.includes(t)){
      const s=brush.stream
      let flags=brush.input==='figure'?activeFlag('target','从中心绘制','Center',!!brush.geometry?.center)+
        activeFlag('refresh','确定形状后旋转','Rotate',!!brush.geometry?.rotateAfter):''
@@ -3270,6 +3445,10 @@ function createPaintPad(){
      case 'FrameFill':brush.frame={...brush.frame,fill:brush.frame?.fill===false};break
      case 'Bubble':brush.tail={...brush.tail,round:!brush.tail?.round};break
      case 'Separate':brush.divider={...brush.divider,separate:brush.divider?.separate===false};break
+     case 'Bold':case 'Italic':case 'TypeReverse':case 'Vertical':case 'Wrap':case 'Circular':{
+       const prop=key==='TypeReverse'?'reverse':key.toLowerCase()
+       brush.text={...brush.text,[prop]:!brush.text?.[prop]};break
+     }
    }
    display()
    if(key.startsWith('Mode')){optionBox.hidePopover();canvas.focus({preventScroll:true})}
@@ -3291,6 +3470,7 @@ function createPaintPad(){
    else if(['gapX','gapY'].includes(key))brush.divider={...brush.divider,[key]:value}
    else if(key==='tailWidth')brush.tail={...brush.tail,width:value}
    else if(key==='balloonOpacity')brush.balloon={...brush.balloon,opacity:value/100}
+   else if(key==='typeRadius')brush.text={...brush.text,radius:value}
    const output=el.nextElementSibling
    if(output)output.value=value+(output.dataset.suffix||'')
  }
@@ -3399,6 +3579,7 @@ function createPaintPad(){
      focusLines:'从中心拖出集中线范围，Shift 约束为正圆。指定曲线时逐点单击，双击完成。',
      speedLines:'拖出或逐点指定参考线，双击或 Enter 确认。可调整方向与间隔。',
      object:'选择对象后拖动移动，用四角缩放，拖动上方圆点旋转。Alt 拖动复制。',
+     text:'单击输入文字，拖动设定文本框或圆形半径。Ctrl + Enter 确认，Esc 取消。单击已输入的文字可再编辑。',
      clone:'按 Alt 单击取样，拖动复制。可在图章设置里切换连续对齐。',liquify:'拖动变形，按 Alt 反向。点模式图标切换效果、强度和硬度。',
      gradient:'拖动确定渐层方向和范围。可切换形状、重复方式和反向。',hand:'拖动画布，按 Alt 临时旋转。',
      rotate:'绕视图中心拖动，按 Shift 锁定角度。双击可复位旋转。',zoom:'单击缩放，按 Alt 反向。拖动调整视图。',
@@ -3528,6 +3709,7 @@ function createPaintPad(){
  }
  function selection(n){
    if(panel.hidden)return
+   if(editing&&applied!==key())finishType(true,false)
    if(applied!==key()){dropObject();cancelDraft();cancelChain();if(record||gesture)finish()}
    if(applied!==key()||loading)readSettings()
    else display()
@@ -3546,6 +3728,7 @@ function createPaintPad(){
    sheet=active.bitmap
    canvas.width=marks.width=guide.width=edge.width=w;canvas.height=marks.height=guide.height=edge.height=h
    redraw();redrawLayers();refreshEdges()
+   if(editing)typePreview()
  }
  function ensureSize(layer,w,h){
    const old=layer.bitmap
@@ -4697,6 +4880,7 @@ function createPaintPad(){
 
  function begin(e){
    if(e.pointerType==='touch'){e.preventDefault();return}
+   if(typeBox.contains(e.target))return
    if(launcher.contains(e.target))return
    if(chain&&e.button===2){e.preventDefault();chainBack();return}
    if(pop.matches?.(':popover-open'))pop.hidePopover()
@@ -5043,6 +5227,8 @@ function createPaintPad(){
    handle.onlostpointercapture=()=>{placement=null}
  }
  function action(act,el){
+   if(act==='paintTypeDone'||act==='paintTypeCancel'){finishType(act==='paintTypeDone');return}
+   if(editing)finishType(true,false)
    if(act==='paintAreaGrip')return
    if(objectFocus)dropObject()
    if(chain){cancelChain();if(act==='paintUndo')return}

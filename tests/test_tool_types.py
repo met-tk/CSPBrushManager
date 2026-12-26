@@ -128,7 +128,7 @@ class ToolTypeTests(unittest.TestCase):
             node = ids[op]
             self.assertEqual(node.get('toolType'), expected)
             self.assertEqual(node['kind'], 'other')
-            if op in (70, 77):
+            if op == 77:
                 self.assertNotIn(str(op), params)
                 self.assertFalse(node.get('paintable'))
                 continue

@@ -11,6 +11,18 @@ import stroke
 
 
 class DrawingToolTests(unittest.TestCase):
+    def test_text_is_bounded_and_never_exports_fonts_as_paths(self):
+        p = self.settings(70, 70, TextFontName='Iwata Antic Std B', TextFontSize=30,
+                          TextLayoutCircularEnabled=1, TextLayoutCircularRadius=50, TextVertical=1)
+        self.assertEqual(p['text']['font'], 'Iwata Antic Std B')
+        self.assertEqual(p['size'], 40)
+        self.assertTrue(p['text']['vertical'] and p['text']['circular'])
+        self.assertEqual(p['text']['radius'], 50)
+        for name in ['C:/fonts/font.ttc', '<style>', None, b'blob', 'x'*1025]:
+            p = self.settings(70, 70, TextFontName=name, TextFontSize=math.nan)
+            self.assertEqual(p['text']['font'], '')
+            self.assertLess(p['size'], 300)
+
     def settings(self, src, dst, **kwargs):
         v = dict(NodeInputOp=src, NodeOutputOp=dst, **kwargs)
         args = dict(v=v, toolType=stroke.tool_type(v), NodeInputOp=src, active=[[], [], [], []])

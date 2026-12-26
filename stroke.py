@@ -157,7 +157,7 @@ _STREAMS = {'focusLines', 'speedLines'}
 _COMIC_SHAPES = {'balloon', 'frame'} | _STREAMS
 _CANVAS_TOOLS = ((_SELECT_TOOLS | _FILL_TOOLS | _DUST_TOOLS) - _AREA_PENS) | _STREAMS | {
     'zoom', 'hand', 'rotate', 'eyedropper', 'gradient', 'liquify', 'lassoFill',
-    'moveLayer', 'selectLayer', 'object', 'balloonTail', 'divideFrame',
+    'moveLayer', 'selectLayer', 'object', 'balloonTail', 'divideFrame', 'text',
 }
 _POLY_TOOLS = {'polyline', 'spline', 'quadratic', 'bezier'}
 _STROKE_TOOLS = _AREA_PENS | _POLY_TOOLS | {
@@ -716,6 +716,35 @@ def _comic_settings(primary, v):
             fill=number('ConcentrateStreamFillOpacity', 100) / 100 if flag('ConcentrateStreamUseFill') else 0)
 
 
+def _text_settings(v):
+    """Copy typography values only. Never expose native text blocks or font paths."""
+    def number(key, default, low=0, high=100):
+        return _paint_number(v, 'Text' + key, default, low, high)
+
+    def rgb(prefix):
+        return '#' + ''.join('%02x' % round(number(prefix + c, 0, 0, 0xffffffff) * 255 / 0xffffffff)
+                             for c in ('Red', 'Green', 'Blue'))
+
+    name = v.get('TextFontName')
+    if not isinstance(name, str) or len(name) > 128 or any(
+            ord(c) < 32 or c in '"<>/\\' for c in name):
+        name = ''
+    style = int(number('FontStyle', 0, 0, 15))
+    color = int(number('ColorType', 0, 0, 2))
+    return dict(font=name, size=number('FontSize', 20, 1, 225), bold=bool(style & 1),
+                italic=bool(style & 2), vertical=bool(number('Vertical', 0)),
+                align=int(number('Alignment', 0, 0, 2)),
+                leading=number('LineSpacePercent', 120, 30, 500) / 100,
+                wrap=bool(number('Wrapping', 1)), circular=bool(number('LayoutCircularEnabled', 0)),
+                radius=number('LayoutCircularRadius', 100, 4, 2048),
+                reverse=bool(number('LayoutCircularDirection', 0)),
+                color=('main', 'sub', rgb('Color'))[color],
+                edge=rgb('EdgeColor') if number('EdgeEnabled', 0) else None,
+                edgeWidth=min(30, _paint_distance(v, 'TextEdgeWidth', 1)),
+                bg=rgb('BackgroundColor') if number('BackgroundEnabled', 0) else None,
+                bgAlpha=number('BackgroundAlpha', 100) / 100)
+
+
 def _tool_settings(primary, v):
     """Only expose controls belonging to the selected input/output operation."""
     tool = primary['toolType']
@@ -726,7 +755,10 @@ def _tool_settings(primary, v):
     def number(key, default=0, low=0, high=100):
         return _paint_number(v, key, default, low, high)
 
-    if tool == 'clone':
+    if tool == 'text':
+        primary['text'] = _text_settings(v)
+        primary['size'] = primary['text']['size'] * 4 / 3
+    elif tool == 'clone':
         primary.update(cloneAligned=bool(number('StampAdjustPosition', 1)),
                        cloneSourceMode=int(number('StampSetReferPointMode', 0, 0, 2)))
     elif tool == 'zoom':

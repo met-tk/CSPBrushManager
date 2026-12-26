@@ -376,6 +376,12 @@ body.busy,body.busy *{cursor:progress!important}
 #areaLauncher [data-act=paintAreaGrip]{cursor:move;touch-action:none;color:var(--dim)}
 #paintStage>canvas:not(#paintCanvas){pointer-events:none;position:absolute;inset:0;width:100%;height:100%}
 #paintPaper.moving #paintCanvas{cursor:move}
+#paintPaper.typing #paintCanvas{cursor:text}
+#padType{position:absolute;z-index:8;display:flex;align-items:center;gap:6px;width:min(302px,calc(100% - 10px));padding:5px;background:var(--panel,#2f3034);border:1px solid #8889;border-radius:6px;box-shadow:0 4px 16px #0004}
+#padType[hidden]{display:none}
+#padTypeInput{display:block;flex:1;min-width:0;resize:none;user-select:text;background:#202125;color:#f0f1f3;font:14px/1.45 "Segoe UI","Microsoft YaHei UI",sans-serif;border:1px solid #7779;border-radius:3px;padding:3px 5px;outline-offset:0;white-space:pre-wrap;overflow-wrap:anywhere}
+#padTypeInput:focus-visible{outline:1px solid var(--accent,#94bde7)}
+#padTypeActions{flex:none;gap:1px}
 #paintPaper.blocked #paintCanvas{cursor:not-allowed}
 #paintSizeValue,#paintPercent{font-size:12px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 #paintSizeValue{min-width:50px}
