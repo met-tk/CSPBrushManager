@@ -56,7 +56,7 @@ class AreaToolTests(unittest.TestCase):
             with self.subTest(tool=expected):
                 self.assertEqual(ids[i].get('toolType'), expected)
                 self.assertEqual(ids[i]['kind'], 'other')
-                available = expected not in (None, 'moveTone')
+                available = expected is not None
                 self.assertEqual(bool(ids[i].get('paintable')), available)
                 self.assertEqual(str(i) in params, available)
         self.assertEqual(ids[3]['selectShape'], 'ellipse')

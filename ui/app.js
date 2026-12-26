@@ -186,6 +186,7 @@ const paths={
  save:'M4 4h13l3 3v13H4zM8 4v6h7V4M8 20v-6h8v6',
  check:'m4 12 5 5L20 6',x:'M6 6l12 12M18 6 6 18',
  vectorNew:'M3 16Q4 4 16 3M2 15h4v4H2zm12-14h4v4h-4zm2 11v10m-5-5h10',
+ toneDots:'M7 5a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M15 5a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M11 12a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M7 19a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0M18 12v10m-5-5h10',
  ruleMark:'M3 15 15 3l6 6L9 21zM7 11l3 3m0-6 2 2m1-5 3 3',
  symLine:'M12 2v20M8 6 2 16h6zm8 0 6 10h-6z',net:'M4 4h16v16H4zM4 12h16M12 4v16',
  arrowType:'M4 5h9M8.5 5v13M6 18h5M18 5v14m-3-3 3 3 3-3',
@@ -2754,7 +2755,7 @@ function createPaintPad(){
  const selecting=t=>selectionTools.includes(t)
  const isArea=t=>areaTools.includes(t)
  const isPath=t=>multipoint.includes(t)||t==='polySelect'||(drawings.includes(t)||t==='ruler')&&brush.input==='path'
- const noDiameter=t=>['moveLayer','selectLayer','balloonTail','divideFrame','object','ruler','moveGrid'].includes(t)||
+ const noDiameter=t=>['moveLayer','selectLayer','balloonTail','divideFrame','object','ruler','moveGrid','moveTone'].includes(t)||
    t==='vector'&&['control','redraw','pinch'].includes(brush.vector?.mode)||isArea(t)&&!areaPens.includes(t)
  const defaultMode=t=>t==='selectionEraser'?2:t==='selectionPen'?1:0
  const dxToPixel=point=>({x:point.x*scale,y:point.y*scale})
@@ -2775,7 +2776,7 @@ function createPaintPad(){
  // layer undo can restore the previous shape along with its pixels.
  const geo=createDrawingGeometry()
  const drawings=['frame','balloon','speedLines','focusLines']
- const artTools=[...drawings,'balloonTail','divideFrame','object','text','ruler','moveGrid','vector']
+ const artTools=[...drawings,'balloonTail','divideFrame','object','text','ruler','moveGrid','moveTone','vector']
  let objectFocus=null
  const isArtwork=t=>artTools.includes(t)
  const resolveColor=v=>v==='sub'?bgColor:v==='main'||!v?fgColor:v
@@ -3541,9 +3542,78 @@ function createPaintPad(){
    const stream=o.stream&&angle?{...o.stream,angle:o.stream.angle-angle*180/Math.PI}:o.stream
    return {...o,points:o.points.map(map),stream}
  }
+ // A tone is a repeating screen inside a fixed, possibly soft, mask.
+ // Phase belongs to the pattern. Moving the entire layer also moves its mask.
+ let toneDefaults={pattern:0,density:35,step:12,angle:45}
+ let toneStencil=null
+ function toneTile(t){
+   const n=96,c=make(n,n),g=c.getContext('2d'),v=t.density/100
+   g.fillStyle=t.color
+   if(t.pattern===2)g.fillRect(0,n*(1-v)/2,n,n*v)
+   else if(t.pattern===1){
+     const width=n*Math.sqrt(v)
+     g.fillRect((n-width)/2,(n-width)/2,width,width)
+   }else{
+     // Beyond pi / 4, adjacent dots overlap. Subtract the four circular
+     // segments outside the cell when converting coverage to a radius.
+     let lo=0,hi=Math.SQRT1_2
+     for(let i=0;i<18;i++){
+       const r=(lo+hi)/2,s=r>.5?r*r*Math.acos(.5/r)-.5*Math.sqrt(r*r-.25):0
+       if(Math.PI*r*r-4*s<v)lo=r
+       else hi=r
+     }
+     g.beginPath();g.arc(n/2,n/2,n*hi,0,Math.PI*2);g.fill()
+   }
+   return c
+ }
+ function drawTone(ctx,t){
+   const {width:w,height:h}=ctx.canvas,cell=toneTile(t),pattern=ctx.createPattern(cell,'repeat')
+   pattern.setTransform(new DOMMatrix().translate(t.x*scale,t.y*scale).rotate(t.angle).scale(t.step*scale/cell.width))
+   ctx.save();ctx.clearRect(0,0,w,h)
+   ctx.imageSmoothingQuality='high';ctx.fillStyle=pattern;ctx.fillRect(0,0,w,h)
+   if(t.cover){
+     if(toneStencil?.source!==t.cover){
+       const {w:mw,h:mh,a}=t.cover,c=make(mw,mh),g=c.getContext('2d'),im=g.createImageData(mw,mh)
+       for(let i=0;i<a.length;i++)im.data[i*4+3]=a[i]
+       g.putImageData(im,0,0);toneStencil={source:t.cover,c}
+     }
+     ctx.globalCompositeOperation='destination-in'
+     ctx.drawImage(toneStencil.c,0,0)
+   }
+   ctx.restore()
+ }
+ function saveTone(t,base=active){
+   const layer=newArtLayer(base)
+   layer.tone=t;layer.ink=true
+   drawTone(layer.bitmap.getContext('2d'),t)
+   return publish(layer,base)
+ }
+ function addTone(){
+   const a=paintLimit(),cover=a?selectionFor(a):null
+   if(a&&!cover)return
+   saveTone({...toneDefaults,color:fgColor,x:0,y:0,cover},null)
+ }
+ function moveToneLayer(dx,dy){
+   const t=active.tone,w=sheet.width,h=sheet.height
+   const original=maskAt(t.cover,w,h)||new Uint8Array(w*h).fill(255)
+   const cover=selectionFor(area.relocate(original,w,h,w,h,dx,dy),w,h)
+   if(cover)saveTone({...t,cover,x:t.x+dx/scale,y:t.y+dy/scale})
+   else commitPreview([0,0,canvas.width,canvas.height],false,true)
+ }
+ function tonePoint(r,p,shift){
+   let dx=p.x-r.start.x,dy=p.y-r.start.y
+   if(shift){if(Math.abs(dx)>Math.abs(dy))dy=0;else dx=0}
+   const t=r.tone
+   r.updated=dx||dy?{...t,x:t.x+dx,y:t.y+dy}:null
+ }
+
  function artStart(t,pt,box,e){
    hideHud();device=e.pointerType;feedback()
    const r={art:t,start:pt,last:pt,id:e.pointerId,box,b:brush,points:[pt],style:styleFor(brush),seed:(Math.random()*4294967296)>>>0}
+   if(t==='moveTone'){
+     if(!active.tone){showHud('请在图层或工具设置中新建网点',e.clientX-box.left,e.clientY-box.top,true);return}
+     r.tone=active.tone
+   }
    if(isVectorEdit(t)&&!vectorStart(r,e))return
    if(t==='object'){
      const which=objectFocus&&handles(objectFocus.o).slice(0,5).findIndex(p=>geo.distance(p,pt)*view.zoom<=8)
@@ -3560,6 +3630,7 @@ function createPaintPad(){
    if(isVectorEdit(t))vectorPreview(r)
  }
  function artPoint(r,p,shift,e){
+   if(r.art==='moveTone'){tonePoint(r,p,shift);return}
    if(isVectorEdit(r.art)){vectorPoint(r,p,e);return}
    r.last=p
    if(r.art==='ruler'||r.art==='moveGrid')rulePoint(r,p,shift)
@@ -3576,6 +3647,7 @@ function createPaintPad(){
    }
  }
  function artPreview(r){
+   if(r.art==='moveTone'){if(r.updated)drawTone(onScreen,r.updated);else redraw();return}
    if(isVectorEdit(r.art)){vectorPreview(r);return}
    if(r.art==='moveGrid'){redrawRules(r.net);return}
    if(r.art==='ruler'){
@@ -3610,6 +3682,7 @@ function createPaintPad(){
    if(e?.type==='pointerup'){
      const p=clientToCanvas(e.clientX,e.clientY)
      artPoint(r,p,e.shiftKey,e)
+     if(r.art==='moveTone'){if(r.updated)saveTone(r.updated);endGuide();controls();return}
      if(isVectorEdit(r.art)){vectorEnd(r);endGuide();feedback();controls();return}
      if(r.art==='text'){beginType(r);return}
      if(r.art==='ruler'||r.art==='moveGrid'){
@@ -3684,7 +3757,7 @@ function createPaintPad(){
    if(layerBox.contains($('tooltip')))document.body.appendChild($('tooltip'))
    let html=''
    for(let i=layers.length-1;i>=0;i--){
-     const l=layers[i],type=l.vector?'矢量':l.frame?'分格':toolNames[l.objects?.[0]?.type]||''
+     const l=layers[i],type=l.tone?'网点':l.vector?'矢量':l.frame?'分格':toolNames[l.objects?.[0]?.type]||''
      const name=type+'图层 '+l.id
      html+='<div class="layerLine'+(active===l?' active':'')+'">'+
        btn(l.shown?'show':'hiddenEye',(l.shown?'隐藏':'显示')+name,'paintVisible'+i)+
@@ -3695,6 +3768,7 @@ function createPaintPad(){
    layerBox.innerHTML=html+'<div class="tools layerRow">'+
      btn('layerNew','上方新建图层  Ctrl Shift N','paintAddLayer',cap)+btn('layerBelow','下方新建图层','paintUnderLayer',cap)+
      btn('vectorNew','新建矢量图层','paintVectorLayer',cap)+
+     btn('toneDots','从选区新建网点图层','paintToneLayer',cap)+
      btn('copy','复制当前图层','paintDuplicateLayer',cap)+btn('up','上移图层','paintUpLayer',activeAt()===layers.length-1)+
      btn('down','下移图层','paintDownLayer',activeAt()===0)+btn('trash','删除当前图层','paintDropLayer',layers.length===1,'danger')+'</div>'
    layerBox.querySelectorAll('.layerLine').forEach((el,j)=>{
@@ -3755,7 +3829,7 @@ function createPaintPad(){
      if(act==='paintVectorLayer'){next.vector=true;next.objects=[]}
      if(act==='paintDuplicateLayer'){
        next.bitmap.getContext('2d').drawImage(sheet,0,0);next.ink=visibleInk
-       next.objects=active.objects;next.frame=active.frame;next.vector=active.vector
+       next.objects=active.objects;next.frame=active.frame;next.vector=active.vector;next.tone=active.tone
      }
      layers.splice(pos+(act==='paintUnderLayer'?0:1),0,next)
    }else if(act==='paintDropLayer'){
@@ -3858,7 +3932,7 @@ function createPaintPad(){
    const zooming=gesture?.kind==='zoom'||(spaceDown&&(ctrlDown||altDown))||t==='zoom'
    const panning=gesture?.kind==='pan'||(spaceDown&&!ctrlDown&&!altDown)||(!spaceDown&&((t==='hand'&&!altDown)||(t==='rotate'&&altDown)))
    const picking=gesture?.kind==='pick'||(!sizing&&!zooming&&!panning&&(t==='eyedropper'||(altDown&&!ctrlDown&&!selecting(t)&&!isPath(t)&&!['clone','liquify','hand','moveLayer','object'].includes(t))))
-   paper.classList.toggle('moving',t==='moveLayer'||t==='object'||selecting(t)&&ctrlDown)
+   paper.classList.toggle('moving',t==='moveTone'||t==='moveLayer'||t==='object'||selecting(t)&&ctrlDown)
    paper.classList.toggle('blocked',!active.shown&&!selecting(t)&&!viewTools.includes(t)&&!['eyedropper','selectLayer'].includes(t))
    paper.classList.toggle('sizing',sizing)
    paper.classList.toggle('zooming',zooming)
@@ -4042,6 +4116,14 @@ function createPaintPad(){
          '<option value="'+v+'"'+(v===s.kind?' selected':'')+'>'+ruleModes[v]+'</option>').join('')+'</select></label>'
      }
      if(s.kind==='concentric')html+=row(activeFlag('refresh','确定形状后旋转','RuleRotate',s.rotate))
+   }else if(t==='moveTone'){
+     const s=active.tone||toneDefaults
+     html+=row(btn('toneDots','从选区新建网点图层','paintToneLayer',layers.length>=layerLimit)+
+       btn('restore','还原网点位置','paintToneReset',!active.shown||!active.tone||!(s.x||s.y)))
+     html+='<label>网点形状<select data-tune="tonePattern" aria-label="网点形状">'+
+       ['圆形','方形','线形'].map((name,i)=>'<option value="'+i+'"'+(i===s.pattern?' selected':'')+'>'+name+'</option>').join('')+'</select></label>'
+     html+=range('toneDensity','浓度',s.density,1,99,1,'%')+range('toneStep','网点间距',s.step,3,48,1,' px')+
+       range('toneAngle','角度',s.angle,-180,180,1,'°')
    }else if(t==='moveGrid'){
      html+=row(activeFlag('net','吸附到网格  Ctrl 3','SnapGrid',snapGrid)+btn('trash','移除网格','paintDropGrid',!grid,'danger'))
      html+=range('gridStep','网格间距',grid?.step||32,4,200,1,' px')
@@ -4142,6 +4224,11 @@ function createPaintPad(){
  function tuneArea(el){
    const key=el.dataset.tune,value=Number(el.value)
    if(['margin','gap','amount','target'].includes(key))tempFill[key]=value
+   else if(key.startsWith('tone')){
+     const prop=key[4].toLowerCase()+key.slice(5)
+     toneDefaults={...toneDefaults,[prop]:value}
+     if(active.tone&&active.shown)drawTone(onScreen,{...active.tone,[prop]:value})
+   }
    else if(key==='dust')tempDust.size=value
    else if(key==='dustMode')tempDust.mode=value
    else if(key==='snap')tempLasso.radius=value
@@ -4209,6 +4296,12 @@ function createPaintPad(){
    if(e.target.id==='warpStrength')warpStrength=value
    else if(e.target.id==='warpHardness')warpHardness=value
    e.target.nextElementSibling.value=e.target.value
+ }
+ optionBox.onchange=e=>{
+   const {tune}=e.target.dataset
+   if(!tune?.startsWith('tone')||!active.tone||!active.shown)return
+   const prop=tune[4].toLowerCase()+tune.slice(5),value=Number(e.target.value)
+   if(active.tone[prop]!==value)saveTone({...active.tone,[prop]:value})
  }
  optionBox.addEventListener('toggle',()=>{
    if(!optionBox.matches(':popover-open'))return
@@ -4282,6 +4375,7 @@ function createPaintPad(){
      text:'单击输入文字，拖动设定文本框或圆形半径。Ctrl + Enter 确认，Esc 取消。单击已输入的文字可再编辑。',
      ruler:'拖出尺规，再切回画笔描画。透视尺规需要两条相交辅助线。Ctrl + 1 和 Ctrl + 2 分别切换普通与特殊尺规吸附。',
      moveGrid:'拖动调整网格原点。Ctrl + 3 开关网格吸附。',
+     moveTone:'从选区或整张画纸新建网点图层。拖动只移动图案，Shift 限制水平或垂直方向。',
      vector:'先在图层面板新建矢量图层，画出线条后修正。可在工具设置中调整处理范围和方式。',
      clone:'按 Alt 单击取样，拖动复制。可在图章设置里切换连续对齐。',liquify:'拖动变形，按 Alt 反向。点模式图标切换效果、强度和硬度。',
      gradient:'拖动确定渐层方向和范围。可切换形状、重复方式和反向。',hand:'拖动画布，按 Alt 临时旋转。',
@@ -4470,7 +4564,7 @@ function createPaintPad(){
    // putImageData may otherwise round semi-transparent color channels twice.
    const bitmap=make(w,h)
    bitmap.getContext('2d',{willReadFrequently:true}).drawImage(layer.bitmap,x,y,w,h,0,0,w,h)
-   return {x,y,w,h,bitmap,owner:layer,objects:layer.objects,vector:layer.vector,ink:layer===active?visibleInk:layer.ink}
+   return {x,y,w,h,bitmap,owner:layer,objects:layer.objects,vector:layer.vector,tone:layer.tone,ink:layer===active?visibleInk:layer.ink}
  }
  function rememberState(item){
    future.length=0
@@ -4484,6 +4578,7 @@ function createPaintPad(){
      if(e.selection)for(const m of [e.selection.current,e.selection.previous])if(m)charge(m,m.a.byteLength)
      if(e.stack)for(const {l} of e.stack){
        charge(l,l.bitmap.width*l.bitmap.height*4)
+       if(l.tone?.cover)charge(l.tone.cover,l.tone.cover.a.byteLength)
        if(l.frame)charge(l.frame,l.frame.mask.a.byteLength*9)
      }
      if(past.length-i>40||bytes>64*1024*1024&&i<past.length-1){past.splice(0,i+1);break}
@@ -4512,7 +4607,7 @@ function createPaintPad(){
      const ctx=owner.bitmap.getContext('2d')
      ctx.clearRect(x,y,w,h);ctx.drawImage(e.bitmap,x,y)
      active=owner;sheet=owner.bitmap;owner.ink=visibleInk=e.ink;owner.objects=e.objects
-     owner.vector=e.vector
+     owner.vector=e.vector;owner.tone=e.tone
    }
    if(e.guides){
      rev.guides={rules,grid};rules=e.guides.rules;grid=e.guides.grid;firstRay=null
@@ -4570,7 +4665,7 @@ function createPaintPad(){
      if(same)return false
    }
    remember([x,y,w,h],withMask)
-   active.objects=null;active.vector=false
+   active.objects=null;active.vector=false;active.tone=null
    ctx.clearRect(x,y,w,h);ctx.drawImage(canvas,x,y,w,h,x,y,w,h)
    // Use the same representation for the first display and the restored patch.
    onScreen.clearRect(x,y,w,h);onScreen.drawImage(sheet,x,y,w,h,x,y,w,h)
@@ -5452,7 +5547,8 @@ function createPaintPad(){
      if(r.dx||r.dy){
        const w=canvas.width,h=canvas.height
        let painted=false
-       if(r.image&&!r.mask&&active.objects){
+       if(r.image&&!r.mask&&active.tone&&!r.copy)moveToneLayer(r.dx,r.dy)
+       else if(r.image&&!r.mask&&active.objects){
          const shifted=active.objects.map(o=>({...o,points:o.points.map(p=>geo.move(p,r.dx/scale,r.dy/scale))}))
          saveObjects(r.copy?active.objects.concat(shifted):shifted,active)
        }else if(r.image)painted=commitPreview([0,0,w,h],!!r.mask,true)
@@ -6039,6 +6135,13 @@ function createPaintPad(){
      }
    }else if(!panel.hidden){
      if(act==='paintOptions'||act==='paintLayers')return
+     if(act==='paintToneLayer'||act==='paintToneReset'){
+       if(act==='paintToneLayer')addTone()
+       else if(active.tone)saveTone({...active.tone,x:0,y:0})
+       if(optionBox.matches(':popover-open'))optionBox.hidePopover()
+       if(layerBox.matches(':popover-open'))layerBox.hidePopover()
+       canvas.focus({preventScroll:true});display();return
+     }
      if(/^paint((Visible|Layer|Reference)\d|AddLayer|UnderLayer|VectorLayer|DuplicateLayer|UpLayer|DownLayer|DropLayer)$/.test(act)){
        if(act==='paintVectorLayer'&&optionBox.matches(':popover-open'))optionBox.hidePopover()
        layerAction(act);display();return
@@ -6091,7 +6194,7 @@ function createPaintPad(){
          if(marquee){maskCommand('paintInside');break}
          if(visibleInk&&active.shown){
            remember([0,0,sheet.width,sheet.height])
-           active.objects=active.vector?[]:null
+           active.objects=active.vector?[]:null;active.tone=null
            sheet.getContext('2d').clearRect(0,0,sheet.width,sheet.height)
            visibleInk=false;redraw()
          }

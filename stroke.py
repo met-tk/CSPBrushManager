@@ -158,6 +158,7 @@ _COMIC_SHAPES = {'balloon', 'frame'} | _STREAMS
 _CANVAS_TOOLS = ((_SELECT_TOOLS | _FILL_TOOLS | _DUST_TOOLS) - _AREA_PENS) | _STREAMS | {
     'zoom', 'hand', 'rotate', 'eyedropper', 'gradient', 'liquify', 'lassoFill',
     'moveLayer', 'selectLayer', 'object', 'balloonTail', 'divideFrame', 'text', 'ruler', 'moveGrid', 'vector',
+    'moveTone',
 }
 _POLY_TOOLS = {'polyline', 'spline', 'quadratic', 'bezier'}
 _STROKE_TOOLS = _AREA_PENS | _POLY_TOOLS | {
