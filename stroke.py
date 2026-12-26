@@ -153,13 +153,15 @@ _SELECT_TOOLS = {'selection', 'lassoSelect', 'magneticSelect', 'shrinkSelect', '
 _FILL_TOOLS = {'fill', 'autoSelect', 'contourFill', 'fillPen', 'encloseFill', 'shrinkSelect'}
 _DUST_TOOLS = {'dustSelect', 'removeDust', 'dustPen'}
 _AREA_PENS = {'selectionPen', 'selectionEraser', 'fillPen', 'dustPen'}
-_CANVAS_TOOLS = ((_SELECT_TOOLS | _FILL_TOOLS | _DUST_TOOLS) - _AREA_PENS) | {
+_STREAMS = {'focusLines', 'speedLines'}
+_COMIC_SHAPES = {'balloon', 'frame'} | _STREAMS
+_CANVAS_TOOLS = ((_SELECT_TOOLS | _FILL_TOOLS | _DUST_TOOLS) - _AREA_PENS) | _STREAMS | {
     'zoom', 'hand', 'rotate', 'eyedropper', 'gradient', 'liquify', 'lassoFill',
-    'moveLayer', 'selectLayer',
+    'moveLayer', 'selectLayer', 'object', 'balloonTail', 'divideFrame',
 }
 _POLY_TOOLS = {'polyline', 'spline', 'quadratic', 'bezier'}
 _STROKE_TOOLS = _AREA_PENS | _POLY_TOOLS | {
-    'eraser', 'clone', 'line', 'curve', 'rectangle', 'ellipse', 'polygon',
+    'eraser', 'clone', 'line', 'curve', 'rectangle', 'ellipse', 'polygon', 'balloon', 'frame',
 }
 
 
@@ -635,10 +637,91 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
     )
 
 
+def _comic_settings(primary, v):
+    """Use the input operation for gesture, the output operation for artwork."""
+    tool = primary['toolType']
+    src = v.get('NodeInputOp')
+
+    def number(key, default=0, low=0, high=100):
+        return _paint_number(v, key, default, low, high)
+
+    def distance(key, default):
+        return _paint_distance(v, key, default)
+
+    def flag(key, default=False):
+        return bool(number(key, int(default)))
+
+    def color(kind, fallback):
+        prefix = 'Shape' + kind + 'Color'
+        mode = int(number(prefix + 'Type', fallback, 0, 2))
+        if mode != 2:
+            return ('main', 'sub')[mode]
+        return '#' + ''.join('%02x' % round(number(prefix + c, 0, 0, 0xffffffff) * 255 / 0xffffffff)
+                             for c in ('Red', 'Green', 'Blue'))
+
+    if tool == 'balloonTail':
+        primary['tail'] = dict(round=flag('BalloonTailType'),
+                               width=max(1, distance('BalloonTailWidth', 20)),
+                               curve=int(number('BalloonTailCurveKind', 0, 0, 2)))
+    if tool == 'divideFrame':
+        primary['divider'] = dict(gapX=distance('CutFrameHorizontalGap', 8),
+                                  gapY=distance('CutFrameVerticalGap', 15),
+                                  separate=number('CutFrameCutFolderType') != 2)
+    if tool not in _COMIC_SHAPES:
+        return
+    primary['input'] = {10: 'pen', 30: 'figure', 33: 'path'}.get(src, 'figure')
+    primary['selectShape'] = _figure_kind(v)
+    primary['colors'] = dict(line=color('Line', 0), fill=color('Fill', 1))
+    if src == 33:
+        kind = 'PolylineCurveKindWithoutCubic' if tool in _STREAMS else 'PolylineCurveKind'
+        primary['poly'] = dict(kind=int(number(kind, 0, 0, 3)),
+                               close=tool in ('frame', 'balloon') or flag('PolylineClose'),
+                               prediction=flag('PolylineShowPrediction', True),
+                               editPoints=flag('PolylineAddAndDeletePoint', True))
+    if tool == 'frame':
+        primary['frame'] = dict(stroke=flag('ComicFrameDrawLine', True),
+                                fill=flag('ComicFrameMakeFillLayer', True),
+                                add=flag('ComicFrameInsertType'))
+    elif tool == 'balloon':
+        primary['balloon'] = dict(add=flag('BalloonInsertType', True),
+                                  joinText=flag('BalloonUniteText', True),
+                                  opacity=number('BalloonFillOpacity', 100) / 100)
+    elif tool in _STREAMS:
+        focus = tool == 'focusLines'
+        prefix = 'ConcentrateStream' if focus else 'ParallelStream'
+
+        def variation(name, default):
+            return number('Stream' + name + 'Disturb', default) / 100 if flag(
+                'StreamUse' + name + 'Disturb') else 0
+
+        size = distance('StreamBrushSize', 3)
+        primary['size'] = max(.5, min(size, 300))
+        primary['stream'] = dict(
+            taperIn=number('BrushInRatio', 30) / 100 if flag('BrushUseIn', True) else 0,
+            taperOut=number('BrushOutRatio', 30) / 100 if flag('BrushUseOut', not focus) else 0,
+            layer=int(number(prefix + 'MakeLayer', 1, 0, 2)),
+            length=distance('StreamLineLength', 500), lengthVar=variation('LineLength', 10),
+            sizeVar=variation('BrushSize', 50), extend=flag('StreamExtendToFrame', True),
+            start=distance('StreamStartGapDisturb', 50) if flag('StreamUseStartGapDisturb') else 0,
+            interval=max(.25, distance(prefix + ('IntervalDistance' if focus else 'Interval'), 10)),
+            angular=focus and number(prefix + 'IntervalType', 1) == 0,
+            degrees=number(prefix + 'IntervalAngle', 2, .1, 180),
+            angle=number('ParallelStreamLineAngle', 0, -360, 360), intervalVar=variation('Interval', 50),
+            group=int(number('StreamGroupSize', 5, 1, 128)) if flag('StreamUseGroup') else 1,
+            groupVar=variation('Group', 25), gap=number('StreamGroupGap', 4, 0, 1000),
+            limit=4096 if focus else int(number('ParallelStreamMaxLineNumber', 200, 1, 4096)),
+            base=int(number(prefix + 'BasePointType', 0 if focus else 1, 0, 2)),
+            jag=int(number('StreamJagNumber', 12, 1, 512)) if flag('StreamUseJag') else 0,
+            jagLength=distance('StreamJagLength', 20),
+            fill=number('ConcentrateStreamFillOpacity', 100) / 100 if flag('ConcentrateStreamUseFill') else 0)
+
+
 def _tool_settings(primary, v):
     """Only expose controls belonging to the selected input/output operation."""
     tool = primary['toolType']
     primary.update(_area_settings(tool, v))
+    if tool in _COMIC_SHAPES or tool in ('balloonTail', 'divideFrame'):
+        _comic_settings(primary, v)
 
     def number(key, default=0, low=0, high=100):
         return _paint_number(v, key, default, low, high)
@@ -667,8 +750,8 @@ def _tool_settings(primary, v):
         primary['pressure']['liquifyStrength'] = pressure_curve(v.get('LiquifyStrengthEffector'))
     elif tool == 'gradient':
         primary['gradient'] = gradient_settings(v)
-    elif tool in _POLY_TOOLS or tool in ('line', 'curve', 'rectangle', 'ellipse', 'polygon',
-                                         'selection', 'removeDust', 'polySelect'):
+    elif tool in _POLY_TOOLS or tool in _COMIC_SHAPES or tool in (
+            'line', 'curve', 'rectangle', 'ellipse', 'polygon', 'selection', 'removeDust', 'polySelect'):
         angle = 'LineLockAngle' if tool in _POLY_TOOLS or tool in ('line', 'curve', 'polySelect') else 'ShapeLockAngle'
         rounded = bool(number('FixedShapeUseRoundCorner'))
         relative = number('FixedShapeRoundValueType') == 1
@@ -678,7 +761,7 @@ def _tool_settings(primary, v):
             width = max(.01, _paint_distance(v, 'FixedShapeWidth', 100))
             height = max(.01, _paint_distance(v, 'FixedShapeHeight', 100))
         primary['geometry'] = dict(
-            center=bool(number('ShapeStartCenter')),
+            center=bool(number('ShapeStartCenter', 1 if tool == 'focusLines' else 0)),
             vertices=int(number('FixedShapeVertexNumber', 6, 3, 100)),
             lockAspect=bool(number('FixedShapeUseAspect')), aspect=width / height,
             fixedSize=[width, height] if number('FixedShapeUseAspect') and number('FixedShapeAspectType') == 1 else None,
@@ -686,7 +769,7 @@ def _tool_settings(primary, v):
             rotateAfter=bool(number('RotateShape')),
             roundRadius=_paint_distance(v, 'FixedShapeRoundSize') if rounded and not relative else 0,
             roundRate=number('FixedShapeRoundRate') / 100 if rounded and relative else 0,
-            paintMode=int(number('ShapeStrokeAndFillType', 1, 0, 2)),
+            paintMode=int(number('ShapeStrokeAndFillType', 2 if tool == 'balloon' else 1, 0, 2)),
         )
 
 

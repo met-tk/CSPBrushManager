@@ -247,7 +247,10 @@ const toolAliases={gradient:'渐变 渐层 漸層 gradient',clone:'复制贴图 
  lassoSelect:'套索选区 自由选择 lasso select',magneticSelect:'沿着线稿选择 磁性套索 磁力选区 magnetic lasso',
  autoSelect:'魔棒 自动选区 自动选择 wand auto select',polySelect:'折线选区 多边形选区 polygon select',
  shrinkSelect:'缩小选择 收缩选区 shrink selection',dustSelect:'选择灰尘 选择杂点 选区',
- contourFill:'等高线填充 自由渐变 自由渐层 freeform gradient',dustPen:'补漏 填补缝隙 填充剩余',removeDust:'除尘 去除灰尘 畚斗'}
+ contourFill:'等高线填充 自由渐变 自由渐层 freeform gradient',dustPen:'补漏 填补缝隙 填充剩余',removeDust:'除尘 去除灰尘 畚斗',
+ balloon:'对白框 对话框 气泡 台词框 speech balloon',balloonTail:'对白框尾部 气泡尾巴 balloon tail',frame:'分镜 分格边框 frame',
+ divideFrame:'分割分镜 分格切割 divide frame',object:'物件 对象 操作 object',focusLines:'放射线 集中线 效果线 focus lines',
+ speedLines:'速度线 流线 动感线 speed lines'}
 const selectionTools=['selection','lassoSelect','polySelect','shrinkSelect','magneticSelect','autoSelect','selectionPen','selectionEraser','dustSelect']
 const shapeLabel=kind=>({rectangle:'矩形',ellipse:'椭圆',polygon:'多边形'}[kind]||'矩形')
 function areaTerms(n){
@@ -1767,6 +1770,144 @@ function createWindowHost(){
 }
 const windowHost=createWindowHost()
 
+// Geometry shared by the comic tools, hit testing, rulers and the object tool.
+// Points are in document coordinates. View rotation, pan and screen DPI must
+// not change the geometry or the line spacing of a previously created object.
+function createDrawingGeometry(){
+ const sq=(a,b)=>(a.x-b.x)**2+(a.y-b.y)**2
+ const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
+ const mix=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t})
+ const move=(p,x,y)=>({...p,x:p.x+x,y:p.y+y})
+ function rect(points){
+   let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity
+   for(const p of points){l=Math.min(l,p.x);t=Math.min(t,p.y);r=Math.max(r,p.x);b=Math.max(b,p.y)}
+   return {l,t,r,b,x:(l+r)*.5,y:(t+b)*.5,w:r-l,h:b-t}
+ }
+ function nearest(points,p,close=false){
+   let best=Infinity,result=null
+   const end=points.length-(close?0:1)
+   for(let i=0;i<end;i++){
+     const a=points[i],b=points[(i+1)%points.length],dx=b.x-a.x,dy=b.y-a.y
+     const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)))
+     const q=mix(a,b,t),d=sq(p,q)
+     if(d<best){best=d;result={...q,index:i,t,d:Math.sqrt(d)}}
+   }
+   return result
+ }
+ function inside(points,p){
+   let hit=false
+   for(let i=0,j=points.length-1;i<points.length;j=i++){
+     const a=points[i],b=points[j]
+     if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)hit=!hit
+   }
+   return hit
+ }
+ function intersect(a,b,c,d,lines=false){
+   const dx=b.x-a.x,dy=b.y-a.y,sx=d.x-c.x,sy=d.y-c.y
+   const det=dx*sy-dy*sx
+   if(Math.abs(det)<1e-8)return null
+   const t=((c.x-a.x)*sy-(c.y-a.y)*sx)/det,u=((c.x-a.x)*dy-(c.y-a.y)*dx)/det
+   if(!lines&&(t<0||t>1||u<0||u>1))return null
+   return {...mix(a,b,t),t,u}
+ }
+ // Clip against the two parallel gutter edges. Ignore strokes that stop
+ // inside the frame, only graze its edge, or leave an empty sliver.
+ function divide(points,a,b,gapX,gapY){
+   const len=distance(a,b)
+   if(len<1||inside(points,a)||inside(points,b))return null
+   const nx=(b.y-a.y)/len,ny=(a.x-b.x)/len
+   const half=(Math.abs(nx)>Math.abs(ny)?gapX:gapY)*.5
+   let cuts=0
+   for(let i=0;i<points.length;i++)if(intersect(a,b,points[i],points[(i+1)%points.length]))cuts++
+   if(cuts<2)return null
+   const pieces=[]
+   for(const side of [-1,1]){
+     const signed=p=>side*((p.x-a.x)*nx+(p.y-a.y)*ny)-half
+     const out=[]
+     let prev=points.at(-1),old=signed(prev)
+     for(const p of points){
+       const cur=signed(p)
+       if((old<0)!==(cur<0))out.push(mix(prev,p,old/(old-cur)))
+       if(cur>=0)out.push(p)
+       prev=p;old=cur
+     }
+     if(out.length<3||Math.min(rect(out).w,rect(out).h)<1)return null
+     pieces.push(out)
+   }
+   return pieces
+ }
+ // Insert the two sides of a tapered tail into the original contour. This
+ // removes the short section of outline at its base without erasing the fill.
+ function tail(points,start,end,width){
+   if(!inside(points,start)||inside(points,end))return null
+   const len=distance(start,end)
+   if(len<1)return null
+   const nx=(end.y-start.y)/len,ny=(start.x-end.x)/len
+   function crossing(offset){
+     const a=move(start,nx*offset,ny*offset),b=move(end,nx*offset,ny*offset)
+     let best=null
+     for(let i=0;i<points.length;i++){
+       const q=intersect(a,b,points[i],points[(i+1)%points.length])
+       if(q&&(!best||q.t<best.t))best={x:q.x,y:q.y,t:q.t,i,pos:i+q.u}
+     }
+     return best
+   }
+   const center=crossing(0)
+   if(!center)return null
+   for(let r=width/2;r>=.25;r*=.5){
+     const a=crossing(-r),b=crossing(r)
+     if(!a||!b)continue
+     const n=points.length,mod=t=>(t%n+n)%n
+     const [first,last]=mod(center.pos-a.pos)<mod(b.pos-a.pos)?[a,b]:[b,a]
+     const out=[{x:first.x,y:first.y},end,{x:last.x,y:last.y}]
+     const stop=first.pos+(first.pos<last.pos?n:0)
+     for(let i=Math.floor(last.pos)+1;i<=stop;i++)out.push(points[i%n])
+     if(out.length>=4)return {points:out,edge:{x:center.x,y:center.y}}
+   }
+   return null
+ }
+ // Generate marks along an arc-length parameterized reference curve. A seed
+ // lives with the artwork so a preview, resize and undo use the same pattern.
+ function streams(points,closed,focus,s,width,seed,page){
+   if(points.length<2)return []
+   const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296)
+   const random=n=>(rand()*2-1)*(n||0)
+   const box=rect(points),center={x:box.x,y:box.y}
+   const lengths=[0],nodes=closed?points.concat(points[0]):points
+   for(let i=1;i<nodes.length;i++)lengths.push(lengths[i-1]+distance(nodes[i-1],nodes[i]))
+   const total=lengths.at(-1),lines=[]
+   if(total<1)return lines
+   const angle=-(s.angle||0)*Math.PI/180,ux=Math.cos(angle),uy=Math.sin(angle)
+   const diagonal=2*Math.hypot(page.w,page.h)
+   const interval=focus&&s.angular?total*(s.degrees||2)/360:s.interval||10
+   const placement=s.base??(focus?0:1)
+   let j=1,pos=0,left=0
+   const count=Math.min(4096,Math.max(1,s.limit||1024))
+   while(pos<total&&lines.length<count){
+     while(j<lengths.length-1&&lengths[j]<pos)j++
+     const f=(pos-lengths[j-1])/(lengths[j]-lengths[j-1]||1)
+     const p=mix(nodes[j-1],nodes[j],f),radius=distance(p,center)||1
+     const vx=focus?(p.x-center.x)/radius:ux,vy=focus?(p.y-center.y)/radius:uy
+     const size=Math.max(.1,width*(1+random(s.sizeVar)))
+     const length=Math.max(.5,Math.min(diagonal,(s.length??500)*(1+random(s.lengthVar))))
+     const jag=s.jag?(1-Math.abs((pos/total*s.jag%1)*2-1))*(s.jagLength||0):0
+     const base=random(s.start)+jag
+     let from=base-length*placement/2,to=from+length
+     if(s.extend){
+       if(placement!==2)to=diagonal
+       if(placement!==0)from=-diagonal
+     }
+     if(focus){from=Math.max(-radius,from);to=Math.max(from+.5,to)}
+     lines.push({a:move(p,from*vx,from*vy),b:move(p,to*vx,to*vy),size})
+     if(left<1)left=Math.max(1,Math.round((s.group||1)*(1+random(s.groupVar))))
+     const gap=--left===0&&s.group>1?Math.max(1,s.gap||1):1
+     pos+=Math.max(.25,interval*gap*(1+random(s.intervalVar)))
+   }
+   return lines
+ }
+ return {sq,distance,mix,move,rect,nearest,inside,intersect,divide,tail,streams}
+}
+
 // 8-bit coverage in backing-store coordinates. Geometry is converted from
 // paper coordinates exactly once by the caller. No DOM or layer mutations here.
 function createAreaEngine(){
@@ -2360,8 +2501,8 @@ function createPaintPad(){
  let opSize=2,layerMovesCopy=false,tempContour={}
  const selecting=t=>selectionTools.includes(t)
  const isArea=t=>areaTools.includes(t)
- const isPath=t=>multipoint.includes(t)||t==='polySelect'
- const noDiameter=t=>['moveLayer','selectLayer'].includes(t)||isArea(t)&&!areaPens.includes(t)
+ const isPath=t=>multipoint.includes(t)||t==='polySelect'||drawings.includes(t)&&brush.input==='path'
+ const noDiameter=t=>['moveLayer','selectLayer','balloonTail','divideFrame','object'].includes(t)||isArea(t)&&!areaPens.includes(t)
  const defaultMode=t=>t==='selectionEraser'?2:t==='selectionPen'?1:0
  const dxToPixel=point=>({x:point.x*scale,y:point.y*scale})
  const layerCtx=()=>sheet.getContext('2d',{willReadFrequently:true})
@@ -2376,26 +2517,357 @@ function createPaintPad(){
    bitmap.getContext('2d',{willReadFrequently:true})
    return {id,bitmap,shown:true,ref:false,ink:false}
  }
+ // Retained art is re-rendered after a geometric edit. Never re-sample a
+ // transformed bitmap into the next one. New edits replace the model, so
+ // layer undo can restore the previous shape along with its pixels.
+ const geo=createDrawingGeometry()
+ const drawings=['frame','balloon','speedLines','focusLines']
+ const artTools=[...drawings,'balloonTail','divideFrame','object']
+ let objectFocus=null
+ const isArtwork=t=>artTools.includes(t)
+ const resolveColor=v=>v==='sub'?bgColor:v==='main'||!v?fgColor:v
+ function styleFor(b){
+   const line=resolveColor(b.colors?.line),fill=resolveColor(b.colors?.fill||'sub')
+   const tips=['frame','balloon'].includes(b.toolType)?assets.tips.map(t=>tint(t,line)):[]
+   return {line,fill,tips,size:Number($('paintSize').value),spacing:b.spacing||.15,opacity:b.opacity??1,
+     fillOpacity:b.balloon?.opacity??1,paint:b.geometry?.paintMode??(b.toolType==='balloon'?2:1)}
+ }
+ function strokePath(g,o,extra=1){
+   const {points,style:s,closed}=o,sz=s.size*extra
+   if(points.length<2||!sz)return
+   g.save();g.strokeStyle=s.line;g.lineWidth=sz;g.lineJoin=g.lineCap='round'
+   if(!s.tips?.length){
+     g.stroke(pathFrom(points,closed))
+   }else{
+     let offset=0,index=0
+     const step=clamp(sz*s.spacing,.45,500),count=points.length-(closed?0:1)
+     for(let i=0;i<count&&index<20000;i++){
+       const a=points[i],b=points[(i+1)%points.length],len=geo.distance(a,b)
+       if(len<.001)continue
+       const angle=Math.atan2(b.y-a.y,b.x-a.x)
+       while(offset<len&&index<20000){
+         const tip=s.tips[index++%s.tips.length]
+         const p=geo.mix(a,b,offset/len),w=sz*tip.width/Math.max(tip.width,tip.height),h=sz*tip.height/Math.max(tip.width,tip.height)
+         g.save();g.translate(p.x,p.y);g.rotate(angle);g.drawImage(tip,-w/2,-h/2,w,h);g.restore()
+         offset+=step
+       }
+       offset-=len
+     }
+   }
+   g.restore()
+ }
+ function drawStreams(g,o){
+   const s=o.stream,focus=o.type==='focusLines'
+   const lines=geo.streams(o.points,o.closed,focus,s,o.style.size,o.seed,{w:canvas.width/scale,h:canvas.height/scale})
+   if(s.fill>0){
+     g.save();g.globalAlpha*=s.fill;g.fillStyle=o.style.fill;g.fill(pathFrom(o.points,true));g.restore()
+   }
+   const start=s.taperIn??.3,end=s.taperOut??(focus?0:.3)
+   g.fillStyle=o.style.line
+   g.beginPath()
+   for(const {a,b,size} of lines){
+     const k=size*.5/(geo.distance(a,b)||1),nx=(a.y-b.y)*k,ny=(b.x-a.x)*k
+     const p=geo.mix(a,b,Math.min(start,1-end*.5)),q=geo.mix(a,b,Math.max(start*.5,1-end))
+     g.moveTo(a.x,a.y)
+     g.lineTo(p.x+nx,p.y+ny);g.lineTo(q.x+nx,q.y+ny);g.lineTo(b.x,b.y)
+     g.lineTo(q.x-nx,q.y-ny);g.lineTo(p.x-nx,p.y-ny);g.closePath()
+   }
+   g.fill()
+ }
+ function drawObject(g,o){
+   g.save();g.globalAlpha*=o.style.opacity
+   if(o.stream)drawStreams(g,o)
+   else{
+     if(o.style.paint!==1){
+       g.save();g.globalAlpha*=o.style.fillOpacity
+       g.fillStyle=o.style.fill;g.fill(pathFrom(o.points,true),'evenodd');g.restore()
+     }
+     if(o.style.paint!==0)strokePath(g,o)
+   }
+   g.restore()
+ }
+ function renderObjects(g,list){
+   // On one balloon layer, merge the outlines where opaque balloons overlap.
+   const merge=list.filter(o=>o.type==='balloon'&&o.style.paint===2&&o.style.fillOpacity===1&&!o.style.tips.length)
+   if(merge.length>1){
+     for(const o of merge)strokePath(g,o,2)
+     for(const o of merge){g.fillStyle=o.style.fill;g.fill(pathFrom(o.points,true),'evenodd')}
+   }
+   for(const o of list)if(merge.length<2||!merge.includes(o))drawObject(g,o)
+ }
+ function surfaceObjects(list){
+   const c=make(sheet.width,sheet.height),g=c.getContext('2d',{willReadFrequently:true})
+   g.scale(scale,scale);renderObjects(g,list)
+   return c
+ }
+ function newArtLayer(base=null){
+   const l=virtualLayer(base?.id)
+   if(base){l.ref=base.ref;l.shown=base.shown}
+   return l
+ }
+ function publish(l,base=null){
+   if(!base&&layers.length>=layerLimit){showHud('临时图层已满',paper.clientWidth/2,10,true);return null}
+   rememberState(layerSnapshot())
+   if(base)layers[layers.indexOf(base)]=l
+   else layers.splice(activeAt()+1,0,l)
+   setLayer(l)
+   return l
+ }
+ function saveObjects(list,base=null){
+   const layer=newArtLayer(base)
+   layer.objects=list;layer.ink=!!list.length
+   const g=layer.bitmap.getContext('2d')
+   g.save();g.scale(scale,scale);renderObjects(g,list);g.restore()
+   return publish(layer,base)
+ }
+ function makeObject(t,points,b,style,closed,seed){
+   return {type:t,points,style,closed,seed,stream:b.stream?{...b.stream}:null}
+ }
+ function commitObject(o,b){
+   if(o.type==='frame')return createFrame(o,b)
+   // A selection may clip the middle of a path. Store only its visible
+   // pixels in that case, so future transforms cannot reveal erased areas.
+   if(marquee)return insertArtwork(surfaceObjects([o]))
+   let base=null
+   if(active.objects?.some(item=>item.type===o.type)&&
+      (o.type==='balloon'?b.balloon?.add!==false:b.stream?.layer===2))base=active
+   return saveObjects([...(base?.objects||[]),o],base)
+ }
+ function frameLayer(parts,base=null){
+   const l=newArtLayer(base),back=make(sheet.width,sheet.height),front=make(sheet.width,sheet.height)
+   const bg=back.getContext('2d'),fg=front.getContext('2d')
+   bg.scale(scale,scale);fg.scale(scale,scale)
+   for(const o of parts){
+     bg.fillStyle='#fff';bg.fill(pathFrom(o.points,true),'evenodd')
+     if(o.stroke)strokePath(fg,o)
+   }
+   const a=new Uint8Array(back.width*back.height),p=bg.getImageData(0,0,back.width,back.height).data
+   for(let i=0;i<a.length;i++)a[i]=p[4*i+3]
+   l.frame={parts,back,front,mask:{a,w:back.width,h:back.height}}
+   if(base){
+     const g=l.bitmap.getContext('2d')
+     g.drawImage(base.bitmap,0,0);g.globalCompositeOperation='destination-in'
+     g.drawImage(back,0,0);g.globalCompositeOperation='source-over';l.ink=base.ink
+   }
+   if(parts.some(o=>!o.fill)){
+     bg.clearRect(0,0,back.width/scale,back.height/scale)
+     for(const o of parts)if(o.fill)bg.fill(pathFrom(o.points,true),'evenodd')
+   }
+   return l
+ }
+ function createFrame(o,b){
+   const base=b.frame?.add&&active.frame?active:null
+   const part={...o,fill:b.frame?.fill!==false,stroke:b.frame?.stroke!==false}
+   return publish(frameLayer([...(base?.frame.parts||[]),part],base),base)
+ }
+ function divideFrames(r){
+   const opt=r.b.divider||{}
+   for(const layer of [active,...layers.slice().reverse().filter(l=>l!==active)]){
+     if(!layer.shown||!layer.frame)continue
+     const first=[],other=[]
+     for(const part of layer.frame.parts){
+       const cuts=geo.divide(part.points,r.start,r.last,opt.gapX??8,opt.gapY??15)
+       if(!cuts)first.push(part)
+       else{
+         first.push({...part,points:cuts[0]})
+         other.push({...part,points:cuts[1]})
+       }
+     }
+     if(!other.length)continue
+     if(opt.separate===false)return publish(frameLayer([...first,...other],layer),layer)
+     if(layers.length>=layerLimit){showHud('临时图层已满',paper.clientWidth/2,10,true);return}
+     rememberState(layerSnapshot())
+     const a=frameLayer(first,layer),b=frameLayer(other,layer);b.id=++serial
+     layers.splice(layers.indexOf(layer),1,a,b);setLayer(a);return
+   }
+   showHud('从分格外侧拖到另一侧',paper.clientWidth/2,10,true)
+ }
+ function composeLayer(g,l,x=0,y=0){
+   if(l.frame)g.drawImage(l.frame.back,x,y)
+   g.drawImage(l.bitmap,x,y)
+   if(l.frame)g.drawImage(l.frame.front,x,y)
+ }
+ function paintLimit(){
+   const a=maskAt()
+   if(!active.frame)return a
+   const f=maskAt(active.frame.mask)
+   if(!a)return f
+   const prev=active.frame.combined
+   if(prev?.a===a&&prev.f===f)return prev.cover
+   const cover=area.combine(a,f,3)
+   active.frame.combined={a,f,cover};return cover
+ }
+ function hitArt(p,type=null){
+   for(let j=layers.length-1;j>=0;j--){
+     const l=layers[j]
+     if(!l.shown)continue
+     const list=l.objects||l.frame?.parts||[]
+     for(let i=list.length-1;i>=0;i--){
+       const o=list[i]
+       if(type&&o.type!==type)continue
+       if(o.closed&&geo.inside(o.points,p)||geo.nearest(o.points,p,o.closed)?.d<Math.max(o.style.size/2+2,7/view.zoom))
+         return {l,i,o}
+     }
+   }
+   return null
+ }
+ function changedArt(hit,next,copy=false){
+   const {l,i}=hit,list=(l.objects||l.frame.parts).slice()
+   if(copy)list.push(next)
+   else list.splice(i,1,...(next?[next]:[]))
+   let layer
+   if(l.frame&&list.length)layer=publish(frameLayer(list,l),l)
+   else layer=saveObjects(list,l)
+   return next&&layer?{l:layer,i:copy?list.length-1:i,o:next}:null
+ }
+ function addTail(r){
+   const hit=hitArt(r.start,'balloon')
+   if(!hit){showHud('从对白框内向外拖动',paper.clientWidth/2,10,true);return}
+   const o=hit.o,opt=r.b.tail||{},width=opt.width??20
+   const tail=geo.tail(o.points,r.start,r.last,width)
+   if(!tail)return
+   if(opt.round){
+     const list=hit.l.objects.slice()
+     for(let i=0;i<3;i++){
+       const c=geo.mix(tail.edge,r.last,[.27,.65,.956][i]),radius=width*[.44,.28,.16][i]
+       const path=figurePath('ellipse',{center:true},c,geo.move(c,radius,radius))
+       list.push({...o,points:path.points,style:{...o.style,size:Math.min(o.style.size,radius*.45)}})
+     }
+     saveObjects(list,hit.l)
+   }else changedArt(hit,{...o,points:tail.points})
+ }
+ function handles(o){
+   const {l,t,r,b,x,y}=geo.rect(o.points)
+   return [{x:l,y:t},{x:r,y:t},{x:r,y:b},{x:l,y:b},{x,y:t-22/view.zoom},{x,y}]
+ }
+ function objectGuide(o=objectFocus?.o,g=null){
+   if(!o)return
+   g=g||prepareGuide()
+   const a=handles(o),z=1/view.zoom
+   g.save();g.lineWidth=z;g.strokeStyle='#146dcc';g.fillStyle='#f5fcff'
+   g.stroke(pathFrom(a.slice(0,4),true));g.stroke(pathFrom([{x:a[4].x,y:a[0].y},a[4]]))
+   for(const p of a.slice(0,5)){
+     g.beginPath();g.arc(p.x,p.y,4*z,0,2*Math.PI);g.fill();g.stroke()
+   }
+   g.restore()
+ }
+ function dropObject(){
+   if(!objectFocus)return
+   objectFocus=null;endGuide()
+ }
+ function objectTransform(r,p,shift){
+   const o=r.hit.o,a=r.handles,i=r.handle
+   let map,angle=0
+   if(i===4){
+     const c=a[5]
+     angle=Math.atan2(p.y-c.y,p.x-c.x)-Math.atan2(r.start.y-c.y,r.start.x-c.x)
+     if(shift)angle=Math.round(angle*4/Math.PI)*Math.PI/4
+     const cs=Math.cos(angle),sn=Math.sin(angle)
+     map=q=>({...q,x:c.x+cs*(q.x-c.x)-sn*(q.y-c.y),y:c.y+sn*(q.x-c.x)+cs*(q.y-c.y)})
+   }else if(i>=0){
+     const c=a[(i+2)%4]
+     let sx=(p.x-c.x)/(a[i].x-c.x||1),sy=(p.y-c.y)/(a[i].y-c.y||1)
+     if(shift)sx=sy=Math.abs(sx)>Math.abs(sy)?sx:sy
+     map=q=>({...q,x:c.x+sx*(q.x-c.x),y:c.y+sy*(q.y-c.y)})
+   }else{
+     const offset=figurePath('line',{},r.start,p,null,shift).points.at(-1)||p
+     map=q=>geo.move(q,offset.x-r.start.x,offset.y-r.start.y)
+   }
+   const stream=o.stream&&angle?{...o.stream,angle:o.stream.angle-angle*180/Math.PI}:o.stream
+   return {...o,points:o.points.map(map),stream}
+ }
+ function artStart(t,pt,box,e){
+   hideHud();device=e.pointerType;feedback()
+   const r={art:t,start:pt,last:pt,id:e.pointerId,box,b:brush,points:[pt],style:styleFor(brush),seed:(Math.random()*4294967296)>>>0}
+   if(t==='object'){
+     const which=objectFocus&&handles(objectFocus.o).slice(0,5).findIndex(p=>geo.distance(p,pt)*view.zoom<=8)
+     r.handle=which??-1
+     r.hit=r.handle>=0?objectFocus:hitArt(pt)
+     dropObject()
+     if(!r.hit)return
+     if(active!==r.hit.l)setLayer(r.hit.l)
+     r.handles=handles(r.hit.o);r.copy=e.altKey&&r.handle===-1;objectFocus=r.hit
+     objectGuide()
+   }
+   record=r;launcher.hidden=true;cursor.hidden=true
+   try{canvas.setPointerCapture(e.pointerId)}catch{}
+ }
+ function artPoint(r,p,shift){
+   r.last=p
+   if(r.art==='object'){
+     if(geo.distance(r.start,p)*view.zoom>1||r.object)r.object=objectTransform(r,p,shift)
+   }else if(r.b.input==='pen'){
+     if(geo.distance(p,r.points.at(-1))*view.zoom>.45&&r.points.length<32768)r.points.push(p)
+   }else if(drawings.includes(r.art)){
+     const shape=r.b.selectShape||(r.art==='focusLines'?'ellipse':'rectangle')
+     r.points=figurePath(shape,r.b.geometry,r.start,p,r.bend,shift).points
+   }else{
+     r.last=figurePath('line',{},r.start,p,null,shift).points.at(-1)||p
+     r.points=[r.start,r.last]
+   }
+ }
+ function artPreview(r){
+   if(r.art==='object'){
+     const g=prepareGuide()
+     if(r.object){
+       g.save();g.globalAlpha=.65;drawObject(g,r.object);g.restore()
+     }
+     objectGuide(r.object||r.hit.o,g);return
+   }
+   if(!drawings.includes(r.art)||r.b.input==='pen'){
+     regionOutline(r.points,false)
+     return
+   }
+   const o=makeObject(r.art,r.points,r.b,r.style,true,r.seed),g=prepareGuide()
+   if(r.art==='frame')o.style={...o.style,paint:1}
+   drawObject(g,o)
+   if(o.stream){g.lineWidth=1/view.zoom;g.strokeStyle='#2786d8';g.stroke(pathFrom(r.points,true))}
+ }
+ function artEnd(r,e){
+   if(frame)cancelAnimationFrame(frame)
+   frame=0;record=null
+   if(canvas.hasPointerCapture(r.id))canvas.releasePointerCapture(r.id)
+   if(e?.type==='pointerup'){
+     const p=clientToCanvas(e.clientX,e.clientY)
+     artPoint(r,p,e.shiftKey)
+     if(r.art==='object'){
+       if(r.object)objectFocus=changedArt(r.hit,r.object,r.copy)
+     }else if(r.art==='balloonTail')addTail(r)
+     else if(r.art==='divideFrame')divideFrames(r)
+     else if(r.points.length>=3&&geo.rect(r.points).w>.5&&geo.rect(r.points).h>.5){
+       if(r.b.geometry?.rotateAfter&&r.b.input==='figure'){
+         chain={rotation:r};artPreview(r);return
+       }
+       commitObject(makeObject(r.art,r.points,r.b,r.style,true,r.seed),r.b)
+     }
+   }
+   endGuide();controls()
+   if(objectFocus)objectGuide()
+ }
+
  function layerAtPixel(x,y){
    x=Math.floor(x*scale);y=Math.floor(y*scale)
    if(x<0||y<0||x>=canvas.width||y>=canvas.height)return
    for(let i=layers.length-1;i>=0;i--){
      const item=layers[i]
-     if(item.shown&&item.bitmap.getContext('2d').getImageData(x,y,1,1).data[3])return item
+     if(item.shown&&(item.bitmap.getContext('2d').getImageData(x,y,1,1).data[3]||
+        item.frame&&maskAt(item.frame.mask)[y*canvas.width+x]))return item
    }
  }
  function redrawLayers(){
    canvas.style.opacity=active.shown?'':'0'
    const index=activeAt()
    for(const [dest,list] of [[below,layers.slice(0,index)],[above,layers.slice(index+1)]]){
-     dest.hidden=!list.some(l=>l.shown)
+     dest.hidden=!list.some(l=>l.shown)&&!(active.frame&&active.shown)
      if(dest.hidden)continue
      if(dest.width!==canvas.width||dest.height!==canvas.height){
        dest.width=canvas.width;dest.height=canvas.height
      }
      const ctx=dest.getContext('2d')
      ctx.clearRect(0,0,dest.width,dest.height)
-     for(const l of list)if(l.shown)ctx.drawImage(l.bitmap,0,0)
+     if(active.shown&&active.frame&&dest===above)ctx.drawImage(active.frame.front,0,0)
+     for(const l of list)if(l.shown)composeLayer(ctx,l)
+     if(active.shown&&active.frame&&dest===below)ctx.drawImage(active.frame.back,0,0)
    }
    if(layerBox.matches(':popover-open'))renderLayers()
    updatePaperCursorMode()
@@ -2405,17 +2877,18 @@ function createPaintPad(){
    if(!!options.multiple===!!toggle)return layerCtx().getImageData(0,0,w,h)
    const useRefs=options.layers===1&&layers.some(l=>l.shown&&l.ref)
    const refs=layers.filter(l=>l.shown&&(!useRefs||l.ref)&&(!options.excludeCurrent||l!==active))
-   if(refs.length===1&&options.excludePaper!==false)return refs[0].bitmap.getContext('2d').getImageData(0,0,w,h)
+   if(refs.length===1&&!refs[0].frame&&options.excludePaper!==false)return refs[0].bitmap.getContext('2d').getImageData(0,0,w,h)
    const tmp=make(w,h),ctx=tmp.getContext('2d',{willReadFrequently:true})
    if(options.excludePaper===false){ctx.fillStyle=dark?'#26282e':'#efeee9';ctx.fillRect(0,0,w,h)}
-   for(const layer of refs)ctx.drawImage(layer.bitmap,0,0)
+   for(const layer of refs)composeLayer(ctx,layer)
    return ctx.getImageData(0,0,w,h)
  }
  function renderLayers(){
    if(layerBox.contains($('tooltip')))document.body.appendChild($('tooltip'))
    let html=''
    for(let i=layers.length-1;i>=0;i--){
-     const l=layers[i],name='图层 '+l.id
+     const l=layers[i],type=l.frame?'分格':toolNames[l.objects?.[0]?.type]||''
+     const name=type+'图层 '+l.id
      html+='<div class="layerLine'+(active===l?' active':'')+'">'+
        btn(l.shown?'show':'hiddenEye',(l.shown?'隐藏':'显示')+name,'paintVisible'+i)+
        '<button type="button" class="layerPick" data-act="paintLayer'+i+'" aria-pressed="'+(active===l)+'" aria-label="'+name+'" data-tip="'+name+'"><canvas width="132" height="56" aria-hidden="true"></canvas>'+icon(active===l?'check':'layers')+'</button>'+
@@ -2429,7 +2902,8 @@ function createPaintPad(){
    layerBox.querySelectorAll('.layerLine').forEach((el,j)=>{
      const layer=layers[layers.length-1-j],c=el.querySelector('canvas')
      const s=Math.min(c.width/canvas.width,c.height/canvas.height),w=canvas.width*s,h=canvas.height*s
-     c.getContext('2d').drawImage(layer.bitmap,0,0,canvas.width,canvas.height,(c.width-w)/2,(c.height-h)/2,w,h)
+     const ctx=c.getContext('2d')
+     ctx.translate((c.width-w)/2,(c.height-h)/2);ctx.scale(s,s);composeLayer(ctx,layer)
      el.firstElementChild.setAttribute('aria-pressed',String(layer.shown))
      el.lastElementChild.setAttribute('aria-pressed',String(layer.ref))
    })
@@ -2480,7 +2954,10 @@ function createPaintPad(){
      if(layers.length>=layerLimit)return
      rememberState(layerSnapshot())
      next=virtualLayer()
-     if(act==='paintDuplicateLayer'){next.bitmap.getContext('2d').drawImage(sheet,0,0);next.ink=visibleInk}
+     if(act==='paintDuplicateLayer'){
+       next.bitmap.getContext('2d').drawImage(sheet,0,0);next.ink=visibleInk
+       next.objects=active.objects;next.frame=active.frame
+     }
      layers.splice(pos+(act==='paintUnderLayer'?0:1),0,next)
    }else if(act==='paintDropLayer'){
      if(layers.length===1)return
@@ -2496,7 +2973,7 @@ function createPaintPad(){
 
  const viewTools=['zoom','hand','rotate']
  const figures=['line','curve','rectangle','ellipse','polygon']
- const effects=['gradient','liquify','clone','moveLayer','selectLayer',...figures,...areaTools,...multipoint]
+ const effects=['gradient','liquify','clone','moveLayer','selectLayer',...figures,...areaTools,...multipoint,...artTools]
  const warpNames=['推移','扩张','收缩','向左推','向右推','顺时针旋转','逆时针旋转']
  const tool=()=>navOverride||(eyedropMode?'eyedropper':erase?'eraser':brush.toolType||'brush')
  const hasSize=()=>!viewTools.includes(tool())&&!['gradient','eyedropper'].includes(tool())&&!noDiameter(tool())&&(!brush.pixel||erase)
@@ -2580,8 +3057,8 @@ function createPaintPad(){
    const sizing=gesture?.kind==='size'||(hasSize()&&ctrlDown&&altDown&&!spaceDown)
    const zooming=gesture?.kind==='zoom'||(spaceDown&&(ctrlDown||altDown))||t==='zoom'
    const panning=gesture?.kind==='pan'||(spaceDown&&!ctrlDown&&!altDown)||(!spaceDown&&((t==='hand'&&!altDown)||(t==='rotate'&&altDown)))
-   const picking=gesture?.kind==='pick'||(!sizing&&!zooming&&!panning&&(t==='eyedropper'||(altDown&&!ctrlDown&&!selecting(t)&&!isPath(t)&&!['clone','liquify','hand','moveLayer'].includes(t))))
-   paper.classList.toggle('moving',t==='moveLayer'||selecting(t)&&ctrlDown)
+   const picking=gesture?.kind==='pick'||(!sizing&&!zooming&&!panning&&(t==='eyedropper'||(altDown&&!ctrlDown&&!selecting(t)&&!isPath(t)&&!['clone','liquify','hand','moveLayer','object'].includes(t))))
+   paper.classList.toggle('moving',t==='moveLayer'||t==='object'||selecting(t)&&ctrlDown)
    paper.classList.toggle('blocked',!active.shown&&!selecting(t)&&!viewTools.includes(t)&&!['eyedropper','selectLayer'].includes(t))
    paper.classList.toggle('sizing',sizing)
    paper.classList.toggle('zooming',zooming)
@@ -2731,6 +3208,32 @@ function createPaintPad(){
      html+=row(activeFlag('nodePath','闭合线条','Closed',!!brush.poly?.close)+
        activeFlag('lock','锁定角度','Angle',!!brush.geometry?.lockAngle))
    }
+   if(drawings.includes(t)){
+     const s=brush.stream
+     let flags=brush.input==='figure'?activeFlag('target','从中心绘制','Center',!!brush.geometry?.center)+
+       activeFlag('refresh','确定形状后旋转','Rotate',!!brush.geometry?.rotateAfter):''
+     if(brush.input==='path')flags+=activeFlag('lock','锁定角度','Angle',!!brush.geometry?.lockAngle)
+     if(s)flags+=activeFlag('expand','延伸至画面边缘','Extend',s.extend)+
+       activeFlag('layers','追加到同类效果线图层','Append',s.layer===2)
+     if(t==='balloon')flags+=activeFlag('layers','追加到当前对白框图层','BalloonAdd',brush.balloon?.add!==false)
+     if(t==='frame')flags+=activeFlag('layers','追加到当前分格图层','FrameAdd',!!brush.frame?.add)+
+        activeFlag('nodePath','绘制边框','FrameStroke',brush.frame?.stroke!==false)+activeFlag('bucket','白色底层','FrameFill',brush.frame?.fill!==false)
+     if(flags)html+=row(flags)
+     if(t==='balloon')html+=range('balloonOpacity','内部不透明度',100*(brush.balloon?.opacity??1),0,100,1,'%')
+     if(s){
+       if(t==='speedLines')html+=range('angle','方向',s.angle??0,-180,180,1,'°')
+       html+=s.angular?range('degrees','角度间隔',s.degrees??2,.1,90,.1,'°'):
+         range('interval','线条间隔',s.interval??10,.5,Math.max(100,s.interval||0),.5,' px')
+       html+=range('start','起点偏移',s.start??0,0,Math.max(300,s.start||0),1,' px')
+       if(!s.extend)html+=range('length','长度',s.length??500,1,Math.max(1200,s.length||0),1,' px')
+     }
+   }else if(t==='balloonTail'){
+     html+=row(activeFlag('selEllipse','圆形尾部','Bubble',!!brush.tail?.round))
+     html+=range('tailWidth','尾部宽度',brush.tail?.width??20,1,200,1,' px')
+   }else if(t==='divideFrame'){
+     html+=row(activeFlag('layers','分割为独立图层','Separate',brush.divider?.separate!==false))
+     html+=range('gapX','水平间隔',brush.divider?.gapX??8,0,100,1,' px')+range('gapY','垂直间隔',brush.divider?.gapY??15,0,100,1,' px')
+   }
    if(selecting(t))html+=range('distance','选区扩缩',opSize,1,50,1,' px')
    return html
  }
@@ -2759,6 +3262,14 @@ function createPaintPad(){
      case 'Rotate':brush.geometry={...brush.geometry,rotateAfter:!brush.geometry?.rotateAfter};break
      case 'Closed':brush.poly={...brush.poly,close:!brush.poly?.close};break
      case 'Angle':brush.geometry={...brush.geometry,lockAngle:!brush.geometry?.lockAngle};break
+     case 'Extend':brush.stream={...brush.stream,extend:!brush.stream.extend};break
+     case 'Append':brush.stream={...brush.stream,layer:brush.stream.layer===2?1:2};break
+     case 'BalloonAdd':brush.balloon={...brush.balloon,add:brush.balloon?.add===false};break
+     case 'FrameAdd':brush.frame={...brush.frame,add:!brush.frame?.add};break
+     case 'FrameStroke':brush.frame={...brush.frame,stroke:brush.frame?.stroke===false};break
+     case 'FrameFill':brush.frame={...brush.frame,fill:brush.frame?.fill===false};break
+     case 'Bubble':brush.tail={...brush.tail,round:!brush.tail?.round};break
+     case 'Separate':brush.divider={...brush.divider,separate:brush.divider?.separate===false};break
    }
    display()
    if(key.startsWith('Mode')){optionBox.hidePopover();canvas.focus({preventScroll:true})}
@@ -2776,6 +3287,10 @@ function createPaintPad(){
    else if(key==='snap')tempLasso.radius=value
    else if(key==='distance')opSize=value
    else if(key==='black'||key==='clear')tempContour[key]=value
+   else if(['degrees','interval','start','length','angle'].includes(key))brush.stream={...brush.stream,[key]:value}
+   else if(['gapX','gapY'].includes(key))brush.divider={...brush.divider,[key]:value}
+   else if(key==='tailWidth')brush.tail={...brush.tail,width:value}
+   else if(key==='balloonOpacity')brush.balloon={...brush.balloon,opacity:value/100}
    const output=el.nextElementSibling
    if(output)output.value=value+(output.dataset.suffix||'')
  }
@@ -2824,9 +3339,9 @@ function createPaintPad(){
    control('Undo').disabled=!past.length
    control('Redo').disabled=!future.length
    control('Clear').disabled=!visibleInk
-   const t=tool(),special=['clone','gradient','liquify','moveLayer'].includes(t)||isArea(t)||isPath(t)
+   const t=tool(),special=['clone','gradient','liquify','moveLayer'].includes(t)||isArea(t)||isPath(t)||isArtwork(t)&&t!=='object'
    control('Mix').hidden=special
-   control('Mix').disabled=brush.eraser||viewTools.includes(t)||t==='eyedropper'||figures.includes(t)
+   control('Mix').disabled=brush.eraser||viewTools.includes(t)||t==='eyedropper'||figures.includes(t)||isArtwork(t)
    const options=control('Options')
    options.hidden=!special
    if(special){
@@ -2878,6 +3393,12 @@ function createPaintPad(){
      dustSelect:'圈住杂点，按预设筛选小块。',shrinkSelect:'圈住图像，沿轮廓收缩到闭合区域。',
      magneticSelect:'沿线稿拖动或逐点单击，双击或回到起点闭合。',polySelect:'单击添加顶点，双击或点起点闭合。Delete 退一点，Esc 取消。',
      moveLayer:'拖动移动画面。Alt 复制，Shift 限制方向。',selectLayer:'单击画面选中最上方有颜色的可见图层。',
+     balloon:'按预设拖出轮廓、手绘或逐点输入。用对白框尾部从框内向外拖动。',
+     balloonTail:'在对白框内部按下，向外拖出尖尾或圆形尾部。',
+     frame:'拖出分格后，画笔和填充会限制在分格内。',divideFrame:'从分格外侧拖到另一侧分割。Shift 限制方向。',
+     focusLines:'从中心拖出集中线范围，Shift 约束为正圆。指定曲线时逐点单击，双击完成。',
+     speedLines:'拖出或逐点指定参考线，双击或 Enter 确认。可调整方向与间隔。',
+     object:'选择对象后拖动移动，用四角缩放，拖动上方圆点旋转。Alt 拖动复制。',
      clone:'按 Alt 单击取样，拖动复制。可在图章设置里切换连续对齐。',liquify:'拖动变形，按 Alt 反向。点模式图标切换效果、强度和硬度。',
      gradient:'拖动确定渐层方向和范围。可切换形状、重复方式和反向。',hand:'拖动画布，按 Alt 临时旋转。',
      rotate:'绕视图中心拖动，按 Shift 锁定角度。双击可复位旋转。',zoom:'单击缩放，按 Alt 反向。拖动调整视图。',
@@ -3007,7 +3528,7 @@ function createPaintPad(){
  }
  function selection(n){
    if(panel.hidden)return
-   if(applied!==key()){cancelDraft();cancelChain();if(record||gesture)finish()}
+   if(applied!==key()){dropObject();cancelDraft();cancelChain();if(record||gesture)finish()}
    if(applied!==key()||loading)readSettings()
    else display()
  }
@@ -3059,7 +3580,7 @@ function createPaintPad(){
    // putImageData may otherwise round semi-transparent color channels twice.
    const bitmap=make(w,h)
    bitmap.getContext('2d',{willReadFrequently:true}).drawImage(layer.bitmap,x,y,w,h,0,0,w,h)
-   return {x,y,w,h,bitmap,owner:layer,ink:layer===active?visibleInk:layer.ink}
+   return {x,y,w,h,bitmap,owner:layer,objects:layer.objects,ink:layer===active?visibleInk:layer.ink}
  }
  function rememberState(item){
    future.length=0
@@ -3071,7 +3592,10 @@ function createPaintPad(){
      const e=past[i]
      if(e.bitmap)bytes+=e.w*e.h*4
      if(e.selection)for(const m of [e.selection.current,e.selection.previous])if(m)charge(m,m.a.byteLength)
-     if(e.stack)for(const {l} of e.stack)charge(l,l.bitmap.width*l.bitmap.height*4)
+     if(e.stack)for(const {l} of e.stack){
+       charge(l,l.bitmap.width*l.bitmap.height*4)
+       if(l.frame)charge(l.frame,l.frame.mask.a.byteLength*9)
+     }
      if(past.length-i>40||bytes>64*1024*1024&&i<past.length-1){past.splice(0,i+1);break}
    }
  }
@@ -3097,7 +3621,7 @@ function createPaintPad(){
      rev=patch(x,y,w,h,owner)
      const ctx=owner.bitmap.getContext('2d')
      ctx.clearRect(x,y,w,h);ctx.drawImage(e.bitmap,x,y)
-     active=owner;sheet=owner.bitmap;owner.ink=visibleInk=e.ink
+     active=owner;sheet=owner.bitmap;owner.ink=visibleInk=e.ink;owner.objects=e.objects
    }
    if(e.selection){
      rev.selection=maskSnapshot()
@@ -3107,16 +3631,17 @@ function createPaintPad(){
    redraw();redrawLayers();refreshEdges()
  }
  function clippedRegion(x,y,w,h){
-   if(!marquee)return
+   const limit=paintLimit()
+   if(!limit)return
    const after=onScreen.getImageData(x,y,w,h),before=layerCtx().getImageData(x,y,w,h)
-   area.clip(before.data,after.data,maskAt(),y*canvas.width+x,canvas.width,w,h)
+   area.clip(before.data,after.data,limit,y*canvas.width+x,canvas.width,w,h)
    onScreen.putImageData(after,x,y)
  }
  function commitPreview(rect,withMask=false,forceCompare=false){
    if(!rect)return false
    const [x,y,x1,y1]=rect,w=x1-x,h=y1-y,ctx=layerCtx()
    if(w<=0||h<=0)return false
-   if(forceCompare||marquee){
+   if(forceCompare||marquee||active.frame){
      const before=new Uint32Array(ctx.getImageData(x,y,w,h).data.buffer)
      const after=new Uint32Array(onScreen.getImageData(x,y,w,h).data.buffer)
      let same=true
@@ -3124,6 +3649,7 @@ function createPaintPad(){
      if(same)return false
    }
    remember([x,y,w,h],withMask)
+   active.objects=null
    ctx.clearRect(x,y,w,h);ctx.drawImage(canvas,x,y,w,h,x,y,w,h)
    // Use the same representation for the first display and the restored patch.
    onScreen.clearRect(x,y,w,h);onScreen.drawImage(sheet,x,y,w,h,x,y,w,h)
@@ -3241,7 +3767,7 @@ function createPaintPad(){
    if(!rect||!active.shown||!opacity)return false
    const [l,t,r,b]=rect,width=r-l,height=b-t
    const src=layerCtx().getImageData(l,t,width,height),p=src.data
-   const limit=constrain?maskAt():null
+   const limit=constrain?paintLimit():active.frame?maskAt(active.frame.mask):null
    const rgb=hexToRgb(color)
    for(let y=t,k=0;y<b;y++)for(let x=l,i=y*w+l;x<r;x++,i++,k+=4){
      const m=opacity*coverage[i]/255*(limit?limit[i]/255:1)
@@ -3297,7 +3823,7 @@ function createPaintPad(){
      // Keep the pre-cut layer in the stack snapshot. Undo needs only a
      // single exchange to restore both pixels and layer structure.
      const base=virtualLayer(active.id),ctx=base.bitmap.getContext('2d')
-     base.ref=active.ref;base.ink=visibleInk
+     base.ref=active.ref;base.ink=visibleInk;base.frame=active.frame
      ctx.drawImage(sheet,0,0)
      const original=ctx.getImageData(0,0,canvas.width,canvas.height),a=maskAt()
      for(let i=0;i<canvas.width*canvas.height;i++)original.data[i*4+3]*=a?1-a[i]/255:0
@@ -3341,9 +3867,9 @@ function createPaintPad(){
    const x0=Math.max(0,sx-radius),y0=Math.max(0,sy-radius)
    const w=Math.min(canvas.width,sx+radius+1)-x0,h=Math.min(canvas.height,sy+radius+1)-y0
    let ctx=onScreen
-   if(brush.pickSource!==0&&layers.length>1){
+   if(brush.pickSource!==0&&(layers.length>1||active.frame)){
      ctx=make(w,h).getContext('2d',{willReadFrequently:true})
-     for(const item of layers)if(item.shown)ctx.drawImage(item.bitmap,-x0,-y0)
+     for(const item of layers)if(item.shown)composeLayer(ctx,item,-x0,-y0)
    }
    const px=ctx.getImageData(ctx===onScreen?x0:0,ctx===onScreen?y0:0,w,h).data
    const paper=paperRgb(),sum=[0,0,0]
@@ -3409,6 +3935,7 @@ function createPaintPad(){
    if(frame)cancelAnimationFrame(frame)
    frame=0
    const r=record
+   if(r?.art){artPreview(r);return}
    if(r?.region){previewRegion(r);return}
    if(r?.drag?.changed){r.drag.changed=false;renderDrag(r)}
    if(!r?.dirty)return
@@ -3860,7 +4387,7 @@ function createPaintPad(){
    if(r.tap){
      if(r.previewCount===r.seeds.length)return
      r.previewCount=r.seeds.length
-     const next=area.bucket(r.ref,r.seeds,r.fill,scale,selecting(r.region)?null:maskAt(),r.bucket)
+     const next=area.bucket(r.ref,r.seeds,r.fill,scale,selecting(r.region)?null:paintLimit(),r.bucket)
      if(next===r.cover)return
      r.cover=next
      const g=prepareGuide(),p=new ImageData(canvas.width,canvas.height)
@@ -3956,6 +4483,11 @@ function createPaintPad(){
    r.dx=Math.round(dx*scale);r.dy=Math.round(dy*scale)
    if(r.image){
      onScreen.putImageData(r.base,0,0);onScreen.drawImage(r.moving,r.dx,r.dy)
+     if(active.frame){
+       const pixels=onScreen.getImageData(0,0,canvas.width,canvas.height),mask=maskAt(active.frame.mask)
+       for(let i=0;i<mask.length;i++)pixels.data[i*4+3]*=mask[i]/255
+       onScreen.putImageData(pixels,0,0)
+     }
    }
    if(r.mask)edge.style.transform='translate('+r.dx/scale+'px,'+r.dy/scale+'px)'
  }
@@ -4045,11 +4577,15 @@ function createPaintPad(){
  function previewChain(){
    const c=chain
    if(!c)return
-   if(c.rotation){previewRegion(c.rotation);return}
+   if(c.rotation){c.rotation.art?artPreview(c.rotation):previewRegion(c.rotation);return}
    const list=c.hover?[...c.nodes,c.hover]:c.nodes
    const points=curvePoints(list,c.kind,false)
    regionOutline(points,false,c.mode===2)
    const g=guideCtx,s=1/view.zoom
+   if(c.b.stream&&points.length>1){
+     g.save();g.globalAlpha=.6
+     drawObject(g,makeObject(c.region,points,c.b,c.style,!!c.b.poly?.close,c.seed));g.restore()
+   }
    g.save();g.lineWidth=1.3*s;g.strokeStyle='#16314c';g.fillStyle='#def2ff'
    for(const node of c.nodes){
      if(node.hx||node.hy){
@@ -4082,11 +4618,17 @@ function createPaintPad(){
  function confirmChain(close=false){
    const c=chain
    if(!c)return
-   if(c.rotation){applyRegion(c.rotation);cancelChain();controls();return}
+   if(c.rotation){
+     const r=c.rotation
+     if(r.art)commitObject(makeObject(r.art,r.points,r.b,r.style,true,r.seed),r.b)
+     else applyRegion(r)
+     cancelChain();controls();return
+   }
    if(c.nodes.length<(c.area?3:2)){cancelChain();return}
    const closed=close||c.area||c.b.poly?.close
    const points=curvePoints(c.nodes,c.kind,closed)
    if(c.area)applyRegion({...c,points,start:points[0],last:points.at(-1)})
+   else if(c.style)commitObject(makeObject(c.region,points,c.b,c.style,!!closed,c.seed),c.b)
    else paintPath(c,points,closed)
    cancelChain();controls()
  }
@@ -4101,13 +4643,14 @@ function createPaintPad(){
  function chainDown(t,pt,e){
    if(chain?.rotation){
      const r=chain.rotation
-     r.bend=pt;r.points=figurePath(r.kind,r.b.geometry,r.start,r.last,pt,e.shiftKey).points
+     r.bend=pt;r.points=figurePath(r.kind||r.b.selectShape,r.b.geometry,r.start,r.last,pt,e.shiftKey).points
      confirmChain();return
    }
    if(!chain){
      chain={region:t,b:brush,selecting:selecting(t),area:isArea(t),mode:selectModeFor(e),fg:fgColor,
        erase:brush.eraser||transparentInk,shift:e.shiftKey,kind:brush.poly?.kind??({spline:1,bezier:3,quadratic:2}[t]||0),
        multiple:!isPath(t),nodes:[],hover:null,pointer:null,snap:tempLasso.magnet?makeMagnet():null,snapOff:tempLasso.snapOff}
+     if(drawings.includes(t)){chain.style=styleFor(brush);chain.seed=(Math.random()*4294967296)>>>0}
      launcher.hidden=true
    }
    const c=chain,prev=c.nodes.at(-1),first=c.nodes[0],p=chainPoint(c,pt,e)
@@ -4119,7 +4662,7 @@ function createPaintPad(){
      return
    }
    c.nodes.push({...p,corner:!c.selecting&&e.altKey})
-   c.pointer=e.pointerId;c.lastDown=performance.now();c.hover=null;c.pressed=pt
+   c.pointer=e.pointerId;c.lastDown=performance.now();c.hover=null;c.pressed=pt;c.dragPoint=null
    try{canvas.setPointerCapture(e.pointerId)}catch{}
    previewChain()
  }
@@ -4127,10 +4670,13 @@ function createPaintPad(){
    const c=chain
    if(c.rotation){
      const r=c.rotation
-     r.bend=pt;r.points=figurePath(r.kind,r.b.geometry,r.start,r.last,pt,e.shiftKey).points
+     r.bend=pt;r.points=figurePath(r.kind||r.b.selectShape,r.b.geometry,r.start,r.last,pt,e.shiftKey).points
    }else if(c.pointer===e.pointerId){
      const n=c.nodes.at(-1)
-     if(c.multiple){
+     if(c.region==='speedLines'&&geo.distance(pt,c.pressed)*view.zoom>3){
+       if(!c.dragPoint){c.dragPoint={};c.nodes.push(c.dragPoint)}
+       Object.assign(c.dragPoint,pt)
+     }else if(c.multiple){
        const p=chainPoint(c,pt,e,true)
        if(Math.hypot(n.x-p.x,n.y-p.y)*view.zoom>1)c.nodes.push({...p,free:true})
      }else if(c.kind===3){
@@ -4203,7 +4749,7 @@ function createPaintPad(){
      updateCloneMarker();display();return
    }
    // CSP Alt + Click/Drag or Eyedropper tool: live dual-ring color picker.
-   if((t==='eyedropper'||(e.altKey&&!e.ctrlKey&&!selecting(t)&&!isPath(t)&&!['moveLayer','selectLayer','liquify'].includes(t)))&&e.button===0){
+   if((t==='eyedropper'||(e.altKey&&!e.ctrlKey&&!selecting(t)&&!isPath(t)&&!['moveLayer','selectLayer','liquify','object'].includes(t)))&&e.button===0){
      try{canvas.setPointerCapture(e.pointerId)}catch{}
      const oldColor=fgColor
      gesture={kind:'pick',id:e.pointerId,oldColor,temp:!eyedropMode}
@@ -4221,7 +4767,7 @@ function createPaintPad(){
    if(!toolErase&&!navOverride&&current()&&(!canPaint(current())||!profile.brush)){
      showHud(canPaint(current())?'工具设置未就绪':'仅供查看',px,py,true);return
    }
-   if(!active.shown&&!selecting(t)&&!['moveLayer','selectLayer'].includes(t)){
+   if(!active.shown&&!selecting(t)&&!['moveLayer','selectLayer','object'].includes(t)){
      showHud('当前图层已隐藏',px,py,true);return
    }
    if(t==='moveLayer'||t==='selectLayer')return moveStart(e,pt,box,t)
@@ -4231,6 +4777,7 @@ function createPaintPad(){
        return moveStart(e,pt,box,t)
    }
    if(isPath(t)||isArea(t)&&tempLasso.multiple)return chainDown(t,pt,e)
+   if(isArtwork(t))return artStart(t,pt,box,e)
    if(isArea(t))return areaStart(t,e,pt,box)
    if(t==='clone'&&!clonePoint){showHud('Alt + 单击取样',px,py,true);return}
    if(t==='gradient'&&!brush.gradient?.stops?.length){showHud('无法读取渐层色标',px,py,true);return}
@@ -4373,6 +4920,12 @@ function createPaintPad(){
    if(chain&&!gesture){
      chainMove(clientToCanvas(e.clientX,e.clientY),e);return
    }
+   if(record?.art){
+     if(!(e.buttons&33)){finish();return}
+     artPoint(record,clientToCanvas(e.clientX,e.clientY),e.shiftKey)
+     if(!frame)frame=requestAnimationFrame(present)
+     return
+   }
    if(record?.moveArea){
      moveSample(record,clientToCanvas(e.clientX,e.clientY),e.shiftKey);return
    }
@@ -4426,6 +4979,7 @@ function createPaintPad(){
    }
    const r=record
    if(!r||e&&e.pointerId!==r.id)return
+   if(r.art)return artEnd(r,e)
    if(r.region)return endRegion(r,e)
    if(r.moveArea)return endMove(r,e)
    clearTimeout(r.timer)
@@ -4490,6 +5044,7 @@ function createPaintPad(){
  }
  function action(act,el){
    if(act==='paintAreaGrip')return
+   if(objectFocus)dropObject()
    if(chain){cancelChain();if(act==='paintUndo')return}
    if(curveDraft){cancelDraft();if(act==='paintUndo')return}
    if(record||gesture)finish()
@@ -4555,6 +5110,7 @@ function createPaintPad(){
          if(marquee){maskCommand('paintInside');break}
          if(visibleInk&&active.shown){
            remember([0,0,sheet.width,sheet.height])
+           active.objects=null
            sheet.getContext('2d').clearRect(0,0,sheet.width,sheet.height)
            visibleInk=false;redraw()
          }
@@ -4574,7 +5130,7 @@ function createPaintPad(){
    m:['selection','lassoSelect','polySelect','selectionPen','selectionEraser','shrinkSelect','magneticSelect'],
    w:['autoSelect'],g:['fill','gradient'],k:['moveLayer'],d:['selectLayer'],
    j:['blend','smudge','blur','liquify'],u:['line','rectangle','ellipse','curve','polyline','frame','ruler'],
-   t:['text','balloon'],y:['removeDust','dustPen','dustSelect'],o:['object']
+   t:['text','balloon','balloonTail'],y:['removeDust','dustPen','dustSelect'],o:['object']
  }
  function switchByKey(k){
    const kinds=switchGroups[k],now=current()?.toolType,at=kinds.indexOf(now)
@@ -4596,9 +5152,10 @@ function createPaintPad(){
    if(panel.hidden)return false
    if(k==='escape'&&layerBox.matches(':popover-open')){e.preventDefault();layerBox.hidePopover();return true}
    if(k==='escape'&&launcherDrag){e.preventDefault();launcherDrag=null;launchAt=null;positionLauncher();return true}
-   if(k==='escape'&&(chain||record?.region||record?.moveArea)){
+   if(k==='escape'&&(chain||record?.region||record?.moveArea||record?.art)){
      e.preventDefault();cancelChain();finish();return true
    }
+   if(k==='escape'&&objectFocus){e.preventDefault();dropObject();return true}
    if(k==='escape'&&optionBox.matches(':popover-open')){e.preventDefault();optionBox.hidePopover();return true}
    if(k==='escape'&&(curveDraft||record?.drag)){
      e.preventDefault();cancelDraft();if(record)finish();return true
@@ -4610,6 +5167,9 @@ function createPaintPad(){
    if(e.target===hexInput){
      if(k==='escape'){e.preventDefault();pop.hidePopover()}
      return true
+   }
+   if(objectFocus&&['delete','backspace'].includes(k)){
+     e.preventDefault();changedArt(objectFocus,null);dropObject();return true
    }
    if(chain&&['delete','backspace','enter'].includes(k)){
      e.preventDefault();if(k==='enter')confirmChain();else chainBack()

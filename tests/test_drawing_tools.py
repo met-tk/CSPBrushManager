@@ -1,0 +1,91 @@
+"""Canvas-only sub-tools are decoded from the variant, not localized names."""
+import json
+import math
+from pathlib import Path
+import sqlite3
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import stroke
+
+
+class DrawingToolTests(unittest.TestCase):
+    def settings(self, src, dst, **kwargs):
+        v = dict(NodeInputOp=src, NodeOutputOp=dst, **kwargs)
+        args = dict(v=v, toolType=stroke.tool_type(v), NodeInputOp=src, active=[[], [], [], []])
+        result = stroke.paint_settings({'x': args}, 'x')
+        self.assertEqual(result, json.loads(json.dumps(result, allow_nan=False)))
+        return result
+
+    def test_comic_inputs_keep_shared_output_types(self):
+        for dst, expected in [(60, 'frame'), (61, 'balloon')]:
+            for src, variant in [(10, 'pen'), (30, 'figure'), (33, 'path')]:
+                p = self.settings(src, dst, FixedShapeKind=1, ShapeStrokeAndFillType=2,
+                                  PolylineCurveKind=1, ShapeStartCenter=1, BalloonFillOpacity=55)
+                self.assertEqual(p['toolType'], expected)
+                self.assertEqual(p['input'], variant)
+                self.assertEqual(p['selectShape'], 'ellipse')
+                self.assertTrue(p['geometry']['center'])
+                if src == 33:
+                    self.assertTrue(p['poly']['close'])
+                if dst == 61:
+                    self.assertEqual(p['balloon']['opacity'], .55)
+        p = self.settings(30, 61, ShapeLineColorType=2, ShapeLineColorRed=0xffffffff,
+                          ShapeLineColorGreen=0x80000000, ShapeLineColorBlue=0)
+        self.assertEqual(p['colors'], dict(line='#ff8000', fill='sub'))
+
+    def test_tails_frames_and_gutters(self):
+        p = self.settings(62, 62, BalloonTailWidth=1.2, BalloonTailWidthUnit=2, BalloonTailType=1)
+        self.assertEqual(p['tail']['width'], 12)
+        self.assertTrue(p['tail']['round'])
+        p = self.settings(63, 63, CutFrameHorizontalGap=8, CutFrameVerticalGap=12, CutFrameCutFolderType=2)
+        self.assertEqual(p['divider'], dict(gapX=8, gapY=12, separate=False))
+        p = self.settings(30, 60, ComicFrameDrawLine=0, ComicFrameMakeFillLayer=0, ComicFrameInsertType=1)
+        self.assertEqual(p['frame'], dict(stroke=False, fill=False, add=True))
+
+    def test_stream_settings_and_sane_bounds(self):
+        p = self.settings(30, 64, StreamBrushSize=1.3, StreamBrushSizeUnit=2,
+                          StreamLineLength=30, StreamLineLengthUnit=2, StreamUseLineLengthDisturb=1,
+                          StreamLineLengthDisturb=50, ConcentrateStreamIntervalType=0,
+                          ConcentrateStreamIntervalAngle=9, BrushUseIn=1, BrushInRatio=75,
+                          StreamUseGroup=1, StreamGroupSize=8)
+        self.assertEqual(p['size'], 13)
+        s = p['stream']
+        self.assertEqual((s['length'], s['lengthVar'], s['group'], s['taperIn']), (300, .5, 8, .75))
+        self.assertTrue(s['angular'])
+        self.assertEqual(s['degrees'], 9)
+        p = self.settings(33, 65, PolylineCurveKindWithoutCubic=1, ParallelStreamLineAngle=90,
+                          ParallelStreamMaxLineNumber=10**9, ParallelStreamInterval=-5,
+                          StreamBrushSize=math.nan, StreamLineLength=math.inf)
+        self.assertEqual(p['poly']['kind'], 1)
+        self.assertEqual(p['size'], 3)
+        self.assertEqual(p['stream']['limit'], 4096)
+        self.assertGreater(p['stream']['interval'], 0)
+        self.assertEqual(p['stream']['angle'], 90)
+
+    def test_no_material_resolution_or_write_permissions_for_geometry(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+            CREATE TABLE Node (NodeVariantID, NodeInputOp, NodeOutputOp);
+            CREATE TABLE Variant (VariantID, BrushSize, BrushSizeUnit, AntiAlias,
+                                  BrushUsePatternImage, BrushPatternImageArray);
+        """)
+        ids = {}
+        for src, dst in [(45, 45), (62, 62), (63, 63), (30, 64), (33, 65)]:
+            ids[dst] = dict(id=str(dst), kind='other')
+            db.execute('INSERT INTO Node VALUES (?,?,?)', (dst,src,dst))
+            db.execute('INSERT INTO Variant VALUES (?,12,0,2,1,?)', (dst,b'never material'))
+        args = stroke.assemble(db, ids, Path('unused'), {})
+        for op, item in ids.items():
+            self.assertEqual(item['kind'], 'other')
+            self.assertTrue(item['paintable'])
+            self.assertNotIn('refs', item)
+            self.assertNotIn('style', item)
+            self.assertEqual(stroke.paint_settings(args, str(op))['tips'], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

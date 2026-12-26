@@ -1,13 +1,14 @@
 """Headless interaction tests for the raster pad. No installed CSP profile is touched."""
 import os
 import tempfile
+from types import SimpleNamespace
 
 from playwright.sync_api import expect, sync_playwright
 
 from paint_ui_smoke import ROOT, MIME, ORIGIN
 
 
-def run(page, *, diagnostics=None):
+def run(page, *, diagnostics=None, configure=None, exercise=None):
     errors, writes = [], []
     page.set_default_timeout(5000)
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -66,6 +67,8 @@ def run(page, *, diagnostics=None):
     add("blur", "blur", size=48, mix=True, mixMode=1, mixAmount=0, mixDensity=0, mixBlur=7, mixStretch=0)
     for key, curve in [("polyline", 0), ("spline", 1), ("quadratic", 2), ("bezier", 3)]:
         add(key, key, poly=dict(kind=curve, close=False), geometry=dict(paintMode=1), size=6)
+    if configure:
+        configure(add)
     state = dict(nodes=nodes, current="pen", root="root", rev="mock", running=False, test=True,
                  steps=[dict(label="保留草稿", ops=[])], redo=1, conflict=False, warnings=[], restore=None, preview="mock")
 
@@ -205,6 +208,15 @@ def run(page, *, diagnostics=None):
     expect(canvas).to_be_visible()
     red, blue = "#d93b3b", "#2663d8"
     r, b = [217, 59, 59, 255], [38, 99, 216, 255]
+    if exercise:
+        exercise(SimpleNamespace(page=page, canvas=canvas, button=button, options=options, ready=ready,
+            tool=tool, press=press, xy=xy, stroke=stroke, color=pick_color, snap=snap, pixel=pixel,
+            undo=undo, blank=blank, clear=clear, settings=options_open, layers=layers_open,
+            count=count_layer, choose=choose_layer, add=new_layer, audit=audit,
+            red=red, blue=blue, r=r, b=b, edges=edges))
+        ready()
+        print("PASS no library writes and no page errors",flush=True)
+        return
     tool("rect")
     pick_color(red)
     stroke((.16,.18),(.55,.58))
@@ -595,7 +607,7 @@ def run(page, *, diagnostics=None):
     print("PASS no library writes and no page errors",flush=True)
 
 
-def main():
+def main(configure=None, exercise=None):
     qa=ROOT/".qa"
     if qa.is_symlink() or qa.is_junction() or qa.resolve().parent!=ROOT:
         raise RuntimeError("Unsafe QA directory")
@@ -608,7 +620,8 @@ def main():
             try:
                 page=browser.new_page(viewport=dict(width=1440,height=920),
                     device_scale_factor=float(os.environ.get("CSP_PAD_SCALE","1.25")), service_workers="block")
-                run(page, diagnostics=qa if os.environ.get("CSP_PAD_SCREENSHOTS") else None)
+                run(page, diagnostics=qa if os.environ.get("CSP_PAD_SCREENSHOTS") else None,
+                    configure=configure, exercise=exercise)
             finally:
                 browser.close()
 
