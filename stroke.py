@@ -518,6 +518,9 @@ def _area_settings(tool, v):
         out['reference'] = dict(multiple=bool(number('FillReferMultiLayer')),
                                 layers=choice('FillReferLayerType', 0, 3),
                                 excludeCurrent=bool(number('FillNotReferCurrent')),
+                                excludeText=bool(number('FillNotReferText') or number('FillNotReferBalloon')),
+                                excludeDraft=bool(number('FillNotReferDraft', 1)),
+                                excludeLocked=bool(number('FillNotReferLocked')),
                                 excludePaper=bool(number('FillNotReferPaper', 1)))
     if tool in _FILL_TOOLS:
         expand = number('FillExpandLength', 0, -10000, 10000)
@@ -548,6 +551,11 @@ def _area_settings(tool, v):
         out['move'] = dict(copy=bool(number('LayerMoveRemainOriginal')),
                            clicked=bool(number('LayerMoveClicked')),
                            inSelection=bool(number('LayerMoveInSelectArea')))
+    if tool == 'selectLayer':
+        out['pickLayer'] = dict(excludeText=bool(number('SelectLayerNotSelectText')),
+                                excludeDraft=bool(number('SelectLayerNotSelectDraft')),
+                                excludeLocked=bool(number('SelectLayerNotSelectLocked')),
+                                excludeTone=bool(number('SelectLayerNotSelectMonochromeFill')))
     if tool in _POLY_TOOLS or tool == 'polySelect':
         out['poly'] = dict(kind=choice('PolylineCurveKind', 0, 3),
                            close=tool == 'polySelect' or bool(number('PolylineClose')),

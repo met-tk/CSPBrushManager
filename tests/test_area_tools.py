@@ -73,9 +73,22 @@ class AreaToolTests(unittest.TestCase):
                                             narrow=False, expand=True, amount=-15, scaling=0,
                                             antiAlias=False, frame=True, target=7, ignore=[255, 0, 0]))
         self.assertEqual(out['opacity'], 0)
-        self.assertEqual(out['reference'], dict(multiple=True, layers=1, excludeCurrent=True, excludePaper=True))
+        self.assertEqual(out['reference'], dict(multiple=True, layers=1, excludeCurrent=True, excludePaper=True,
+                                                excludeText=False, excludeLocked=False, excludeDraft=True))
         self.assertNotIn('selection', out)
         self.assertNotIn('fill', self.settings(31, 31, FillUseCloseGap=1))
+
+    def test_reference_and_click_selection_exclusions_are_independent(self):
+        out = self.settings(50, 20, FillNotReferLocked=1, FillNotReferText=1, FillNotReferPaper=0,
+                            FillNotReferDraft=0, FillReferLayerType=3)
+        self.assertEqual(out['reference'], dict(multiple=False, layers=3, excludeCurrent=False, excludeText=True,
+                                                excludeLocked=True, excludeDraft=False, excludePaper=False))
+        self.assertNotIn('pickLayer', out)
+        pick = self.settings(34, 42, SelectLayerNotSelectLocked=1, SelectLayerNotSelectDraft=1,
+                             SelectLayerNotSelectMonochromeFill=1, FillNotReferText=1)
+        self.assertEqual(pick['pickLayer'], dict(excludeText=False, excludeDraft=True,
+                                                excludeLocked=True, excludeTone=True))
+        self.assertNotIn('reference', pick)
 
     def test_special_modes_remain_distinct_from_ordinary_erasers(self):
         for src, dst, expected in ((31, 31, 'lassoFill'), (31, 51, 'encloseFill'), (50, 50, 'fill')):
