@@ -349,6 +349,34 @@ body.busy,body.busy *{cursor:progress!important}
 #toolOptions label{display:flex;align-items:center;gap:8px;flex:1 0 100%;font-size:12px;padding:0 4px}
 #toolOptions input{flex:1;min-width:0;accent-color:var(--blue)}
 #toolOptions output{min-width:24px;text-align:right}
+#toolOptions .areaMode,#toolOptions .fillFlags{display:flex;align-items:center;gap:1px;flex:1 0 100%}
+#toolOptions .areaMode .sep,#toolOptions .fillFlags .sep{margin-inline:5px}
+#toolOptions .areaMode .spacer{flex:1}
+#toolOptions label.dimmed{opacity:.55}
+#toolOptions .param{font-variant-numeric:tabular-nums;min-width:35px;text-align:right}
+#toolOptions select{margin-left:auto;min-width:0;max-width:176px;background:#25262b;color:var(--ink);padding:3px 5px;border:1px solid #56595f;border-radius:3px}
+#toolOptions input:focus-visible,#padLayers button:focus-visible,#areaLauncher button:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+#toolOptions{max-height:calc(100dvh - 12px);overflow:auto}
+#padLayers{position:fixed;inset:auto;margin:0;width:203px;padding:6px;max-height:min(348px,92vh);background:#303135;
+ color:var(--ink);border:1px solid #56595f;border-radius:6px;box-shadow:0 5px 18px #0008}
+#padLayers .layerLine{display:flex;align-items:center;border-radius:3px;margin-bottom:2px;gap:2px}
+#padLayers .layerLine.active{background:#46546d}
+#padLayers button{width:27px;height:28px}
+#padLayers .layerLine button{height:34px}
+#padLayers .layerLine .layerPick{display:flex;align-items:center;width:auto;min-width:0;flex:1;gap:10px;justify-content:flex-start;padding-inline:7px}
+#padLayers .layerPick canvas{width:66px;height:28px;object-fit:contain;background:repeating-conic-gradient(#979797 0 25%,#bcbcbc 0 50%) 0 0/10px 10px;
+ border-radius:2px;border:1px solid #202124}
+#padLayers .layerLine.active .layerPick canvas{border-color:var(--blue)}
+#padLayers .layerRow{justify-content:space-between;gap:2px;border-top:1px solid var(--line);padding-top:5px;margin-top:4px}
+#areaLauncher{position:absolute;z-index:2;width:max-content;max-width:100%;gap:1px;padding:3px;
+ border:1px solid #52555b;background:#2d2e32f5;box-shadow:0 2px 7px #0005;border-radius:5px}
+#areaLauncher .sep{margin:0 2px}
+#paintPanel #areaLauncher button{width:24px;height:24px}
+#paintPanel #areaLauncher button svg{width:15px;height:15px}
+#areaLauncher [data-act=paintAreaGrip]{cursor:move;touch-action:none;color:var(--dim)}
+#paintStage>canvas:not(#paintCanvas){pointer-events:none;position:absolute;inset:0;width:100%;height:100%}
+#paintPaper.moving #paintCanvas{cursor:move}
+#paintPaper.blocked #paintCanvas{cursor:not-allowed}
 #paintSizeValue,#paintPercent{font-size:12px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 #paintSizeValue{min-width:50px}
 #paintPaper{position:relative;min-height:0;overflow:hidden;background:#1c1d20;isolation:isolate;touch-action:none}
@@ -417,6 +445,8 @@ body.busy,body.busy *{cursor:progress!important}
  #paintKind{font-size:10px}
 }
 @container (max-width:356px){
+ #paintPanel #areaLauncher button{width:21px}
+ #areaLauncher .sep{display:none}
  #paintPanel :is(#paintEdit,#paintInks) button{width:21px}
  #paintInks button[data-act="paintSwatch"]{width:22px}
  #paintInks button[data-act="paintSwatch"] svg{width:19px;height:19px}

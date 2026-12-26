@@ -51,8 +51,13 @@
   </div>
   <div id="paintPaper">
     <div id="paintStage">
+      <canvas id="paintBelow" aria-hidden="true" hidden></canvas>
       <canvas id="paintCanvas" tabindex="0" aria-label="试画区域，支持压感笔和鼠标"></canvas>
+      <canvas id="paintAbove" aria-hidden="true" hidden></canvas>
+      <canvas id="paintEdges" aria-hidden="true" hidden></canvas>
+      <canvas id="paintGuide" aria-hidden="true" hidden></canvas>
     </div>
+    <div id="areaLauncher" role="toolbar" aria-label="选区操作" class="tools" hidden></div>
     <span id="penCursor" hidden></span>
     <svg id="cloneMarker" viewBox="0 0 24 24" hidden aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M1 12h22M12 1v22"/></svg>
     <span id="zoomBox" hidden></span>
@@ -70,6 +75,7 @@
   </div>
 </section>
 <div id="toolOptions" popover="auto" aria-label="试画工具设置"></div>
+<div id="padLayers" popover="auto" aria-label="试画图层"></div>
 <div id="paintColorPop" popover="auto" aria-label="选色板">
   <div id="paintSvBox">
     <canvas id="paintSv" width="192" height="122"></canvas>

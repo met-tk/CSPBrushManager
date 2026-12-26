@@ -176,7 +176,7 @@ class Library:
             n['native']=n['id'] in native
         self.live,self.data,self.params,self.native,self.draft=live,data,params,native,draft
         display_fields = {'refs', 'native', 'style', 'size', 'unit', 'opacity', 'flow', 'dual',
-                          'toolType', 'paintable', 'gradientStops', 'gradientMixing', 'gradientBrightness'}
+                          'toolType', 'paintable', 'selectShape', 'gradientStops', 'gradientMixing', 'gradientBrightness'}
         self.meta={n['id']:{k:v for k,v in n.items() if k in display_fields} for n in ids.values()}
         self.warnings=warnings
         self.key=io.sha(data)

@@ -132,11 +132,11 @@ def resolve(ref,mat,dirs):
 _TOOL_TYPES = {
     (1, 1): 'zoom', (2, 2): 'hand', (3, 3): 'rotate',
     (12, 12): 'eraser', (13, 13): 'clone', (14, 14): 'pixel',
-    (30, 20): 'selection', (31, 20): 'selection', (33, 20): 'selection',
+    (30, 20): 'selection', (31, 20): 'lassoSelect', (33, 20): 'polySelect',
     (50, 20): 'autoSelect', (31, 31): 'lassoFill', (40, 40): 'moveLayer',
     (41, 41): 'eyedropper', (34, 42): 'selectLayer', (45, 45): 'object',
     (50, 50): 'fill', (10, 51): 'fillPen', (31, 51): 'encloseFill',
-    (52, 52): 'gradient', (10, 53): 'fillPen', (30, 53): 'encloseFill',
+    (52, 52): 'gradient', (10, 53): 'dustPen', (30, 53): 'removeDust',
     (50, 54): 'contourFill', (10, 60): 'frame', (30, 60): 'frame',
     (33, 60): 'frame', (10, 61): 'balloon', (30, 61): 'balloon',
     (33, 61): 'balloon', (62, 62): 'balloonTail', (63, 63): 'divideFrame',
@@ -148,8 +148,19 @@ _TOOL_TYPES = {
     (92, 92): 'ruler', (93, 93): 'ruler', (100, 100): 'lightTable',
     (110, 110): 'timeline', (120, 120): 'liquify',
 }
-_CANVAS_TOOLS = {'zoom', 'hand', 'rotate', 'eyedropper', 'gradient', 'liquify'}
-_STROKE_TOOLS = {'eraser', 'clone', 'line', 'curve', 'rectangle', 'ellipse', 'polygon'}
+_SELECT_TOOLS = {'selection', 'lassoSelect', 'magneticSelect', 'shrinkSelect', 'dustSelect',
+                 'polySelect', 'selectionPen', 'selectionEraser', 'autoSelect'}
+_FILL_TOOLS = {'fill', 'autoSelect', 'contourFill', 'fillPen', 'encloseFill', 'shrinkSelect'}
+_DUST_TOOLS = {'dustSelect', 'removeDust', 'dustPen'}
+_AREA_PENS = {'selectionPen', 'selectionEraser', 'fillPen', 'dustPen'}
+_CANVAS_TOOLS = ((_SELECT_TOOLS | _FILL_TOOLS | _DUST_TOOLS) - _AREA_PENS) | {
+    'zoom', 'hand', 'rotate', 'eyedropper', 'gradient', 'liquify', 'lassoFill',
+    'moveLayer', 'selectLayer',
+}
+_POLY_TOOLS = {'polyline', 'spline', 'quadratic', 'bezier'}
+_STROKE_TOOLS = _AREA_PENS | _POLY_TOOLS | {
+    'eraser', 'clone', 'line', 'curve', 'rectangle', 'ellipse', 'polygon',
+}
 
 
 def tool_type(v):
@@ -166,12 +177,26 @@ def tool_type(v):
         return 'watercolor'
     if pair == (10, 20):
         return 'selectionEraser' if v.get('SelectCreateType') == 2 else 'selectionPen'
+    if pair == (31, 20):
+        # Identical I/O and icons occur on tools with different range operations.
+        # Fall back to parameter presence only on older schemas without NodeRangeOp.
+        op = v.get('NodeRangeOp')
+        if op == 51 or (op is None and v.get('CloseFillReferColorType') is not None):
+            return 'shrinkSelect'
+        if op == 53 or (op is None and v.get('DustModeForSelect') is not None):
+            return 'dustSelect'
+        if op not in (0, None):
+            return None
+        return 'magneticSelect' if v.get('SelectUseSnap') else 'lassoSelect'
+    if pair == (40, 40):
+        # Moving the grid or a tone pattern must never move the actual pixels.
+        return {0:'moveLayer', 1:'moveTone', 2:'moveGrid', None:'moveLayer'}.get(v.get('LayerMoveTarget'))
     if pair == (30, 30):
         return {0:'rectangle', 1:'ellipse', 2:'polygon'}.get(v.get('FixedShapeKind'), 'shape')
     if pair == (32, 32):
         return {0:'line', 1:'curve'}.get(v.get('LineCurveKind'), 'shape')
     if pair == (33, 33):
-        return {0:'polyline', 1:'spline', 3:'bezier'}.get(v.get('PolylineCurveKind'), 'shape')
+        return {0:'polyline', 1:'spline', 2:'quadratic', 3:'bezier'}.get(v.get('PolylineCurveKind'), 'shape')
     return _TOOL_TYPES.get(pair)
 
 
@@ -249,7 +274,9 @@ def _materials(v, mat, dirs):
 
 def assemble(db, ids, mat, dirs):
     res = {}
-    for row in db.execute("SELECT v.*, n.NodeInputOp, n.NodeOutputOp FROM Variant v "
+    node_cols = {col[1] for col in db.execute("PRAGMA table_info(Node)")}
+    range_op = 'n.NodeRangeOp' if 'NodeRangeOp' in node_cols else 'NULL AS NodeRangeOp'
+    for row in db.execute(f"SELECT v.*, n.NodeInputOp, n.NodeOutputOp, {range_op} FROM Variant v "
                           "JOIN Node n ON n.NodeVariantID=v.VariantID"):
         v = dict(row)
         item = ids.get(v['VariantID'])
@@ -258,6 +285,8 @@ def assemble(db, ids, mat, dirs):
         tool = tool_type(v)
         if tool:
             item['toolType'] = tool
+            if tool == 'selection':
+                item['selectShape'] = _figure_kind(v)
         # The layout kind remains the sole authority for editing. Canvas and
         # geometry tools can be tried without granting any new write access.
         if item['kind'] != 'brush' and tool not in _CANVAS_TOOLS and tool not in _STROKE_TOOLS:
@@ -456,6 +485,74 @@ def _mix_enabled(v):
     return bool(_paint_number(v, 'BrushUseWaterColor2', _paint_number(v, 'BrushUseWaterColor', 0)))
 
 
+def _figure_kind(v):
+    return {1: 'ellipse', 2: 'polygon'}.get(v.get('FixedShapeKind'), 'rectangle')
+
+
+def _area_settings(tool, v):
+    """Only decode settings used by this operation. Distances are pad CSS pixels."""
+    out = {}
+
+    def number(key, default=0, low=0, high=100):
+        return _paint_number(v, key, default, low, high)
+
+    def choice(key, default, last):
+        value = v.get(key)
+        return value if type(value) is int and 0 <= value <= last else default
+
+    if tool in _SELECT_TOOLS:
+        default = {'selectionPen': 1, 'selectionEraser': 2}.get(tool, 0)
+        out['selection'] = dict(mode=choice('SelectCreateType', default, 3),
+                                moveImage=bool(number('SelectMoveImage')))
+    if tool in ('selection', 'removeDust'):
+        out['selectShape'] = _figure_kind(v)
+    if tool in ('lassoSelect', 'magneticSelect', 'lassoFill', 'encloseFill', 'shrinkSelect'):
+        out['lasso'] = dict(multiple=bool(number('SelectOperationMethod')),
+                            magnet=bool(number('SelectUseSnap')),
+                            radius=_paint_distance(v, 'SelectSnapSize', 10),
+                            snapOff=choice('SelectSnapOffCondition', 0, 2))
+    if tool in _FILL_TOOLS or tool in _DUST_TOOLS:
+        out['reference'] = dict(multiple=bool(number('FillReferMultiLayer')),
+                                layers=choice('FillReferLayerType', 0, 3),
+                                excludeCurrent=bool(number('FillNotReferCurrent')),
+                                excludePaper=bool(number('FillNotReferPaper', 1)))
+    if tool in _FILL_TOOLS:
+        expand = number('FillExpandLength', 0, -10000, 10000)
+        if v.get('FillExpandLengthUnit') == 2:
+            expand *= 10
+        out['fill'] = dict(connected=bool(number('FillContinuousPixel', 1)),
+                           margin=number('FillColorMargin', 10),
+                           close=bool(number('FillUseCloseGap')),
+                           gap=_paint_distance(v, 'FillCloseGap', 2),
+                           narrow=bool(number('FillSoakIntoNarrowArea', 1)),
+                           expand=bool(number('FillUseExpand')), amount=expand,
+                           scaling=choice('FillExpandType', 2, 2),
+                           antiAlias=bool(number('FillAntiAlias', 1)),
+                           frame=bool(number('FillReferFrame', 1)),
+                           target=choice('CloseFillReferColorType', 8 if tool == 'shrinkSelect' else 7, 9))
+        if number('FillUseNotStartColor'):
+            out['fill']['ignore'] = [round(number('FillNotStartColor' + c, 0, 0, 0xffffffff)
+                                            * 255 / 0xffffffff) for c in ('Red', 'Green', 'Blue')]
+    if tool == 'contourFill':
+        out['contour'] = dict(black=choice('ContourFillUseBlack', 0, 2),
+                              clear=choice('ContourFillUseTrans', 0, 2),
+                              curve=decode_curve(v.get('ContourFillBlendGraph')) or [[0, 0], [1, 1]])
+    if tool in _DUST_TOOLS:
+        mode = choice('DustModeForSelect', 0, 2) if tool == 'dustSelect' else choice(
+            'DustMode', 2 if tool == 'dustPen' else 0, 3)
+        out['dust'] = dict(size=_paint_distance(v, 'DustSize', 4), mode=mode)
+    if tool == 'moveLayer':
+        out['move'] = dict(copy=bool(number('LayerMoveRemainOriginal')),
+                           clicked=bool(number('LayerMoveClicked')),
+                           inSelection=bool(number('LayerMoveInSelectArea')))
+    if tool in _POLY_TOOLS or tool == 'polySelect':
+        out['poly'] = dict(kind=choice('PolylineCurveKind', 0, 3),
+                           close=tool == 'polySelect' or bool(number('PolylineClose')),
+                           prediction=bool(number('PolylineShowPrediction', 1)),
+                           editPoints=bool(number('PolylineAddAndDeletePoint', 1)))
+    return out
+
+
 def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
     """Decode one tip. The second tip has its own dynamics and texture fields."""
     prefix = 'Dual' if secondary else 'Brush'
@@ -541,6 +638,7 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
 def _tool_settings(primary, v):
     """Only expose controls belonging to the selected input/output operation."""
     tool = primary['toolType']
+    primary.update(_area_settings(tool, v))
 
     def number(key, default=0, low=0, high=100):
         return _paint_number(v, key, default, low, high)
@@ -569,8 +667,9 @@ def _tool_settings(primary, v):
         primary['pressure']['liquifyStrength'] = pressure_curve(v.get('LiquifyStrengthEffector'))
     elif tool == 'gradient':
         primary['gradient'] = gradient_settings(v)
-    elif tool in ('line', 'curve', 'rectangle', 'ellipse', 'polygon'):
-        angle = 'LineLockAngle' if tool in ('line', 'curve') else 'ShapeLockAngle'
+    elif tool in _POLY_TOOLS or tool in ('line', 'curve', 'rectangle', 'ellipse', 'polygon',
+                                         'selection', 'removeDust', 'polySelect'):
+        angle = 'LineLockAngle' if tool in _POLY_TOOLS or tool in ('line', 'curve', 'polySelect') else 'ShapeLockAngle'
         rounded = bool(number('FixedShapeUseRoundCorner'))
         relative = number('FixedShapeRoundValueType') == 1
         width = number('FixedShapeWidthRate', 1, .01, 10000)
@@ -582,6 +681,7 @@ def _tool_settings(primary, v):
             center=bool(number('ShapeStartCenter')),
             vertices=int(number('FixedShapeVertexNumber', 6, 3, 100)),
             lockAspect=bool(number('FixedShapeUseAspect')), aspect=width / height,
+            fixedSize=[width, height] if number('FixedShapeUseAspect') and number('FixedShapeAspectType') == 1 else None,
             lockAngle=bool(number(angle)), angleStep=number(angle + 'Step', 45, 1, 360),
             rotateAfter=bool(number('RotateShape')),
             roundRadius=_paint_distance(v, 'FixedShapeRoundSize') if rounded and not relative else 0,
