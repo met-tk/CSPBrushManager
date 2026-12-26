@@ -113,6 +113,11 @@ def run(page):
         mixMode=0, mixBlur=5, mixStretch=.1, thickness=.55)
     add("blur", "模糊", 22, "blur", mix=True, mixAmount=0, mixDensity=0,
         mixMode=1, mixBlur=5, mixStretch=0)
+    for key, adjust in (("thin", False), ("thinAuto", True)):
+        add(key, "淡水彩" + ("自动" if adjust else ""), 44, "watercolor", mix=True,
+            mixAmount=.52, mixDensity=.5, mixMode=0, mixStretch=.1, flow=.01, adjustFlow=adjust)
+    add("noPigment", "零浓度水彩", 44, "watercolor", mix=True,
+        mixAmount=.52, mixDensity=0, mixMode=0, mixStretch=.1, adjustFlow=False)
     add("once", "单次图案", 16, "brush", tips=2, patternOrder=4, spacing=2)
     add("shuffle", "单次随机图案", 16, "brush", tips=2, patternOrder=5, spacing=2)
     for key, name in (("line", "直线"), ("rectangle", "矩形"), ("ellipse", "椭圆"), ("curve", "曲线")):
@@ -177,6 +182,8 @@ def run(page):
         expect(popup).not_to_be_visible()
 
     def select(key):
+        name = next(n["name"] for n in nodes if n["id"] == key)
+        page.fill("#query", "" if key == "viewOnly" else name)
         row = page.locator("#r" + key)
         if key == "viewOnly":
             # The floating pad can cover the last row. Exercise keyboard selection too.
@@ -184,7 +191,7 @@ def run(page):
             page.locator("#rows").press("End")
         else:
             row.click(position=dict(x=45, y=15))
-        expect(page.locator("#paintName")).to_have_text(next(n["name"] for n in nodes if n["id"] == key))
+        expect(page.locator("#paintName")).to_have_text(name)
         expect(canvas).not_to_have_attribute("aria-busy", "true")
         if key in brushes and key not in ("gradient", "hand", "rotate", "zoom", "eyedropper"):
             expect(page.locator("#paintSize")).to_have_value(str(brushes[key]["size"]))
@@ -401,10 +408,33 @@ def run(page):
         undo()
         assert empty(), key
 
-    for key in ("blend", "blur"):
+    for key in ("blend", "blur", "noPigment"):
         select(key)
         stroke(.2, .5, .8, .5)
         assert empty(), key
+    # At 1% brush density with gap compensation a single dab contributes
+    # less than half of one 8-bit alpha step. Overlapping dabs still add up.
+    thin_alpha = []
+    for key in ("thin", "thinAuto"):
+        select(key)
+        stroke(.2, .5, .8, .5)
+        thin_alpha.append(alpha(.5, .5))
+        undo()
+        assert empty(), key
+    assert 0 < thin_alpha[1] < thin_alpha[0] < 20, thin_alpha
+    select("pen")
+    color("#2663d8")
+    stroke(.2, .5, .8, .5)
+    base = pixel(.5, .5)
+    select("thin")
+    color("#d93b3b")
+    stroke(.2, .5, .8, .5)
+    washed = pixel(.5, .5)
+    assert base[0] < washed[0] < base[0] + 15 and washed[3] == 255, (base, washed)
+    undo()
+    assert pixel(.5, .5) == base
+    undo()
+    assert empty()
 
     for key in ("once", "shuffle"):
         select(key)
@@ -463,7 +493,7 @@ def run(page):
     assert empty(), "Unsupported sub-tool silently painted with a default brush"
     assert not errors, errors
     print("PASS read-only sub-tools, clone source and stamp, view gestures, eyedropper, liquify, "
-          "linear gradient, erasers, non-painting blends, one-cycle stamps, drag shapes and undo")
+          "linear gradient, erasers, pure blends, faint watercolors, one-cycle stamps, drag shapes and undo")
 
 
 if __name__ == "__main__":

@@ -5644,6 +5644,14 @@ function createPaintPad(){
  function scatter(b,width){
    return width*scale*.5*Math.pow(Math.random(),.5*Math.pow(2,(b.sprayBias||0)/65))
  }
+ function pigmentByte(error,i,value){
+   // Signed sub-byte carry, local to this stroke. The backing image stays
+   // in 8-bit format so compositing and undo see the same rounded pixels.
+   if(!error)return Math.round(value)
+   const exact=value+error[i]/254,next=clamp(Math.round(exact),0,255)
+   error[i]=Math.round((exact-next)*254)
+   return next
+ }
  function dabMix(r,x,y,p,angle){
    const b=r.b,fx=name=>response(b.pressure?.[name],p)
    const pressureSize=r.force?p:fx('size')
@@ -5661,10 +5669,15 @@ function createPaintPad(){
    const blurOnly=pureSmudge&&b.mixMode===1&&r.mix.blur>0&&b.toolType!=='smudge'
    const stepRatio=clamp(spacing/Math.max(1,span),.05,1)
    const effFlow=Math.min(.97,density)
-   const alpha=1-Math.pow(1-effFlow,clamp(stepRatio*2.8,.12,1))
+   const alpha=b.adjustFlow===false?density:1-Math.pow(1-effFlow,clamp(stepRatio*2.8,.12,1))
    const mixStep=clamp(stepRatio*(.85+1.9*mixAmount),.05,.65)
    const opacity=clamp(b.opacity,0,1)
    const buf=r.mixImage.data,cw=canvas.width,ch=canvas.height
+   // Keep the fractional coverage within the current stroke. With narrow
+   // gaps a low-flow wash can add less than half an 8-bit step per dab.
+   if(!pureSmudge&&!r.mixError&&alpha*opacity*mixDensity<.04&&mixDensity>0)
+     r.mixError=new Int8Array(buf.length)
+   const error=r.mixError
    const [fgR,fgG,fgB]=r.fgRgb
    const tex=r.texAlpha,texCos=r.texCos,texSin=r.texSin,texInv=r.texInv
    const texStrength=tex?clamp(b.textureDensity*fx('texture'),0,1):0
@@ -5819,16 +5832,23 @@ function createPaintPad(){
              buf[di]=mr;buf[di+1]=mg;buf[di+2]=mb;buf[di+3]=Math.round(outA*255)
            }
          }else{
-           const paintA=clamp(m*Math.max(.08,mixDensity),0,1)
-           if(paintA<=.002)continue
-           if(dstA<=.002){
-             buf[di]=cr;buf[di+1]=cg;buf[di+2]=cb;buf[di+3]=Math.round(paintA*255)
+           if(!m)continue
+           const next=pigmentByte(error,di+3,buf[di+3]+m*mixDensity*(255-buf[di+3]))
+           if(!next)continue
+           if(!dstA){
+             buf[di]=cr;buf[di+1]=cg;buf[di+2]=cb
            }else{
-             const outA=dstA+paintA*(1-dstA)
-             const bt=clamp(tipA*opacity*Math.max(.12,mixDensity)*mixStep/Math.max(.001,outA),0,.85)
-             const [mr,mg,mb]=mixRgb(buf[di],buf[di+1],buf[di+2],cr,cg,cb,bt,r.mix.perceptual,r.mix.linearity)
-             buf[di]=mr;buf[di+1]=mg;buf[di+2]=mb;buf[di+3]=Math.round(outA*255)
+             const bt=clamp(tipA*opacity*Math.max(.12,mixDensity)*Math.min(alpha,mixStep)/(next/255),0,.85)
+             if(error&&!r.mix.perceptual){
+               buf[di]=pigmentByte(error,di,buf[di]+(cr-buf[di])*bt)
+               buf[di+1]=pigmentByte(error,di+1,buf[di+1]+(cg-buf[di+1])*bt)
+               buf[di+2]=pigmentByte(error,di+2,buf[di+2]+(cb-buf[di+2])*bt)
+             }else{
+               const [mr,mg,mb]=mixRgb(buf[di],buf[di+1],buf[di+2],cr,cg,cb,bt,r.mix.perceptual,r.mix.linearity)
+               buf[di]=mr;buf[di+1]=mg;buf[di+2]=mb
+             }
            }
+           buf[di+3]=next
          }
        }
      }

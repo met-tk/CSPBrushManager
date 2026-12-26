@@ -2,6 +2,7 @@
 
 Use system Python with Playwright for this file. The settings check runs under
 the project's portable Python and never opens the installed database for writes.
+Pass --strokes to also exercise every brush and eraser against a two-color sample.
 """
 import collections
 import hashlib
@@ -40,6 +41,76 @@ def decode_all(sample):
     print(json.dumps(counts, sort_keys=True))
 
 
+def exercise_brushes(page, nodes, errors):
+    """Draw across two pigments and transparency. Pure blenders need both colors."""
+    seed = next((n for n in nodes if n.get("selectShape") == "rectangle"
+                 and n.get("toolType") == "selection"), None)
+    assert seed, "The optional stroke sweep requires a rectangle selection preset"
+    brushes = [n["id"] for n in nodes if n["kind"] == "brush" or n.get("toolType") == "eraser"]
+    page.evaluate("""async id => {
+        const c = document.getElementById('paintCanvas'), g = c.getContext('2d')
+        const bytes = () => new Uint32Array(g.getImageData(0, 0, c.width, c.height).data.buffer)
+        const choose = async id => {
+            pick(id)
+            const limit = performance.now() + 12000
+            while(c.hasAttribute('aria-busy')){
+                if(performance.now() > limit) throw Error('Tool loading timed out ' + id)
+                await new Promise(resolve => setTimeout(resolve, 5))
+            }
+            const kind = document.getElementById('paintKind').textContent
+            if(['基础圆笔','仅供查看'].includes(kind)) throw Error('Unexpected fallback ' + id)
+        }
+        const stroke = (x, y, ex, ey, type = 'pen') => {
+            const box = document.getElementById('paintPaper').getBoundingClientRect()
+            const fire = (event, k) => c.dispatchEvent(new PointerEvent('pointer' + event, {
+                bubbles:true, cancelable:true, pointerType:type, pointerId:42,
+                button:event === 'move' ? -1 : 0, buttons:event === 'up' ? 0 : 1,
+                pressure:event === 'up' ? 0 : .82,
+                clientX:box.left + (x + (ex - x) * k) * box.width,
+                clientY:box.top + (y + (ey - y) * k) * box.height
+            }))
+            fire('down', 0)
+            for(let j = 1; j <= 8; j++) fire('move', j / 8)
+            fire('up', 1)
+        }
+        await choose(id)
+        for(const [start, end] of [[.1, .46], [.46, .65]]){
+            stroke(start, .1, end, .9)
+            paintPad.action('paintFlood')
+            paintPad.action('paintDeselect')
+            paintPad.action('paintSwap')
+        }
+        const original = bytes()
+        const sample = x => original[Math.floor(c.height / 2) * c.width + Math.floor(c.width * x)]
+        if(!sample(.3) || !sample(.56) || sample(.3) === sample(.56) || sample(.8))
+            throw Error('Expected two solid colors and a transparent area')
+        const changed = () => bytes().some((value, i) => value !== original[i])
+        window.testBrush = async id => {
+            await choose(id)
+            if(changed()) throw Error('Selecting a tool changed the canvas ' + id)
+            stroke(.32, .47, .78, .53)
+            if(!changed()) stroke(.82, .32, .28, .67, 'mouse')
+            if(!changed()) return false
+            paintPad.action('paintUndo')
+            if(changed()) throw Error('Stroke did not undo cleanly ' + id)
+            return true
+        }
+    }""", seed["id"])
+    unchanged = []
+    for start in range(0, len(brushes), 40):
+        group = brushes[start:start + 40]
+        unchanged.extend(page.evaluate("""async ids => {
+            const missing = []
+            for(const id of ids) if(!await window.testBrush(id)) missing.push(id)
+            return missing
+        }""", group))
+        assert not errors, errors[:2]
+        if start % 200 == 0 or start + len(group) == len(brushes):
+            print("Checked", start + len(group), "strokes,", len(unchanged), "unchanged", flush=True)
+    assert not unchanged, ("Inspect zero-output presets, including intentional zero opacity", unchanged)
+    print("PASS drawing and pixel-exact undo for", len(brushes), "brush and eraser presets", flush=True)
+
+
 def ui_check(work, url, page):
     from playwright.sync_api import expect
 
@@ -63,6 +134,8 @@ def ui_check(work, url, page):
     canvas = page.locator("#paintCanvas")
     page.locator('[data-act="paint"]').click()
     expect(canvas).to_be_visible()
+    if "--strokes" in sys.argv:
+        exercise_brushes(page, nodes, errors)
     panel = page.locator("#toolOptions")
     checked = collections.Counter()
     for n in nodes:
