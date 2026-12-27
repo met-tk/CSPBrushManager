@@ -4,11 +4,17 @@
 
 ## 下载与运行
 
-1. 从 [GitHub Releases](https://github.com/met-tk/CSPBrushManager/releases/latest) 下载文件名以 `-portable.zip` 结尾的便携包。完整解压到自己有写入权限的目录，双击 `CSPBrushManager.exe`。无需安装 Python 或登录 GitHub。
+1. 从 [GitHub Releases](https://github.com/met-tk/CSPBrushManager/releases/latest) 选择 Windows x64 安装包 `-setup-win-x64.exe` 或便携包 `-portable.zip`。两种版本都自带运行环境，无需登录 GitHub。
 2. 已验证的环境为 Windows x64、CLIP STUDIO PAINT 5.1.0 和工具库版本 145。首次使用前，请先运行一次 CSP 并正常退出。写入和恢复属于实验功能，建议先做完整备份。
 3. 管理器优先使用内嵌的 WebView2 窗口。根据本机运行环境，启动失败时会尝试已有的 Edge 或 Chrome。再次双击会尝试切回原窗口。
 
-笔刷和草稿在本机处理。`data` 保存草稿与备份，`.browser` 和 `.browser-chrome` 保存浏览器配置，`.runtime` 提供运行环境。请保留这些目录。旧版首次迁移时，先关闭管理器，备份原目录，再把原来的 `data` 复制到新解压的便携版中。请勿合并两份正在使用的草稿。
+### 安装版与便携版
+
+- **安装版**　双击安装程序，按需勾选桌面快捷方式，再点右下角的安装图标。程序位于 `%LOCALAPPDATA%\Programs\CSPBrushManager`，可从开始菜单启动。再次运行同版本安装包可以修复程序文件。安装、修复和卸载前请先关闭管理器。
+- **便携版**　完整解压到可写目录，双击 `CSPBrushManager.exe`。程序、运行环境和个人数据一起存放，可以整目录备份或移动。
+- **用户数据**　安装版存放在 `%LOCALAPPDATA%\CSPBrushManager`，便携版存放在解压目录。两者的 `data` 保存草稿、备份和设置，`.browser` 与 `.browser-chrome` 保存浏览器配置。卸载安装版会保留这些数据。
+- **从便携版迁移**　先关闭两个版本并备份原目录。在安装版首次启动前，将便携版的 `data` 复制到 `%LOCALAPPDATA%\CSPBrushManager\data`。如果目标已有数据，请分别备份并选择要保留的一份，避免直接合并或覆盖草稿。两个版本读取同一套 CSP 工具库，请勿同时写入。
+- **卸载**　在 Windows「设置 → 应用 → 已安装的应用」中卸载 CSP 笔刷管理器，也可以直接运行安装目录内的 `Uninstall.exe`。
 
 ## 便携试画板
 
@@ -77,11 +83,13 @@
 
 ## 软件更新
 
-从 1.5.0 起，便携版启动后及每 6 小时会向 GitHub 检查一次正式版。更新只访问发布信息和程序包，不上传笔刷、作品或备份。网络不可用时仍可在本地整理笔刷。
+启动后和每隔 6 小时，管理器会检查 GitHub 正式发布版本。右下角的更新面板显示当前版本和安装方式，可关闭自动检查、手动检查或启用备用镜像。网络不可用时仍可使用本地功能。
 
-右下角的更新图标可手动检查版本或关闭自动检查。有新版时，先点下载图标，等待文件大小、SHA-256、包内路径与版本校验完成，再点重启图标安装。下载可取消。直接关闭管理器会取消本次待安装更新。备份或恢复期间不能安装。
+新版本可用时，点下载图标，等待大小、SHA-256 和版本校验通过，再点重启图标。安装版只接收同项目的 x64 安装程序，便携版只接收 ZIP。下载可以取消，直接关闭管理器会放弃未确认的更新。备份或恢复进行中不能安装更新。重启会清空临时试画内容。
 
-安装时只替换应用文件与运行环境，保留草稿、备份和浏览器配置。替换失败时会尝试回滚。若遇到断电或提示更新未完成，请保留 `.updates` 和 `data`，从正式发布页重新下载到新目录。源码工作区和直接运行的 Python 服务可以检查更新，不能原地自动安装。
+默认只访问 GitHub 的公开发布信息和文件。可选的第三方镜像仅在 GitHub 连接失败时使用。两个独立镜像须对版本、文件名、大小和 SHA-256 达成一致，才能通过镜像确认新版本。镜像能看到请求的公开地址和网络来源。管理器不会向更新服务上传笔刷、草稿或备份。
+
+更新失败时管理器会尝试恢复旧版。断电或异常退出后请保留用户目录内的 `.updates` 和 `data`。安装版可用同版或更高版本的安装包修复，便携版可重新解压到新目录后迁移数据。源码工作区和直接运行的 Python 服务只能检查更新。
 
 ## 备份已保存的笔刷配置
 
@@ -160,7 +168,7 @@
 .\.runtime\python.exe -B -X utf8 tools\package_portable.py --check
 ```
 
-发版时先修改 `VERSION`，重新编译启动器，再运行 `.\.runtime\python.exe -B -X utf8 tools\package_portable.py --archive --notes RELEASE_NOTES.md`。将 `dist` 中对应的便携 ZIP、SHA256SUMS 文本和 `CSPBrushManager-updates.json` 一起上传到 `v主版本.次版本.修订号` 的正式 Release。自动更新优先使用 GitHub 的 latest API，连接失败时读取同一发布页的 JSON 清单。
+发版时修改 `VERSION`，重新编译启动器，再运行 `.\.runtime\python.exe -B -X utf8 tools\package_portable.py --release --notes RELEASE_NOTES.md`。在 `dist` 里取出同版本的安装程序、便携 ZIP、SHA256SUMS 和 `CSPBrushManager-updates.json`。四个文件应随同一个 `v主版本.次版本.修订号` 正式版本一起发布。详细步骤见源码仓库的 [构建与更新说明](https://github.com/met-tk/CSPBrushManager/blob/main/installer/README.md)。
 
 项目自带便携 Python、NumPy、Pillow 和许可信息，见 `.runtime/NOTICE.txt`。前端使用本地 HTML、CSS 和 JS。构建启动器可使用 `build-launcher.ps1`。以下命令从项目目录运行，界面测试依赖本机已有 Playwright 和 Edge。
 
