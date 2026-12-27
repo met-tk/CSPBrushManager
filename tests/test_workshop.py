@@ -766,6 +766,7 @@ class RecipeStore(unittest.TestCase):
         self.assertEqual(self.work.preview(recipe)['missing'], 0)
         self.work.export(recipe, 'sut')
         self.assertIn(stock, sut.read(self.work.last_export.read_bytes()).materials)
+        self.assertEqual(sut.read(self.work.last_export.read_bytes()).materials[stock][0]['InstallFolder'], 0)
         saved = self.work.save(recipe, None)['id']
         self.lib.params.clear()
         self.lib.key = 'empty'
@@ -776,6 +777,27 @@ class RecipeStore(unittest.TestCase):
         self.assertEqual(fresh.preview(recovered)['missing'], 0)
         fresh.export(recovered, 'sut')
         self.assertIn(stock, sut.read(fresh.last_export.read_bytes()).materials)
+
+    def test_export_uses_relative_install_marker_only_for_short_stock_references(self):
+        seed = model.blank()
+        for folder, kind, marker in (('Paint001', 3, 1), ('Install:Paint001', 2, 0), ('Install2:Paint001', 2, 0)):
+            with self.subTest(folder=folder):
+                path = '.:' + folder + ':' + 'a'*36 + ':data:material_0.layer'
+                catalog = '.:' + ('Install:' if kind == 3 else '') + folder + ':' + 'a' * 36
+                ref = (path, kind, '原生素材', 1, catalog, b'\0' * 4)
+                v = dict(seed.current, BrushUsePatternImage=1, BrushPatternImageArray=sut.encode_refs([ref]))
+                old = dict(asset()[1], OriginalPath=path, CatalogPath=catalog, InstallFolder=1)
+                raw = sut.write('来源', seed.node, v, v, [old], snapshot=True)
+                source = self.work.import_sut(raw)['id']
+                r = dict(name='原生素材', base=source)
+                for ext in ('sut', 'sutg'):
+                    self.work.export(r, ext, selected=['current'], group_name='测试')
+                    tool, = sut.read_collection(self.work.last_export.read_bytes()).brushes
+                    row = tool.materials[path][0]
+                    self.assertEqual(row['InstallFolder'], marker)
+                    self.assertEqual(row['FileData'], old['FileData'])
+                    self.assertEqual(sut.refs(tool.current[stroke.cols[0]]), [ref])
+                self.assertEqual(self.work.source(source).materials[path][0]['InstallFolder'], 1)
 
     def test_equal_thumbnails_cannot_hide_conflicting_native_layers(self):
         ref, row = asset()

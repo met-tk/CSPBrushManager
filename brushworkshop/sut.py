@@ -197,7 +197,9 @@ def material_row(ref, root, dirs):
     if not base.is_relative_to(root) or any(
             p.is_symlink() or p.is_junction() for p in (base, *base.parents) if p.is_relative_to(root)):
         raise ValueError('素材目录无效')
-    installed = 'paint' in src.lower()
+    # Only the abbreviated .:Paint... form asks CSP to prepend Install.
+    # A fully qualified .:Install:Paint... reference is already complete.
+    installed = src.lower().startswith('.:paint')
     folder = ref[4] or ('' if installed else src.rsplit(':', 2)[0])
     suffix = src.rsplit(':', 2)[0][len(folder) + 1:] if folder else ''
     if suffix and (not UUID_TEXT.fullmatch(suffix) or base.name != suffix):
@@ -470,6 +472,14 @@ def sequence_warning(variant):
     return ''
 
 
+def _export_material(row):
+    # Old workshop files and imported SUTs may carry a doubled prefix.
+    # Repair the selector without changing the reference or native layer.
+    if row.get('InstallFolder') and row['OriginalPath'].lower().startswith(('.:install:', '.:install2:')):
+        return dict(row, InstallFolder=0)
+    return row
+
+
 def _serialize(brushes, materials, group, snapshot):
     identities = [uuid.uuid4().bytes for _ in brushes]
     if snapshot:
@@ -502,7 +512,8 @@ def _serialize(brushes, materials, group, snapshot):
         _write_table(db, 'Node', nodes)
         _write_table(db, 'Variant', rows)
         if materials:
-            _write_table(db, 'MaterialFile', materials, group=group)
+            rows = materials if snapshot else map(_export_material, materials)
+            _write_table(db, 'MaterialFile', rows, group=group)
         db.commit()
         data = db.serialize()
     finally:
