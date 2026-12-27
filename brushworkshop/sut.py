@@ -22,7 +22,9 @@ from .schema import TABLES, brush_defaults
 
 
 MIB = 1024 * 1024
-MAX_FILE = 64 * MIB
+# A single high-resolution CSP paper layer can exceed 128 MiB. These
+# envelopes remain bounded independently of the decoded image limits.
+MAX_FILE = 160 * MIB
 MAX_ASSETS = 256
 MAX_TOOLS = 128
 DRAWING_OPS = {(10, 10), (11, 11)}
@@ -159,6 +161,8 @@ def archive_thumbnail(row):
             raise ValueError('素材包包含不支持的项目')
         items.add(name)
         if name == prefix + 'thumbnail/thumbnail.png':
+            if item.size > 16 * MIB:
+                raise ValueError('笔尖预览图过大')
             thumb = data[offset:offset + item.size]
         offset += (item.size + 511) // 512 * 512
     if expected not in items or not thumb or offset > len(data):
@@ -351,7 +355,7 @@ def read(data):
 def read_collection(data):
     if (not isinstance(data, bytes) or not 512 <= len(data) <= MAX_FILE
             or not data.startswith(b'SQLite format 3\0') or data[18:20] != b'\1\1'):
-        raise ValueError('请选择完整的 .sut 或 .sutg 文件，最大 64 MiB')
+        raise ValueError(f'请选择完整的 .sut 或 .sutg 文件，最大 {MAX_FILE // MIB} MiB')
     db = sqlite3.connect(':memory:')
     try:
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_FILE)
@@ -371,7 +375,7 @@ def read_collection(data):
         return _read(db)
     except (sqlite3.Error, KeyError, TypeError, OSError, tarfile.TarError, SyntaxError,
             Image.DecompressionBombError, OverflowError) as exc:
-        raise ValueError('无法读取该工具文件 的结构或素材') from exc
+        raise ValueError('无法读取该工具文件的结构或素材') from exc
     finally:
         db.close()
 
@@ -444,7 +448,7 @@ def _serialize(brushes, materials, group, snapshot):
         nodes.append(_node(clean_name(item.name), item.node, identities[i], vid, following))
         rows.extend((_with_defaults(item.current, vid), _with_defaults(item.variant(True), vid + 1)))
     if sum(len(row['FileData']) for row in materials) > MAX_FILE - MIB:
-        raise ValueError('笔刷素材总量超过 63 MiB')
+        raise ValueError(f'笔刷素材总量超过 {MAX_FILE // MIB - 1} MiB')
     db = sqlite3.connect(':memory:')
     try:
         db.execute('PRAGMA page_size=4096')

@@ -21,8 +21,8 @@ const units={0:'像素',2:'毫米'}
 const angles={0:'固定方向',16:'笔杆方向',32:'笔杆旋转',64:'沿笔画方向',128:'随机方向',
  144:'笔杆方向与随机',160:'笔杆旋转与随机',192:'沿笔画并随机'}
 const particleAngles={0:'固定方向',64:'沿笔画方向',128:'随机方向',192:'沿笔画并随机',256:'朝向中心',384:'朝向中心并随机'}
-const textureModes={0:'正常',1:'正片叠底',2:'减去',3:'比较',4:'轮廓',5:'叠加',6:'兼容模式 6',
- 7:'颜色减淡',8:'实色混合',9:'高度'}
+const textureModes={0:'正常',1:'正片叠底',2:'减去',3:'比较',4:'轮廓',5:'叠加',6:'颜色减淡',
+ 7:'颜色加深',8:'实色混合',9:'高度'}
 const taperLabels={size:'笔刷尺寸',flow:'笔刷浓度',spacing:'间隔',thickness:'厚度',spraySize:'粒子尺寸',
  sprayDensity:'粒子密度',texture:'纹理浓度',mixAmount:'颜料量',mixDensity:'颜料浓度',mixBlur:'模糊',
  hue:'色相',saturation:'饱和度',value:'明度',subColor:'与副色混合'}
@@ -868,8 +868,9 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    g.imageSmoothingQuality='high';g.drawImage(img,(c.width-w)/2,(c.height-h)/2,w,h)
  }
  async function importSut(file,key){
-   if(!/\.(sutg?|abr)$/i.test(file.name)||!file.size||file.size>64*1024*1024)
-     throw Error('请选择 64 MiB 以内的 .sut、.sutg 或 .abr 文件')
+   const maxMiB=/\.abr$/i.test(file.name)?64:160
+   if(!/\.(sutg?|abr)$/i.test(file.name)||!file.size||file.size>maxMiB*1024*1024)
+     throw Error('请选择 .sut 或 .sutg（最大 160 MiB），或 .abr（最大 64 MiB）')
    if(/\.abr$/i.test(file.name)&&!['base','tip'].includes(key))
      throw Error('请将 ABR 载入 A，或通过 CSP 导出 .sut 用于杂交')
    if(loading)return
