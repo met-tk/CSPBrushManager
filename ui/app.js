@@ -5743,6 +5743,7 @@ function createPaintPad(){
  }
  function materialSurface(r,x,y,w,h,target){
    const surface=r.output?.canvas||marks
+   if(r.ribbonImage)(r.output||ink).putImageData(r.ribbonImage,0,0,x,y,w,h)
    if((!r.pattern||r.b.texturePerDab)&&!r.clone&&!r.second)return {surface,sx:x,sy:y}
    if(target.width<w)target.width=w
    if(target.height<h)target.height=h
@@ -5933,16 +5934,16 @@ function createPaintPad(){
    error[i]=Math.round((exact-next)*254)
    return next
  }
- function dabMix(r,x,y,p,angle){
+ function dabMix(r,x,y,p,angle,ribbon=null){
    const b=r.b,fx=name=>influence(r,name,p)
    const pressureSize=r.force?p:fx('size')
    const width=Math.max(b.minPixel?1:0,r.size*pressureSize)
    const thick=clamp(b.thickness*fx('thickness'),.01,4)
    const span=b.spray?spraySpan(r,fx):width
-   const spacing=Math.max(b.spray?1:.6,span*Math.max(b.spacing,.06)*fx('spacing'))
-   const density=clamp(b.flow*fx('flow')*fx('opacity'))
+   const spacing=ribbon?ribbon.length:Math.max(b.spray?1:.6,span*Math.max(b.spacing,.06)*fx('spacing'))
+   const density=ribbon?1:clamp(b.flow*fx('flow')*fx('opacity'))
    const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),1,12):1
-   if(span<.2||density<=0)return spacing
+   if(!ribbon&&span<.2||density<=0)return spacing
    const mixAmount=clamp(r.mix.amount*fx('mixAmount'),0,1)
    const mixDensity=clamp(r.mix.density*fx('mixDensity'),0,1)
    const mixStretch=clamp(r.mix.stretch,0,1)
@@ -5950,7 +5951,7 @@ function createPaintPad(){
    const blurOnly=pureSmudge&&b.mixMode===1&&r.mix.blur>0&&b.toolType!=='smudge'
    const stepRatio=clamp(spacing/Math.max(1,span),.05,1)
    const effFlow=Math.min(.97,density)
-   const alpha=b.adjustFlow===false?density:1-Math.pow(1-effFlow,clamp(stepRatio*2.8,.12,1))
+   const alpha=ribbon?1:b.adjustFlow===false?density:1-Math.pow(1-effFlow,clamp(stepRatio*2.8,.12,1))
    const mixStep=clamp(stepRatio*(.85+1.9*mixAmount),.05,.65)
    const opacity=clamp(b.opacity,0,1)
    const buf=r.mixImage.data,cw=r.mixImage.width,ch=r.mixImage.height
@@ -5959,42 +5960,47 @@ function createPaintPad(){
    if(!pureSmudge&&!r.mixError&&alpha*opacity*mixDensity<.04&&mixDensity>0)
      r.mixError=new Int8Array(buf.length)
    const error=r.mixError
-   const tex=r.texAlpha
+   const tex=!ribbon&&r.texAlpha
    const texStrength=tex?clamp(b.textureDensity*fx('texture'),0,1):0
 
    for(let i=0;i<amount;i++){
      const [fgR,fgG,fgB]=b.jitter?.tip?hexToRgb(tipVariation(r,fx)):r.fgRgb
-     const tip=r.rawTips?tipAt(r):null
-     if(r.rawTips&&!tip)break
-     let w=span*scale,h=span*scale
-     if(tip){
-       const s=span*scale/Math.max(tip.width,tip.height)
-       w=tip.width*s*(!b.vertical?thick:1);h=tip.height*s*(!b.vertical?1:thick)
+     let x0,y0,x1,y1,bw,bh,dx,dy,maskData=null,analyticCircle=false
+     if(ribbon){
+       ;({x0,y0,x1,y1,mask:maskData}=ribbon)
+       bw=x1-x0;bh=y1-y0
      }else{
-       if(!b.vertical)w*=thick;else h*=thick
-     }
-     let dx=x*scale,dy=y*scale
-     if(b.spray){
-       const az=(r.random||Math.random)()*Math.PI*2,dist=scatter(b,width,r.random)
-       r.sprayAngle=az;dx+=Math.cos(az)*dist;dy+=Math.sin(az)*dist
-     }
-     const radius=Math.ceil(Math.hypot(w,h)*.5)+2
-     const x0=Math.max(0,Math.floor(dx-radius)),y0=Math.max(0,Math.floor(dy-radius))
-     const x1=Math.min(cw,Math.ceil(dx+radius)),y1=Math.min(ch,Math.ceil(dy+radius))
-     const bw=x1-x0,bh=y1-y0
-     if(bw<=0||bh<=0)continue
+       const tip=r.rawTips?tipAt(r):null
+       if(r.rawTips&&!tip)break
+       let w=span*scale,h=span*scale
+       if(tip){
+         const s=span*scale/Math.max(tip.width,tip.height)
+         w=tip.width*s*(!b.vertical?thick:1);h=tip.height*s*(!b.vertical?1:thick)
+       }else{
+         if(!b.vertical)w*=thick;else h*=thick
+       }
+       dx=x*scale;dy=y*scale
+       if(b.spray){
+         const az=(r.random||Math.random)()*Math.PI*2,dist=scatter(b,width,r.random)
+         r.sprayAngle=az;dx+=Math.cos(az)*dist;dy+=Math.sin(az)*dist
+       }
+       const radius=Math.ceil(Math.hypot(w,h)*.5)+2
+       x0=Math.max(0,Math.floor(dx-radius));y0=Math.max(0,Math.floor(dy-radius))
+       x1=Math.min(cw,Math.ceil(dx+radius));y1=Math.min(ch,Math.ceil(dy+radius))
+       bw=x1-x0;bh=y1-y0
+       if(bw<=0||bh<=0)continue
 
-     let maskData=null
-     const analyticCircle=!tip&&!b.pixel&&Math.abs(thick-1)<.02
-     if(!analyticCircle){
-       if(stamp.width<bw)stamp.width=bw
-       if(stamp.height<bh)stamp.height=bh
-       stampCtx.clearRect(0,0,bw,bh)
-       stampCtx.save();stampCtx.translate(dx-x0,dy-y0)
-       tipTransform(stampCtx,r,angle)
-       stampCtx.drawImage(tip||r.whiteTip,-w/2,-h/2,w,h)
-       stampCtx.restore()
-       maskData=stampCtx.getImageData(0,0,bw,bh).data
+       analyticCircle=!tip&&!b.pixel&&Math.abs(thick-1)<.02
+       if(!analyticCircle){
+         if(stamp.width<bw)stamp.width=bw
+         if(stamp.height<bh)stamp.height=bh
+         stampCtx.clearRect(0,0,bw,bh)
+         stampCtx.save();stampCtx.translate(dx-x0,dy-y0)
+         tipTransform(stampCtx,r,angle)
+         stampCtx.drawImage(tip||r.whiteTip,-w/2,-h/2,w,h)
+         stampCtx.restore()
+         maskData=stampCtx.getImageData(0,0,bw,bh).data
+       }
      }
 
      const rad=Math.max(.5,span*scale*.5),hard=clamp(b.hardness,0,.97),invSoft=1/Math.max(.03,1-hard)
@@ -6305,7 +6311,8 @@ function createPaintPad(){
        g.clearRect(0,0,g.canvas.width,g.canvas.height)
      }
      tip.index=0;tip.last=null;tip.distance=0;tip.totalLength=length
-     tip.order=null
+     tip.order=null;tip.ribbonPoint=null;tip.ribbonTile=null;tip.ribbonEnded=false
+     tip.ribbonImage=null
    }
    for(const q of points){
      r.speed=q.speed;r.tilt=q.tilt;r.azimuth=q.azimuth;r.twist=q.twist
@@ -6315,7 +6322,7 @@ function createPaintPad(){
  function continueSpray(r){
    if(r!==record||!r.last)return
    for(const tip of r.second?[r,r.second]:[r]){
-     if(!tip.b.continuous||!tip.last)continue
+     if(!tip.b.continuous||tip.b.ribbon||!tip.last)continue
      const {x,y,p}=tip.last
      dab(tip,x,y,p,tip.lineAngle||0)
      if(tip!==r&&tip.dirty){
@@ -6329,6 +6336,159 @@ function createPaintPad(){
  function tipVariation(r,fx){
    const values=r.b.jitter?.tip
    return varyInk(r.color,values.map((v,i)=>v*fx(['hue','saturation','value','subColor'][i])),r.random||Math.random)
+ }
+ // A ribbon advances by distance along its centreline. Two triangles share
+ // each pair of cross-sections. Half-open scanlines keep seams from receiving
+ // two coats, including at piece boundaries and on reflected rulers.
+ function ribbonTile(r,p,turn){
+   const tip=tipAt(r)
+   if(!tip)return null
+   const cache=r.ribbonTips??=new WeakMap()
+   if(!cache.has(tip)){
+     const g=tip.getContext('2d',{willReadFrequently:true})
+     cache.set(tip,g.getImageData(0,0,tip.width,tip.height).data)
+   }
+   const b=r.b,n=(r.rawTips||r.tips).length,fx=k=>influence(r,k,p)
+   const back=b.patternOrder===1&&n>1&&(r.index-1)%(2*n-2)>=n
+   const flip=k=>k===1||k===2&&(r.random||Math.random)()<.5||k===3&&back
+   const color=b.jitter?.tip&&!tip.colored&&!r.erase?tipVariation(r,fx):r.color
+   return {pixels:cache.get(tip),w:tip.width,h:tip.height,colored:!!tip.colored,
+     rgb:hexToRgb(color),flipX:flip(b.flipX),flipY:flip(b.flipY),turn,
+     aspect:turn%2?tip.width/tip.height:tip.height/tip.width,phase:0}
+ }
+ function ribbonSection(r,x,y,p,turn){
+   const b=r.b,fx=k=>influence(r,k,p)
+   const size=Math.max(b.minPixel?1:0,r.size*(r.force?p:fx('size')))*scale
+   const thickness=clamp(b.thickness*fx('thickness'),.01,10)
+   const across=!!b.vertical===!!(turn%2)
+   const texture=r.texAlpha?fx('texture'):1
+   r.textureResponse=texture
+   return {x:x*scale,y:y*scale,p,width:size*(across?thickness:1),
+     unit:Math.max(.2,size*(across?1:thickness)),texture,
+     flow:clamp(b.flow*fx('flow')*fx('opacity'))}
+ }
+ function ribbonLine(r,x,y,p){
+   const turn=((Math.round((r.b.rotation||0)/90)%4)+4)%4
+   const prev=r.ribbonPoint
+   const length=prev?Math.hypot(x*scale-prev.x,y*scale-prev.y):0
+   if(prev&&length<.001)return
+   r.distance=(r.distance||0)+length/scale
+   taperAt(r,r.distance)
+   const next=ribbonSection(r,x,y,p,turn)
+   r.last={x,y,p};r.ribbonPoint=next
+   if(!prev||r.ribbonEnded)return
+   const nx=(next.y-prev.y)/length,ny=(prev.x-next.x)/length
+   if(prev.nx==null||prev.nx*nx+prev.ny*ny<-.25){prev.nx=nx;prev.ny=ny}
+   next.nx=nx;next.ny=ny
+   const startWidth=prev.width/2,endWidth=next.width/2
+   const vertex=(t,side,phase)=>{
+     const a=(1-t)*startWidth*side,b=t*endWidth*side
+     return {x:prev.x+(next.x-prev.x)*t+a*prev.nx+b*nx,
+       y:prev.y+(next.y-prev.y)*t+a*prev.ny+b*ny,
+       u:(side+1)*.5,v:phase,flow:prev.flow+(next.flow-prev.flow)*t,
+       texture:prev.texture+(next.texture-prev.texture)*t}
+   }
+   // Integrate ds / brush size. A pressure change stretches the design
+   // continuously instead of resetting the tile at an input event.
+   const slope=(next.unit-prev.unit)/length,logRatio=Math.log(next.unit/prev.unit)
+   const advance=Math.abs(logRatio)<1e-5?length/prev.unit:logRatio/slope
+   let t=0,dist=0
+   for(let part=0;part<8192&&dist<advance-1e-8;part++){
+     const tile=r.ribbonTile??=ribbonTile(r,p,turn)
+     if(!tile){r.ribbonEnded=true;return}
+     const period=Math.max(tile.aspect,.35*advance/length)
+     const take=Math.min(advance-dist,(1-tile.phase)*period)
+     const end=Math.min(1,tile.phase+take/period)
+     dist+=take
+     const stop=clamp(Math.abs(logRatio)<1e-5?dist/advance:
+       Math.expm1(slope*dist)*prev.unit/(next.unit-prev.unit))
+     const quad=[vertex(t,-1,tile.phase),vertex(t,1,tile.phase),vertex(stop,1,end),vertex(stop,-1,end)]
+     if(r.mirrors){
+       for(let i=0;i<r.mirrors.length;i++){
+         const m=r.mirrors[i]
+         if(r.carries)r.carry=r.carries[i]
+         ribbonPiece(r,tile,quad.map(q=>({...q,x:m.a*q.x+m.c*q.y+m.e*scale,
+           y:m.b*q.x+m.d*q.y+m.f*scale})),length*(stop-t),p)
+       }
+     }else ribbonPiece(r,tile,quad,length*(stop-t),p)
+     tile.phase=end
+     if(end>=1-1e-8)r.ribbonTile=null
+     t=stop
+   }
+ }
+ function ribbonPiece(r,tile,points,length,p){
+   const b=r.b,g=r.output||ink,dest=r.mixImage||g.canvas
+   const xs=points.map(k=>k.x),ys=points.map(k=>k.y)
+   const x0=Math.max(0,Math.floor(Math.min(...xs))),x1=Math.min(dest.width,Math.ceil(Math.max(...xs)))
+   const y0=Math.max(0,Math.floor(Math.min(...ys))),y1=Math.min(dest.height,Math.ceil(Math.max(...ys)))
+   if(x1<=x0||y1<=y0)return
+   const bw=x1-x0,bh=y1-y0,src=tile.pixels,sw=tile.w,sh=tile.h
+   let pixels
+   if(r.mixImage){
+     if(!r.ribbonMask||r.ribbonMask.length<bw*bh*4)r.ribbonMask=new Uint8ClampedArray(bw*bh*4)
+     pixels=r.ribbonMask;pixels.fill(0,0,bw*bh*4)
+   }else{
+     r.ribbonImage??=g.createImageData(dest.width,dest.height)
+     pixels=r.ribbonImage.data
+   }
+   let hit=false
+   const paint=(x,y,u,v,flow,texture)=>{
+     let a=u,c=v
+     if(tile.turn===1){a=v;c=1-u}
+     else if(tile.turn===2){a=1-u;c=1-v}
+     else if(tile.turn===3){a=1-v;c=u}
+     const tx=clamp((tile.flipX?1-a:a)*sw-.5,0,sw-1)
+     const ty=clamp((tile.flipY?1-c:c)*sh-.5,0,sh-1)
+     const ix=Math.floor(tx),iy=Math.floor(ty),fx=tx-ix,fy=ty-iy
+     const i=(iy*sw+ix)*4,j=ix+1<sw?i+4:i,d=iy+1<sh?sw*4:0
+     const a0=src[i+3]*(1-fx)*(1-fy),a1=src[j+3]*fx*(1-fy)
+     const a2=src[i+d+3]*(1-fx)*fy,a3=src[j+d+3]*fx*fy
+     const total=a0+a1+a2+a3
+     if(total<.5)return
+     const alpha=(r.texAlpha&&(b.texturePerDab||r.mixImage))?
+       texturedDab(b.textureMode,total/255,flow,grainAt(r,x,y),clamp(b.textureDensity*texture)):total*flow/255
+     if(alpha<.5/255)return
+     hit=true
+     if(r.mixImage){pixels[((y-y0)*bw+x-x0)*4+3]=alpha*255;return}
+     const k=(y*dest.width+x)*4,under=pixels[k+3]/255
+     const out=b.darken?Math.max(under,alpha):alpha+under*(1-alpha)
+     for(let n=0;n<3;n++){
+       const color=tile.colored?(src[i+n]*a0+src[j+n]*a1+src[i+d+n]*a2+src[j+d+n]*a3)/total:tile.rgb[n]
+       pixels[k+n]=!under?color:b.darken?Math.min(pixels[k+n],color):
+         (color*alpha+pixels[k+n]*under*(1-alpha))/out
+     }
+     pixels[k+3]=out*255
+   }
+   const triangle=(a,b,c)=>{
+     if(b.y<a.y)[a,b]=[b,a]
+     if(c.y<b.y)[b,c]=[c,b]
+     if(b.y<a.y)[a,b]=[b,a]
+     const bottom=Math.min(y1,Math.ceil(c.y-.5))
+     for(let y=Math.max(y0,Math.ceil(a.y-.5));y<bottom;y++){
+       const center=y+.5
+       const s=center<b.y?a:b,t=center<b.y?b:c
+       const k=(center-a.y)/(c.y-a.y),q=(center-s.y)/(t.y-s.y)
+       const xA=a.x+(c.x-a.x)*k,xB=s.x+(t.x-s.x)*q
+       const left=Math.max(x0,Math.ceil(Math.min(xA,xB)-.5))
+       const right=Math.min(x1,Math.ceil(Math.max(xA,xB)-.5))
+       if(right<=left)continue
+       const u=a.u+(c.u-a.u)*k,v=a.v+(c.v-a.v)*k
+       const flow=a.flow+(c.flow-a.flow)*k,texture=a.texture+(c.texture-a.texture)*k
+       const du=s.u+(t.u-s.u)*q-u,dv=s.v+(t.v-s.v)*q-v
+       const df=s.flow+(t.flow-s.flow)*q-flow,dt=s.texture+(t.texture-s.texture)*q-texture
+       for(let x=left;x<right;x++){
+         const m=(x+.5-xA)/(xB-xA)
+         paint(x,y,u+du*m,v+dv*m,flow+df*m,texture+dt*m)
+       }
+     }
+   }
+   triangle(points[0],points[1],points[2]);triangle(points[0],points[2],points[3])
+   if(!hit)return
+   if(r.mixImage)dabMix(r,0,0,p,0,{x0,y0,x1,y1,mask:pixels,length:length/scale})
+   else{
+     r.dirty=bounds(r.dirty,x0,y0,x1,y1)
+     r.bounds=bounds(r.bounds,x0,y0,x1,y1)
+   }
  }
  function plot(r,x,y,p){
    if(r.trail){
@@ -6345,6 +6505,7 @@ function createPaintPad(){
        r.second.dirty=null
      }
    }
+   if(r.b.ribbon&&!r.drag&&!r.clone&&(r.rawTips||r.tips)?.length)return ribbonLine(r,x,y,p)
    const prev=r.last
    if(!prev){r.distance=0;taperAt(r,0);r.until=dab(r,x,y,p,0)}
    else{
@@ -6451,7 +6612,8 @@ function createPaintPad(){
      addFillSeed(r,pt)
      r.ref=referenceImage(tempRef,t==='autoSelect'?e.ctrlKey:e.shiftKey)
    }else if(pen){
-     r.tips=assets.tips.length?assets.tips.map(c=>tint(c,'#ffffff')):[solidTip(b,'#ffffff')]
+     Object.assign(r,prepareInk(b,assets,'#ffffff',ink,r.size,Math.random,false))
+     addSecondary(r,assets)
      r.last=null
      ink.clearRect(0,0,marks.width,marks.height)
    }else if(t==='selection'||t==='removeDust'){
@@ -6466,6 +6628,7 @@ function createPaintPad(){
  function areaSample(r,e,pt){
    const p=pt||sheetPoint(e.clientX-r.box.left,e.clientY-r.box.top)
    if(r.penMask){
+     if(e.timeStamp!=null)sampleDevice(r,e,p.x,p.y)
      const raw=r.pen?clamp(e.pressure??r.raw??1):1
      r.raw=raw;r.p=r.pen?clamp(response(r.curve,raw)):1
      plot(r,p.x,p.y,r.p)
@@ -6487,6 +6650,11 @@ function createPaintPad(){
      r.last=p
    }
  }
+ function regionMask(r){
+   // Area pens use the same prepared mask for the green/red overlay and
+   // for the committed selection. This includes ribbons and the second tip.
+   return materialSurface(r,0,0,marks.width,marks.height,mask).surface
+ }
  function previewRegion(r){
    if(r.tap){
      if(r.previewCount===r.seeds.length)return
@@ -6502,7 +6670,7 @@ function createPaintPad(){
      g.putImageData(p,0,0)
    }else if(r.penMask){
      const g=prepareGuide()
-     g.save();g.setTransform(1,0,0,1,0,0);g.drawImage(marks,0,0)
+     g.save();g.setTransform(1,0,0,1,0,0);g.drawImage(regionMask(r),0,0)
      g.globalCompositeOperation='source-in'
      g.fillStyle=r.mode===2?'#ff674788':'#27c88f88';g.fillRect(0,0,guide.width,guide.height);g.restore()
    }else regionOutline(r.points,r.fixed,r.mode===2)
@@ -6510,7 +6678,7 @@ function createPaintPad(){
  function applyRegion(r){
    const t=r.region
    if(r.tap)previewRegion(r)
-   let coverage=r.tap?r.cover:r.penMask?alphaOf(ink,areaAA):pathMask(r.points,areaAA)
+   let coverage=r.tap?r.cover:r.penMask?alphaOf(regionMask(r).getContext('2d'),areaAA):pathMask(r.points,areaAA)
    if(!coverage)return
    const exclude=r.erase&&t==='encloseFill'&&layers.length===1
    if(['shrinkSelect','encloseFill','fillPen'].includes(t)){

@@ -177,6 +177,72 @@ def check_taper_stamps(page):
     assert pixels(page, '#paintCanvas') == baseline
 
 
+def check_ribbons(page):
+    canvas = page.locator('#paintCanvas')
+    initial = pixels(page, '#paintCanvas')
+    # A 96px asymmetric mask was also used for a native CSP ribbon. The
+    # horizontal test measures the occupied span of its first four repeats.
+    for angle, thickness, vertical, mix, period in (
+            (0, 100, 0, 0, 104), (0, 50, 0, 0, 104), (0, 50, 1, 0, 52),
+            (90, 100, 0, 0, 104), (0, 100, 0, 1, 104), (0, 100, 0, -1, 104)):
+        page.evaluate("""async ([turn,thickness,vertical,mix])=>{
+            const recipe={base:'round',name:'丝带',tip:'custom',values:{
+                BrushSize:104,BrushFlow:100,BrushUseSpray:0,BrushRibbon:1,BrushRotation:turn,
+                BrushThickness:thickness,BrushVerticalThicknes:vertical,
+                BrushUseWaterColor2:+(mix===1),BrushMixAlpha:100,BrushMixColor:100,
+                BrushInterval:10,BrushAutoIntervalType:0,FlickerReduction:0},
+                curves:{BrushSizeEffector:{enabled:false}}}
+            const data=await api('workshop_preview',{recipe})
+            if(!data.brush.ribbon)throw Error('Ribbon was not activated')
+            if(mix===-1)data.brush.toolType='selectionPen'
+            const mask=document.createElement('canvas')
+            mask.width=mask.height=96
+            const g=mask.getContext('2d')
+            g.fillRect(15,10,17,78);g.fillRect(15,54,68,20)
+            await paintPad.workshopBrush(data,recipe.name,mask.toDataURL())
+        }""",[angle,thickness,vertical,mix])
+        box = canvas.bounding_box()
+        x, y = box['x']+90, box['y']+175
+        page.mouse.click(x,y)
+        assert pixels(page, '#paintCanvas') == initial
+        page.mouse.move(x,y)
+        page.mouse.down()
+        page.mouse.move(x+434,y,steps=23)
+        page.mouse.up()
+        if mix == -1:
+            page.locator('#paintEdges').wait_for(state='visible')
+            assert pixels(page, '#paintCanvas') == initial
+            page.locator('[data-act=paintUndo]').click()
+            page.locator('#paintEdges').wait_for(state='hidden')
+            continue
+        spans = canvas.evaluate("""(c,turn)=>{
+            const {width,height}=c.getBoundingClientRect(),g=c.getContext('2d')
+            const {data}=g.getImageData(0,0,c.width,c.height)
+            const runs=[]
+            let lo=Infinity,hi=-Infinity,started=false
+            for(let x=-5;x<451;x++){
+                let hit=false
+                for(let y=-57;y<=57;y++){
+                    const k=Math.floor((175+y)*c.height/height)*c.width+Math.floor((90+x)*c.width/width)
+                    if(data[k*4+3]>128){hit=true;lo=Math.min(lo,y);hi=Math.max(hi,y)}
+                }
+                if(hit&&!started)runs.push([x])
+                if(!hit&&started)runs.at(-1).push(x)
+                started=hit
+            }
+            return {runs,lo,hi}
+        }""",angle)
+        starts = spans['runs']
+        assert len(starts)>=4 and starts[-1][1]<=435, spans
+        for i, (left,right) in enumerate(starts[:4]):
+            a,b = (15,83) if angle==90 else (10,88)
+            assert abs(left-period*(i+a/96))<=2 and abs(right-period*(i+b/96))<=2, spans
+        extent = 78 if angle else (68 if vertical else 68*thickness/100)
+        assert abs(spans['hi']-spans['lo']+1-extent*104/96)<3, spans
+        page.locator('[data-act=paintUndo]').click()
+        assert pixels(page, '#paintCanvas') == initial
+
+
 def check_paper_and_watercolor(page):
     canvas = page.locator('#paintCanvas')
     baseline = pixels(page, '#paintCanvas')
@@ -269,6 +335,7 @@ def run(page, folder, url, local):
             check_crossed_tips(page)
             check_taper_stamps(page)
             check_paper_and_watercolor(page)
+            check_ribbons(page)
             expect(page.locator('#ws-BrushSize')).to_have_value('19')
             click('initial')
             expect(page.locator('#ws-BrushSize')).to_have_value('52')
