@@ -125,6 +125,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
   wsColor:'M14 4a9 9 0 1 0 0 16c2-1-2-4 1-5s6 1 6-3a8 8 0 0 0-7-8ZM7 11h.5m2-4h.5m4 0h.5m2.8 3h.5M8 15h.5',
   wsDual:'M14 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm8 4a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z',
   wsHybrid:'M5 3c0 7 14 11 14 18M19 3c0 7-14 11-14 18M6 5h12M6 19h12M9 9h6m-6 6h6',
+  wsCompare:'M3 4h18v16H3zM12 4v16M3 12h18M6 9l3-2m6 2 3-2M6 17l3-2m6 2 3-2',
   wsShuffle:'M3 6h3c5 0 7 12 12 12h3m-4-4 4 4-4 4M3 18h3c2 0 3-2 4-4m4-5c1-2 2-3 4-3h3m-4-4 4 4-4 4',
   wsA:'M6 18 12 5l6 13M8 14h8',wsB:'M7 5h6a3.5 3.5 0 1 1 0 7H7m0-7v14h7a3.5 3.5 0 1 0 0-7h-1',
   wsImport:'M3 12v8h18v-8M12 3v12m-5-5 5 5 5-5',
@@ -148,6 +149,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  let active=false,loading=false,waiting=0,serial=0,recipe,info,side='hybrid',tab='shape',pressureKey='BrushSizeEffector',dynamicSource='pressure'
  let projects=[],options=[],filter='',dirty=false,currentVersion='',tipData='',original='',tipMode='alpha'
  let sampleBook=null,abrKey=null
+ let generation=0,comparisons=[]
  let pendingImport='base',undo=[],redo=[],prepared=false,pendingFrame=0,stroke=null,brushDiameter=30,eraseTip=false
  let drag=null,sel=0,oldFocus='',feedback='',feedbackKind='',latch=0
  const selectedTip={tipOrder:0,dualTipOrder:0}
@@ -184,7 +186,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      </div></div>
      <div id="wsHybrid">
       <div class="wsModes tools">${tool('sliders','按组继承参数','groups')}${tool('wsStamp','顺序合并两支笔刷的图像笔尖','tips')}${tool('wsDual','把 B 用作双重笔刷的第二笔尖','dual')}
-       <span class="grow"></span>${tool('wsShuffle','随机组合未锁定的参数组','shuffle')}${tool('restore','还原 A 的参数','restore')}
+       <span class="grow"></span>${tool('wsCompare','比较杂交笔触，选择后应用','compare')}${tool('wsShuffle','随机组合未锁定的参数组','shuffle')}${tool('restore','还原 A 的参数','restore')}
       </div>
       <div id="wsGenes"></div>
      </div>
@@ -226,6 +228,12 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
       ${tool('contour','连续笔触预设','pen')}${tool('wsStamp','间隔印章预设','stamp')}${tool('nodePath','方向跟随预设','follow')}${tool('spray','喷散预设','scatter')}
      </div>
     </div>
+    <div id="wsCompare" class="wsPane" role="dialog" aria-label="比较杂交笔触" popover="auto">
+     <div class="wsSectionTitle"><b>杂交试样</b><span class="grow"></span>
+       ${tool('wsShuffle','重新生成试样','compareAgain')}${tool('x','关闭试样','dismissCompare')}
+     </div>
+     <div id="wsVariants"></div>
+    </div>
     <div id="wsGroup" class="wsPane" role="dialog" aria-label="导出 CSP 工具组" popover="auto">
      <div class="wsSectionTitle"><b>工具组</b><output id="wsGroupCount"></output>
       <span class="grow"></span>${tool('x','关闭工具组','dismissGroup')}
@@ -238,7 +246,10 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
     </div>
     <input type="file" accept=".sut,.sutg,.abr" id="wsInput" hidden>
     <input type="file" accept="image/png,image/jpeg,image/webp,.abr" id="wsBitmap" hidden>`)
-   const blocks=['wsBar','wsOrigins','wsSettings','wsSample','wsGroup']
+   const blocks=['wsBar','wsOrigins','wsSettings','wsSample','wsGroup','wsCompare']
+   $('wsCompare').addEventListener('toggle',e=>{
+     if(e.newState==='closed'){generation++;comparisons=[];$('wsVariants').replaceChildren()}
+   })
    for(const id of blocks){
      $(id).addEventListener('click',e=>{
        const el=e.target.closest('[data-act^="ws-"]')
@@ -335,7 +346,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    on(control('hybrid'),side==='hybrid')
    on(control('tip'),side==='tip')
    for(const id of ['groups','tips','dual'])on(control(id),recipe.combine===id)
-   for(const id of ['tips','dual','shuffle','swap'])control(id).disabled=!recipe.partner
+   for(const id of ['tips','dual','shuffle','compare','swap'])control(id).disabled=!recipe.partner
    for(const id of ['png','useTip'])control(id).disabled=!tipData
    on(control('round'),recipe.tip==='round')
    on(control('useTip'),custom)
@@ -987,7 +998,69 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      recipe.rotationMode=128
    }
  }
+ async function compareVariants(){
+   if(!recipe.partner||loading)return
+   const base=dup(recipe),signature=JSON.stringify(base),png=tipData
+   const popup=$('wsCompare'),list=$('wsVariants')
+   const {variants}=await api('workshop_variations',{recipe:base})
+   if(!active||JSON.stringify(recipe)!==signature)return
+   const round=++generation
+   comparisons=[]
+   list.replaceChildren()
+   const frag=document.createDocumentFragment()
+   for(const [i,choice] of variants.entries()){
+     const data={...base,groups:choice.groups}
+     const label=choice.changed.map(k=>groups.find(g=>g[0]===k)[1]+' · '+(data.groups.includes(k)?'B':'A')).join('，')
+     const row=document.createElement('div')
+     row.className='wsVariant'
+     row.innerHTML=`<div class="wsVariantHead"><b>${String(i+1).padStart(2,'0')}</b><span>${esc(label)}</span></div>
+       <button type="button" aria-label="应用组合 ${i+1} · ${esc(label)}" data-act="ws-pick-${i}" data-tip="${esc(label)}" disabled>
+        <canvas aria-hidden="true"></canvas>${icon('check')}
+       </button>`
+     frag.append(row)
+     comparisons.push({row,data,signature,png})
+   }
+   list.append(frag)
+   if(!popup.matches(':popover-open'))popup.showPopover()
+   if(variants.length%2){
+     const ref=document.createElement('div')
+     ref.className='wsVariant'
+     ref.innerHTML='<div class="wsVariantHead"><span>当前配方</span></div><canvas id="wsBaseline" aria-label="当前配方的笔触"></canvas>'
+     list.prepend(ref);pad.workshopStrip($('wsBaseline'))
+   }
+   list.setAttribute('aria-busy','true')
+   try{
+     for(const option of comparisons){
+       if(round!==generation||!popup.matches(':popover-open'))return
+       const result=await api('workshop_preview',{recipe:option.data})
+       if(round!==generation||!popup.matches(':popover-open'))return
+       await pad.workshopChoice(option.row.querySelector('canvas'),result,png)
+       option.row.querySelector('button').disabled=false
+     }
+     if(round===generation&&popup.matches(':popover-open'))list.querySelector('button')?.focus({preventScroll:true})
+   }catch(e){if(round===generation)popup.hidePopover();throw e}
+   finally{if(round===generation)list.removeAttribute('aria-busy')}
+ }
+ function pickVariant(index){
+   const choice=comparisons[index]
+   if(!choice)return
+   $('wsCompare').hidePopover()
+   if(JSON.stringify(recipe)!==choice.signature||tipData!==choice.png)throw Error('配方已变化，请重新生成组合')
+   remember()
+   recipe.groups=choice.data.groups
+   refresh()
+   control('compare')?.focus({preventScroll:true})
+ }
  async function act(id){
+   if(id==='compare'||id==='compareAgain')return compareVariants()
+   if(id==='dismissCompare')return $('wsCompare').hidePopover()
+   if(id.startsWith('pick-'))return pickVariant(Number(id.slice(5)))
+   if(id==='shuffle'){
+     const stamp=JSON.stringify(recipe)
+     const {variants}=await api('workshop_variations',{recipe})
+     if(stamp!==JSON.stringify(recipe)||!active)return
+     remember();recipe.groups=variants[0].groups;refresh();return
+   }
    if(id.startsWith('asset-'))return stepTip(orderKey(),Number(id.slice(6)))
    if(id.startsWith('seq-'))return editSequence(id.slice(4))
    if(id==='editTip')id='tip'
@@ -1058,13 +1131,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      if(id!=='groups')recipe.groups=recipe.groups.filter(k=>k!=='tip'&&k!=='dual')
      if(id==='dual'){delete recipe.values.UseDualBrush;tab='dual'}
      if(id==='tips')tab='stroke'
-   }else if(id==='shuffle'){
-     const unlocked=groups.map(([k])=>k).filter(k=>!recipe.locks.includes(k)&&
-       (recipe.combine==='groups'||!['tip','dual'].includes(k)))
-     const before=recipe.groups.slice().sort().join()
-     for(const k of unlocked)chooseGene(k,Math.random()<.5)
-     if(unlocked.length&&recipe.groups.slice().sort().join()===before)
-       chooseGene(unlocked[0],!recipe.groups.includes(unlocked[0]))
+
    }else if(id==='restore'){
      Object.assign(recipe,{groups:[],combine:'groups',values:{},curves:{},inputs:{},initial:false,noTexture:false,tip:'source'})
      delete recipe.rotationMode;delete recipe.registered;delete recipe.dualRotationMode;delete recipe.taper
@@ -1094,7 +1161,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(!active)return false
    const ctrl=e.ctrlKey||e.metaKey,k=e.key.toLowerCase()
    const inside=e.target.closest('.wsPane')
-   if($('wsGroup').matches(':popover-open'))return true
+   if($('wsCompare').matches(':popover-open')||$('wsGroup').matches(':popover-open'))return true
    if(ctrl&&k==='s'){e.preventDefault();if(!e.repeat)act('save').catch(error);return true}
    if(k==='escape'&&panel.dataset.drawer){e.preventDefault();panel.dataset.drawer='';actions();return true}
    if(!inside)return false
@@ -1108,6 +1175,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  function close(){
    if(!active||loading)return
    if($('wsGroup').matches(':popover-open'))$('wsGroup').hidePopover()
+   if($('wsCompare').matches(':popover-open'))$('wsCompare').hidePopover()
    active=false;++serial;clearTimeout(waiting);panel.dataset.drawer=''
    pad.leaveWorkshop()
  }

@@ -351,6 +351,24 @@ class RecipeStore(unittest.TestCase):
         self.two = self.work.import_sut(fixture('b', BrushSize=38))['id']
         self.r = dict(base=self.one, partner=self.two, name='新笔刷', combine='dual')
 
+    def test_variants_respect_locks_manual_edits_and_custom_tip(self):
+        original = dict(self.r, combine='groups', groups=['size'], locks=['size'])
+        before = copy.deepcopy(original)
+        possible = self.work.variations(original)['variants']
+        self.assertEqual(possible, [dict(groups=['size', 'tip'], changed=['tip'])])
+        self.assertEqual(original, before)
+        with self.assertRaisesRegex(ValueError, '锁定'):
+            self.work.variations(dict(original, locks=['tip', 'size']))
+        with self.assertRaises(ValueError):
+            self.work.variations(dict(original, tip='custom'))
+        with self.assertRaises(ValueError):
+            self.work.variations(dict(original, locks=[], tipOrder=[0], values=dict(BrushSize=8)))
+        mixed = self.work.variations(dict(original, locks=[]))['variants']
+        self.assertEqual(len(mixed), 3)
+        self.assertEqual(len({tuple(x['groups']) for x in mixed}), 3)
+        for x in mixed:
+            self.assertNotEqual(x['groups'], original['groups'])
+
     def test_order_repeat_remove_and_reopen_references_without_duplicating_materials(self):
         r = dict(self.r, combine='tips', tipOrder=[1, 0, 1])
         record = self.work.save(r, None)

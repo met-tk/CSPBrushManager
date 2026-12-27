@@ -293,6 +293,46 @@ class Workshop:
                     owners[key] = source
         return owners
 
+    def variations(self, recipe):
+        """Mix only unlocked, effective differences. The active recipe, both
+        sources and custom or hand-ordered tips stay untouched until selection.
+        """
+        a, b, original = self._recipe(recipe)
+        if not b:
+            raise ValueError('请先选择来源 B')
+        selected = set(recipe.get('groups', []))
+        fixed = set(recipe.get('locks', []))
+        if recipe.get('combine', 'groups') != 'groups':
+            fixed.update(('tip', 'dual'))
+        if recipe.get('tip', 'source') != 'source' or recipe.get('tipOrder') or recipe.get('registered'):
+            fixed.add('tip')
+        if recipe.get('dualTipOrder'):
+            fixed.add('dual')
+        if recipe.get('taper'):
+            fixed.add('correction')
+
+        def swap(keys):
+            return dict(recipe, groups=sorted(selected.symmetric_difference(keys)))
+
+        # Test one group at a time after applying manual overrides. This also
+        # excludes a group whose only differing setting has been edited by hand.
+        choices = []
+        for name in sorted(model.NAMES - fixed):
+            candidate = model.compose(a, b, swap([name]))
+            if any(original.get(k) != candidate.get(k) for k, group in model.GROUPS.items() if group == name):
+                choices.append(name)
+        if not choices:
+            raise ValueError('可变参数都相同或已锁定，请换一支来源或解锁参数组')
+        rng = secrets.SystemRandom()
+        indexes = range(1, 1 << len(choices))
+        variants = []
+        for mask in rng.sample(indexes, min(len(indexes), 4)):
+            keys = [name for i, name in enumerate(choices) if mask & (1 << i)]
+            variant = swap(keys)
+            self._recipe(variant)
+            variants.append(dict(groups=variant['groups'], changed=keys))
+        return dict(variants=variants)
+
     def preview(self, recipe):
         a, b, v = self._recipe(recipe)
         registered = self.source(recipe['registered']) if recipe.get('registered') else None
@@ -502,6 +542,8 @@ class Workshop:
             return dict(projects=self.projects())
         if cmd == 'workshop_sample':
             return self.sample(body.get('key'), body.get('index'))
+        if cmd == 'workshop_variations':
+            return self.variations(recipe)
         if cmd == 'workshop_preview':
             return self.preview(recipe)
         if cmd == 'workshop_save':

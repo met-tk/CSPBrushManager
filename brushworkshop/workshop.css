@@ -69,6 +69,24 @@
 .wsMember:has(:disabled){opacity:.55;cursor:default}
 .wsMember span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wsMember small{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+#wsCompare{
+ position:fixed;inset:0;margin:auto;width:min(748px,calc(100vw - 38px));height:fit-content;
+ max-height:calc(100dvh - 48px);padding:0 14px 14px;background:#2d2e32;color:var(--ink);
+ border:1px solid #5c6068;border-radius:6px;box-shadow:0 12px 50px #0d0e1377;overflow:auto
+}
+#wsCompare::backdrop{background:#1012175c}
+#wsVariants{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:13px 16px}
+.wsVariant{min-width:0}
+.wsVariantHead{display:flex;align-items:baseline;gap:9px;margin:0 0 6px;font-size:12px}
+.wsVariantHead b{font:600 11px var(--mono);color:var(--blue)}
+.wsVariantHead span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
+#paintPanel #wsVariants button{position:relative;display:block;width:100%;height:107px;padding:0;
+ background:#f0efeb;color:#304460;border-radius:2px;overflow:hidden}
+#paintPanel #wsVariants button:is(:focus-visible,:hover){outline:3px solid var(--blue);outline-offset:1px}
+#paintPanel #wsVariants button svg{position:absolute;top:5px;right:5px;opacity:0}
+#paintPanel #wsVariants button:is(:focus-visible,:hover) svg{opacity:1}
+#wsVariants canvas{display:block;width:100%;height:100%;pointer-events:none}
+#wsVariants #wsBaseline{height:107px;background:#f0efeb;border-radius:2px}
 .wsSide{background:var(--panel);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 #wsOrigins{grid-area:2/1/-1/2;border-right:1px solid var(--line);padding:0 5px 16px 12px}
 #wsSettings{grid-area:2/3/-1/4;border-left:1px solid var(--line);padding:0 7px 16px 13px}

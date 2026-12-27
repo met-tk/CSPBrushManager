@@ -7473,24 +7473,30 @@ function createPaintPad(){
    mixOverride=null;applied=key();sizes(b.size);display()
    return true
  }
- function workshopStrip(dest){
+ async function workshopChoice(dest,data,png){
+   const b={...basic,...data.brush}
+   const urls=data.assets.map(slot=>slot.map(src=>src==='custom'?png:src))
+   const images=await loadAssets(b,urls)
+   if(studio&&dest.isConnected)workshopStrip(dest,b,images)
+ }
+ function workshopStrip(dest,b=brush,images=assets){
    if(!studio||loading)return
    const w=Math.max(1,Math.round(dest.clientWidth*scale)),h=Math.max(1,Math.round(dest.clientHeight*scale))
    if(w<5||h<5)return
    dest.width=w;dest.height=h
    const g=dest.getContext('2d',{willReadFrequently:true})
    const layer=make(w,h),output=layer.getContext('2d',{willReadFrequently:true})
-   const b=brush,size=clamp(b.size,1,Math.min(76,h*.55/scale))
+   const size=clamp(b.size,1,Math.min(76,h*.55/scale))
    let seed=98317
    const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
    let r
    if(b.mix){
      const under=make(w,h),underCtx=under.getContext('2d',{willReadFrequently:true})
      underCtx.fillStyle='#9caeb9';underCtx.fillRect(w*.46,0,w*.08,h)
-     r=prepareMix(b,assets,fgColor,size,underCtx.getImageData(0,0,w,h),true,random)
+     r=prepareMix(b,images,fgColor,size,underCtx.getImageData(0,0,w,h),true,random)
      r.background=under;r.output=output;r.random=random
-   }else r=prepareInk(b,assets,fgColor,output,size,random)
-   addSecondary(r,assets,true)
+   }else r=prepareInk(b,images,fgColor,output,size,random)
+   addSecondary(r,images,true)
    const count=Math.max(32,Math.round(w/(4*scale))),margin=Math.max(8,Math.min(w*.15,size*scale*.62+8))
    const points=[]
    let distance=0
@@ -7529,7 +7535,7 @@ function createPaintPad(){
    return crop
  }
  return {trigger,selection,reselect,action,shortcut,enterWorkshop,leaveWorkshop,
-   workshopBrush,workshopCapture,workshopStrip}
+   workshopBrush,workshopCapture,workshopStrip,workshopChoice}
 }
 const paintPad=createPaintPad()
 document.querySelectorAll('[data-i]').forEach(el=>el.innerHTML=icon(el.dataset.i))
