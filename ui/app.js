@@ -5691,7 +5691,7 @@ function createPaintPad(){
      if(a+b>0)for(let c=0;c<3;c++)out.data[dst+c]=(a*out.data[dst+c]+b*pixels[src+c])/(a+b)
      out.data[dst+3]=a+b
    }
-   ctx.putImageData(out,0,0)
+   ctx.putImageData(out,x,y)
  }
  function prepareMix(b,a,color,size,image,native=true){
    const mix={amount:native?b.mixAmount:.62,density:native?b.mixDensity:.8,
