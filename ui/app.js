@@ -4213,6 +4213,7 @@ function createPaintPad(){
  function sampleDevice(r,e,x,y){
    if(e.release)return
    // A missing tilt channel (notably a mouse) must not suppress the stroke.
+   if(r.pen&&e.twist!=null)r.twist=e.twist*Math.PI/180
    if(r.pen&&(e.tiltX||e.tiltY||r.tilt!=null)){
      const ax=Math.tan((e.tiltX||0)*Math.PI/180),ay=Math.tan((e.tiltY||0)*Math.PI/180)
      r.tilt=clamp(Math.atan(Math.hypot(ax,ay))*2/Math.PI)
@@ -4229,6 +4230,8 @@ function createPaintPad(){
  function influence(r,name,p){
    const extra=r.b.dynamics?.[name]
    let value=response(r.b.pressure?.[name],p)
+   const floor=r.b.taper?.floors[name]
+   if(floor!=null&&r.edge!=null)value*=r.b.taper.mode===2?Math.max(floor,r.edge):floor+(1-floor)*r.edge
    if(!extra)return value
    if(extra.tilt&&r.tilt!=null){
      const {points,amount}=extra.tilt
@@ -5817,7 +5820,9 @@ function createPaintPad(){
    const reverse=b.patternOrder===1&&n>1&&(r.index-1)%(2*n-2)>=n
    const flip=k=>k===1||k===2&&(r.random||Math.random)()<.5||k===3&&reverse?-1:1
    const rotation=b.rotation+(b.rotationRandom||0)*((r.random||Math.random)()*2-1)
-   g.rotate(rotation*Math.PI/180+(b.followDirection?angle:0))
+   const orient=b.spray&&b.towardCenter?(r.sprayAngle??0)+Math.PI:
+     b.stylusDirection&&r.azimuth!=null?r.azimuth:b.stylusRotation&&r.twist!=null?r.twist:b.followDirection?angle:0
+   g.rotate(rotation*Math.PI/180+orient)
    if(b.flipX||b.flipY)g.scale(flip(b.flipX),flip(b.flipY))
    g.imageSmoothingEnabled=!b.pixel
  }
@@ -5866,7 +5871,7 @@ function createPaintPad(){
    const texStrength=tex?clamp(b.textureDensity*fx('texture'),0,1):0
 
    for(let i=0;i<amount;i++){
-     const [fgR,fgG,fgB]=b.jitter?.tip?hexToRgb(varyInk(r.color,b.jitter.tip,r.random||Math.random)):r.fgRgb
+     const [fgR,fgG,fgB]=b.jitter?.tip?hexToRgb(tipVariation(r,fx)):r.fgRgb
      const tip=r.rawTips?tipAt(r):null
      if(r.rawTips&&!tip)break
      let w=span*scale,h=span*scale
@@ -5879,7 +5884,7 @@ function createPaintPad(){
      let dx=x*scale,dy=y*scale
      if(b.spray){
        const az=(r.random||Math.random)()*Math.PI*2,dist=scatter(b,width,r.random)
-       dx+=Math.cos(az)*dist;dy+=Math.sin(az)*dist
+       r.sprayAngle=az;dx+=Math.cos(az)*dist;dy+=Math.sin(az)*dist
      }
      const radius=Math.ceil(Math.hypot(w,h)*.5)+2
      const x0=Math.max(0,Math.floor(dx-radius)),y0=Math.max(0,Math.floor(dy-radius))
@@ -6080,7 +6085,7 @@ function createPaintPad(){
      let dx=x*scale,dy=y*scale
      if(b.spray){
        const azimuth=(r.random||Math.random)()*Math.PI*2,dist=scatter(b,width,r.random)
-       dx+=Math.cos(azimuth)*dist;dy+=Math.sin(azimuth)*dist
+       r.sprayAngle=azimuth;dx+=Math.cos(azimuth)*dist;dy+=Math.sin(azimuth)*dist
      }
      if(b.pixel){dx=Math.round(dx);dy=Math.round(dy);w=Math.max(1,Math.round(w));h=Math.max(1,Math.round(h))}
      const radius=Math.ceil(Math.hypot(w,h)*.5)+2
@@ -6091,7 +6096,7 @@ function createPaintPad(){
      tipTransform(output,r,angle)
      if(r.flip)output.scale(1,-1)
      output.globalAlpha=alpha
-     const mark=b.jitter?.tip&&!tip.colored&&!r.erase?tint(tip,varyInk(r.color,b.jitter.tip,r.random||Math.random),
+     const mark=b.jitter?.tip&&!tip.colored&&!r.erase?tint(tip,tipVariation(r,fx),
        r.tintBuffer??=make(tip.width,tip.height)):tip
      output.drawImage(mark,-w/2,-h/2,w,h);output.restore()
      r.dirty=bounds(r.dirty,x0,y0,x1,y1)
@@ -6125,15 +6130,105 @@ function createPaintPad(){
      r.last={x,y,p}
    }else{
      if(r.last&&r.b.stabilization&&!e.release){
-       const gain=1/(1+Math.max(0,r.b.stabilization-2)*.022)
+       const velocity=Math.min(1,(r.speed||0)/1600)
+       const speed=r.b.stabilizeBySpeed?(r.b.stabilizeMode?1-.7*velocity:1+.65*(1-velocity)):1
+       const gain=1/(1+Math.max(0,r.b.stabilization-2)*.022*speed)
        plot(r,r.last.x+(x-r.last.x)*gain,r.last.y+(y-r.last.y)*gain,p)
      }else plot(r,x,y,p)
    }
  }
+ // Measured from isolated CSP stamps at 5% minimum. The pen-up pass
+ // knows the complete path, so percentages and the end distance are exact.
+ function taperAt(r,distance){
+   const t=r.b.taper
+   if(!t)return
+   const length=r.totalLength
+   if(length==null||length<.1){r.edge=1;return}
+   if(t.mode===2){r.edge=t.end?clamp(1-distance/t.end):1;return}
+   const scaleBy=t.mode===1?length:1
+   const start=t.start?distance/(t.start*scaleBy):1
+   const end=t.end?(length-distance)/(t.end*scaleBy):1
+   r.edge=Math.sin(Math.PI*.5*clamp(Math.min(start,end)))
+ }
+ function beginReplay(r){
+   if(r.drag||r.warp||r.clone||r.b.continuous||r.second?.b.continuous||!(r.b.taper||r.second?.b.taper||r.b.correction))return
+   r.trail=[]
+   const first=(Math.random()*4294967296)>>>0
+   let seed=first
+   r.rewind=()=>{seed=first}
+   r.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+   if(r.second)r.second.random=r.random
+ }
+ function correctedTrail(points,c){
+   if(!c?.amount||points.length<3)return points
+   const span=clamp(Math.round(c.amount*.13),1,13),power=c.amount/100
+   return points.map((pt,i)=>{
+     if(!i||i===points.length-1)return pt
+     const radius=Math.min(i,span,points.length-1-i)
+     let x=0,y=0,total=0
+     for(let j=-radius;j<=radius;j++){
+       const w=c.bezier?radius+1-Math.abs(j):1
+       x+=points[i+j].x*w;y+=points[i+j].y*w;total+=w
+     }
+     const amount=clamp(power*(c.bySpeed?1+Math.min(1,(pt.speed||0)/1300):1)*(c.byScale?1/Math.sqrt(view.zoom):1))
+     return {...pt,x:pt.x+(x/total-pt.x)*amount,y:pt.y+(y/total-pt.y)*amount}
+   })
+ }
+ function replayStroke(r,background){
+   if(!r.trail||r.trail.length<2)return
+   const points=correctedTrail(r.trail,r.b.correction)
+   r.trail=null
+   let length=0
+   for(let i=1;i<points.length;i++)length+=Math.hypot(points[i].x-points[i-1].x,points[i].y-points[i-1].y)
+   if(length<.1)return
+   // The union with the original bounds removes any discarded wet preview.
+   if(r.bounds)r.dirty=r.bounds.slice()
+   r.rewind()
+   for(const tip of r.second?[r,r.second]:[r]){
+     if(tip.mixImage){
+       const {width,height}=tip.mixImage
+       tip.mixImage=background.getContext('2d').getImageData(0,0,width,height)
+       tip.mixError=null;tip.coverage?.fill(0)
+       tip.carry={init:false,r:0,g:0,b:0,a:0}
+       if(tip.carries)tip.carries=tip.carries.map(()=>({...tip.carry}))
+     }else{
+       const g=tip.output||ink
+       g.clearRect(0,0,g.canvas.width,g.canvas.height)
+     }
+     tip.index=0;tip.last=null;tip.distance=0;tip.totalLength=length
+     tip.order=null
+   }
+   for(const q of points){
+     r.speed=q.speed;r.tilt=q.tilt;r.azimuth=q.azimuth;r.twist=q.twist
+     plot(r,q.x,q.y,q.p)
+   }
+ }
+ function continueSpray(r){
+   if(r!==record||!r.last)return
+   for(const tip of r.second?[r,r.second]:[r]){
+     if(!tip.b.continuous||!tip.last)continue
+     const {x,y,p}=tip.last
+     dab(tip,x,y,p,tip.lineAngle||0)
+     if(tip!==r&&tip.dirty){
+       r.dirty=bounds(r.dirty,...tip.dirty)
+       r.bounds=bounds(r.bounds,...tip.dirty);tip.dirty=null
+     }
+   }
+   if(r.dirty&&!frame)frame=requestAnimationFrame(present)
+   r.timer=setTimeout(()=>continueSpray(r),36)
+ }
+ function tipVariation(r,fx){
+   const values=r.b.jitter?.tip
+   return varyInk(r.color,values.map((v,i)=>v*fx(['hue','saturation','value','subColor'][i])),r.random||Math.random)
+ }
  function plot(r,x,y,p){
+   if(r.trail){
+     if(r.trail.length<65536)r.trail.push({x,y,p,speed:r.speed,tilt:r.tilt,azimuth:r.azimuth,twist:r.twist})
+     else r.trail=null
+   }
    r.p=p
    if(r.second){
-     r.second.tilt=r.tilt;r.second.speed=r.speed;r.second.azimuth=r.azimuth
+     r.second.tilt=r.tilt;r.second.speed=r.speed;r.second.azimuth=r.azimuth;r.second.twist=r.twist
      plot(r.second,x,y,p)
      if(r.second.dirty){
        r.dirty=bounds(r.dirty,...r.second.dirty)
@@ -6142,17 +6237,20 @@ function createPaintPad(){
      }
    }
    const prev=r.last
-   if(!prev)r.until=dab(r,x,y,p,0)
+   if(!prev){r.distance=0;taperAt(r,0);r.until=dab(r,x,y,p,0)}
    else{
      const dx=x-prev.x,dy=y-prev.y,len=Math.hypot(dx,dy),angle=Math.atan2(dy,dx)
      // Resample by distance, including across batches of coalesced pen input.
      // Keep the fractional gap instead of adding a new dot for every event.
      if(len>0){
+       r.lineAngle=angle
        for(let step=0;r.until<=len&&step<8192;step++){
+         taperAt(r,r.distance+r.until)
          const t=r.until/len
          r.until+=dab(r,prev.x+dx*t,prev.y+dy*t,prev.p+(p-prev.p)*t,angle)
        }
        r.until=Math.max(0,r.until-len)
+       r.distance+=len
      }else if(Math.abs(prev.p-p)>.001)dab(r,x,y,p,angle)
    }
    r.last={x,y,p}
@@ -6742,6 +6840,13 @@ function createPaintPad(){
      if(record.mirrors&&record.carry)record.carries=record.mirrors.map(()=>({...record.carry}))
    }
    if(!toolErase)addSecondary(record,assets)
+   if(!toolErase&&!record.drag&&!record.warp&&!record.clone){
+     beginReplay(record)
+     if(b.continuous||record.second?.b.continuous){
+       const live=record
+       live.timer=setTimeout(()=>continueSpray(live),45)
+     }
+   }
    sample(record,e);feedback(record.p);present();positionCursor(e);display()
  }
  function positionCursor(e){
@@ -6910,6 +7015,7 @@ function createPaintPad(){
        if(e.clientX||e.clientY)sample(r,{clientX:e.clientX,clientY:e.clientY,pressure:r.raw,release:true,altKey:e.altKey})
      }
    }
+   if(r.trail)replayStroke(r,sheet)
    present();record=null
    if(canvas.hasPointerCapture(r.id))canvas.releasePointerCapture(r.id)
    if(r.drag&&!r.confirmed&&r.bounds&&(r.b.toolType==='curve'||r.b.geometry?.rotateAfter||r.gradient?.shape===2)){
@@ -7386,9 +7492,17 @@ function createPaintPad(){
    }else r=prepareInk(b,assets,fgColor,output,size,random)
    addSecondary(r,assets,true)
    const count=Math.max(32,Math.round(w/(4*scale))),margin=Math.max(8,Math.min(w*.15,size*scale*.62+8))
+   const points=[]
+   let distance=0
    for(let i=0;i<=count;i++){
      const t=i/count,x=margin+(w-margin*2)*t,y=h*(.5-.18*Math.sin((t*2-.12)*Math.PI))
      const p=Math.max(.015,Math.sin(t*Math.PI)**.85)
+     if(i)distance+=Math.hypot(x-points[i-1].x,y-points[i-1].y)
+     points.push({x,y,t,p})
+   }
+   r.totalLength=distance/scale
+   if(r.second)r.second.totalLength=r.totalLength
+   for(const {x,y,t,p} of points){
      r.tilt=.15+.45*t;r.speed=50+450*t
      plot(r,x/scale,y/scale,calibrated?response(profile.points,p):p)
    }

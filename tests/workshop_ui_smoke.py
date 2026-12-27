@@ -144,6 +144,36 @@ def check_crossed_tips(page):
             assert pixels(page, '#paintCanvas') == previous
 
 
+def check_taper_stamps(page):
+    canvas = page.locator('#paintCanvas')
+    baseline = pixels(page, '#paintCanvas')
+    page.evaluate("""async ()=>{
+        const recipe={base:'round',name:'起收笔',values:{
+            BrushSize:32,BrushFlow:92,BrushAutoIntervalType:0,BrushInterval:118,
+            BrushInOutType:1,BrushUseIn:1,BrushUseOut:1,BrushInRatio:45,BrushOutRatio:45,
+            BrushInOutBySpeed:0,BrushAdjustFlowByInterval:0,FlickerReduction:0},
+            taper:{flow:{enabled:true,floor:5}},curves:{BrushSizeEffector:{enabled:false}}}
+        const data=await api('workshop_preview',{recipe})
+        await paintPad.workshopBrush(data,recipe.name)
+    }""")
+    box = canvas.bounding_box()
+    y = box['y'] + 120
+    start = box['x'] + 45
+    page.mouse.move(start, y)
+    page.mouse.down()
+    page.mouse.move(start + 1240 * 32/84, y, steps=20)
+    page.mouse.up()
+    expected = [.047, .311, .562, .753, .906, .979, 1, 1, .953, .843, .660, .430, .183]
+    measured = canvas.evaluate("""c=>{
+        const {width,height}=c.getBoundingClientRect(),g=c.getContext('2d')
+        return Array.from({length:13},(_,i)=>g.getImageData(
+            (45+i*32*1.18)*c.width/width,120*c.height/height,1,1).data[3]/(255*.92))
+    }""")
+    assert all(abs(a-b)<.022 for a,b in zip(expected,measured)), measured
+    page.locator('[data-act=paintUndo]').click()
+    assert pixels(page, '#paintCanvas') == baseline
+
+
 def run(page, folder, url, local):
     from playwright.sync_api import expect
     expect.set_options(timeout=10000)
@@ -188,6 +218,7 @@ def run(page, folder, url, local):
         shot('wide')
         if not local:
             check_crossed_tips(page)
+            check_taper_stamps(page)
             expect(page.locator('#ws-BrushSize')).to_have_value('19')
             click('initial')
             expect(page.locator('#ws-BrushSize')).to_have_value('52')
@@ -253,6 +284,21 @@ def run(page, folder, url, local):
         page.locator('#wsInputSource').select_option('pressure')
         click('dual')
         expect(page.locator('#ws-DualSize')).to_have_value('37')
+        page.locator('[data-field=DualVerticalThicknes]').check()
+        settle()
+        page.locator('#ws-DualThickness').fill('62')
+        page.locator('#ws-DualThickness').press('Tab')
+        page.locator('[data-field=DualBrushCompositeMode]').select_option('6')
+        settle()
+        click('tab-correction')
+        page.locator('[data-field=BrushInOutType]').select_option('1')
+        expect(page.locator('#ws-BrushInRatio')).to_be_visible()
+        page.locator('#ws-BrushInRatio').fill('42')
+        page.locator('input[type=checkbox][data-taper=flow]').check()
+        page.locator('input[type=number][data-taper=flow]').fill('17')
+        page.locator('input[type=number][data-taper=flow]').press('Tab')
+        settle()
+        shot('taper')
         click('tab-shape')
         page.locator('#ws-BrushSize').fill('69')
         page.locator('#ws-BrushSize').press('Tab')
@@ -270,6 +316,10 @@ def run(page, folder, url, local):
         with contextlib.closing(sqlite3.connect(':memory:')) as db:
             db.deserialize(path.read_bytes())
             assert db.execute('SELECT BrushSize,UseDualBrush FROM Variant LIMIT 1').fetchone() == (69,1)
+            assert db.execute('SELECT DualVerticalThicknes,DualThickness,DualBrushCompositeMode,'
+                              'BrushInOutType,BrushInRatio FROM Variant LIMIT 1').fetchone() == (1,62,6,1,42)
+            blob = db.execute('SELECT BrushInOutTarget FROM Variant LIMIT 1').fetchone()[0]
+            assert int.from_bytes(blob[40:44], 'big') == 1 and int.from_bytes(blob[44:48], 'big') == 17
             channel = db.execute('SELECT BrushSizeEffector FROM Variant LIMIT 1').fetchone()[0]
             assert int.from_bytes(channel[8:12], 'big') & 240 == 240
             assert int.from_bytes(channel[44:48], 'big') > 0

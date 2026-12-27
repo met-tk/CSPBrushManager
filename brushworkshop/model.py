@@ -49,6 +49,8 @@ EFFECTS = ('BrushSizeEffector', 'BrushOpacityEffector', 'BrushFlowEffector',
            'BrushThicknessEffector', 'BrushIntervalEffector', 'TextureDensityEffector',
            'BrushSpraySizeEffector', 'BrushSprayDensityEffector', 'BrushMixColorEffector',
            'BrushMixAlphaEffector', 'BrushBlurEffector', 'DualSizeEffector', 'DualFlowEffector',
+           'BrushHueChangeEffector', 'BrushSaturationChangeEffector', 'BrushValueChangeEffector',
+           'BrushSubColorEffector',
            'DualThicknessEffector', 'DualIntervalEffector', 'DualTextureDensityEffector',
            'DualSpraySizeEffector', 'DualSprayDensityEffector')
 LINE = [[0., 0.], [1., 1.]]
@@ -84,6 +86,35 @@ LIMITS.update(dict.fromkeys((
     'TextureForPlot', 'UseDualBrush', 'SyncDualBrushSize', 'ChangeRGBByDual',
 ), (0, 1)))
 
+
+# Match the native units on each control. BrushSize and particle size, for
+# instance, can use different units, and so can the two tips of a dual brush.
+UNITS = ('BrushSizeUnit', 'BrushSpraySizeUnit', 'BrushBlurUnit', 'BrushWaterEdgeRadiusUnit',
+         'BrushWaterEdgeBlurUnit', 'BrushInLengthUnit', 'BrushOutLengthUnit', 'DualSizeUnit',
+         'DualSpraySizeUnit')
+LIMITS.update(dict.fromkeys(UNITS, (0, 2)))
+LIMITS.update(dict.fromkeys((
+    'BrushSizeSyncViewScale', 'FlickerReductionBySpeed', 'FlickerReductionBySpeedType',
+    'BrushRevisionBySpeed', 'BrushRevisionByViewScale', 'BrushRevisionBezier',
+    'BrushInOutBySpeed', 'BrushSharpenCorner', 'BrushWaterEdgeAfterDrag', 'TextureStressDensity',
+    'DualAdjustFlowByInterval', 'DualContinuousPlot', 'DualVerticalThicknes', 'DualTextureReverseDensity',
+    'DualTextureStressDensity', 'DualTextureForPlot', 'DualRibbon', 'DualBlendPatternByDarken2',
+    'DualUseSpray', 'DualSpraySizeSyncBrushSize',
+), (0, 1)))
+LIMITS.update({
+    'BrushWaterEdgeValuePower': (0, 100), 'BrushWaterEdgeBlur': (0, 200),
+    'Stickness': (0, 100), 'BrushInOutType': (0, 2),
+    'BrushInLength': (.1, 5000), 'BrushOutLength': (.1, 5000),
+    'BrushInRatio': (.1, 100), 'BrushOutRatio': (.1, 100),
+    'BrushChangeColorTarget': (0, 2), 'DualAntiAlias': (0, 3),
+    'DualRotationRandomScale': (0, 100), 'DualRotationInSpray': (-360, 360),
+    'DualRotationRandomInSpray': (0, 100), 'DualPatternOrderType': (0, 5),
+    'DualPatternReverseHorizontal': (0, 3), 'DualPatternReverseVertical': (0, 3),
+    'DualTextureDensity': (0, 100), 'DualTextureScale': (1, 10000),
+    'DualTextureRotate': (-360, 360), 'DualTextureBrightness': (-100, 100),
+    'DualTextureContrast': (-100, 100), 'DualTextureCompositeMode': (0, 9),
+    'DualSpraySize': (.1, 10000), 'DualSprayDensity': (1, 100), 'DualSprayBias': (-100, 100),
+})
 
 def _numeric(value, low, high, integer=False):
     if (type(value) not in (int, float) or not low <= value <= high or not math.isfinite(value)
@@ -220,6 +251,30 @@ def _secondary(v, donor):
         v['DualBrushCompositeMode'] = 1
 
 
+def edit_taper(blob, overrides):
+    if not isinstance(overrides, dict):
+        raise ValueError('起收笔设置无效')
+    fields = stroke.taper_fields(blob)
+    if not fields:
+        if blob:
+            raise ValueError('无法编辑此版本的起收笔设置')
+        blob = brush_defaults()['BrushInOutTarget']
+        fields = stroke.taper_fields(blob)
+    data = bytearray(blob)
+    for key, edit in overrides.items():
+        if (key not in fields or not isinstance(edit, dict) or
+                type(edit.get('enabled')) is not bool or not set(edit) <= {'enabled', 'floor'}):
+            raise ValueError('起收笔目标无效')
+        pos, _, old = fields[key]
+        floor = _numeric(edit.get('floor', old), 0, 100, True)
+        struct.pack_into('>2I', data, pos + 4, int(edit['enabled']), floor)
+    return bytes(data)
+
+
+def _angle(v, prefix):
+    return prefix + ('RotationEffectorInSpray' if v.get(prefix + 'UseSpray') else 'RotationEffector')
+
+
 def compose(a, b, recipe):
     """A fresh settings dictionary. Both donors and the source .todb stay immutable."""
     if not isinstance(recipe, dict):
@@ -261,19 +316,25 @@ def compose(a, b, recipe):
     if not isinstance(controls, dict) or not isinstance(curves, dict):
         raise ValueError('参数设置无效')
     for key, val in controls.items():
-        if key not in LIMITS or (key == 'BrushSizeUnit' and val not in (0, 2)):
+        if key not in LIMITS or (key in UNITS and val not in (0, 2)):
             raise ValueError('不支持的笔刷设置')
         v[key] = _numeric(val, *LIMITS[key], TABLES['Variant'][key] == 'INTEGER')
     if 'BrushUseWaterColor2' in controls:
         v['BrushUseWaterColor'] = v['BrushUseWaterColor2']
     if 'BrushPatternOrderType2' in controls:
         v['BrushPatternOrderType'] = min(v['BrushPatternOrderType2'], 3)
-    if 'rotationMode' in recipe:
-        mode = recipe['rotationMode']
-        if type(mode) is not int or mode not in (0, 64, 128, 192):
+    if 'DualBlendPatternByDarken2' in controls:
+        v['DualBlendPatternByDarken'] = v['DualBlendPatternByDarken2']
+    if 'taper' in recipe and recipe['taper'] != {}:
+        v['BrushInOutTarget'] = edit_taper(v.get('BrushInOutTarget'), recipe['taper'])
+    for prefix, field in [('Brush', 'rotationMode'), ('Dual', 'dualRotationMode')]:
+        if field not in recipe:
+            continue
+        mode = recipe[field]
+        if type(mode) is not int or mode not in (0, 16, 32, 64, 128, 144, 160, 192, 256, 384):
             raise ValueError('笔尖旋转方式无效')
-        key = 'BrushRotationEffectorInSpray' if v.get('BrushUseSpray') else 'BrushRotationEffector'
-        v[key] = ((v.get(key) or 3) & 15) | mode
+        key = _angle(v, prefix)
+        v[key] = ((v.get(key) or 3) & ~496) | mode
     for key, edit in curves.items():
         if key not in EFFECTS:
             raise ValueError('不支持的压感通道')
@@ -293,7 +354,10 @@ def panel(v):
     values = {k: v[k] for k in LIMITS if v.get(k) is not None}
     values.setdefault('BrushPatternOrderType2', v.get('BrushPatternOrderType') or 0)
     values.setdefault('BrushUseWaterColor2', v.get('BrushUseWaterColor') or 0)
-    angle = 'BrushRotationEffectorInSpray' if v.get('BrushUseSpray') else 'BrushRotationEffector'
-    return dict(values=values, rotationMode=(v.get(angle) or 0) & 192,
+    targets = stroke.taper_fields(v.get('BrushInOutTarget') or brush_defaults()['BrushInOutTarget'])
+    return dict(values=values, rotationMode=(v.get(_angle(v, 'Brush')) or 0) & 496,
+                dualRotationMode=(v.get(_angle(v, 'Dual')) or 0) & 496,
+                taper={name: dict(enabled=enabled, floor=floor)
+                       for name, (_, enabled, floor) in targets.items()},
                 curves={k: pressure_info(v.get(k)) for k in EFFECTS},
                 inputs={k: dynamic_info(v.get(k)) for k in EFFECTS})

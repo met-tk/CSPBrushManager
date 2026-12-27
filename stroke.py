@@ -608,6 +608,52 @@ def _area_settings(tool, v):
     return out
 
 
+# Identifiers used by BrushInOutTarget, not column offsets. CSP has emitted
+# lists of 7, 11, 14 and 21 entries. Keep the order defined by the source.
+TAPER_TARGETS = {
+    1001: 'size', 1021: 'flow', 1041: 'spacing', 1051: 'thickness',
+    1132: 'spraySize', 1134: 'sprayDensity', 112: 'texture',
+    1082: 'mixAmount', 1084: 'mixDensity', 1093: 'mixBlur',
+    1104: 'hue', 1106: 'saturation', 1108: 'value', 1100: 'subColor',
+}
+TAPER_TARGETS.update({50000 + k: 'dual.' + v for k, v in tuple(TAPER_TARGETS.items())
+                      if k in (112, 1001, 1021, 1041, 1051, 1132, 1134)})
+
+
+def taper_fields(blob):
+    """Return offsets so an edit can preserve all other native entries."""
+    if not blob or len(blob) < 12:
+        return {}
+    offset, count, stride = unpack('>3I', blob, 0)
+    if offset < 12 or stride < 12 or count > 256 or offset + stride * count != len(blob):
+        return {}
+    fields = {}
+    for pos in range(offset, len(blob), stride):
+        code, enabled, floor = unpack('>3I', blob, pos)
+        if code in TAPER_TARGETS and enabled <= 1 and floor <= 100:
+            fields[TAPER_TARGETS[code]] = (pos, bool(enabled), floor)
+    return fields
+
+
+def taper_settings(v, secondary=False):
+    prefix = 'dual.' if secondary else ''
+    targets = {label[len(prefix):]: floor / 100 for label, (_, enabled, floor)
+               in taper_fields(v.get('BrushInOutTarget')).items()
+               if enabled and label.startswith('dual.') == secondary}
+    if not targets:
+        return None
+    mode = _paint_number(v, 'BrushInOutType', 0, 0, 2)
+
+    def distance(key):
+        if not v.get('BrushUse' + key) or (mode == 2 and key == 'In'):
+            return 0
+        if mode == 1:
+            return _paint_number(v, 'Brush' + key + 'Ratio', 30) / 100
+        return _paint_distance(v, 'Brush' + key + 'Length')
+
+    return dict(mode=mode, start=distance('In'), end=distance('Out'),
+                speed=bool(v.get('BrushInOutBySpeed')), floors=targets)
+
 def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
     """Decode one tip. The second tip has its own dynamics and texture fields."""
     prefix = 'Dual' if secondary else 'Brush'
@@ -672,6 +718,8 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
         thickness=tip('Thickness', 100, 1, 1000) / 100,
         vertical=bool(tip('VerticalThicknes')),
         rotation=tip(rotation, 0, -360, 360), followDirection=bool(rotation_mask & 64),
+        stylusDirection=bool(rotation_mask & 16), stylusRotation=bool(rotation_mask & 32),
+        towardCenter=spray and bool(rotation_mask & 256),
         rotationRandom=tip(random_key, 100) * 1.8 if rotation_mask & 128 else 0,
         spacing=spacing, minPixel=bool(tip('AtLeast1Pixel')),
         patternOrder=int(order) if tips else 0,
@@ -685,12 +733,15 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
         textureBrightness=number(texture + 'Brightness', 0, -100, 100),
         textureContrast=number(texture + 'Contrast', 0, -100, 100),
         textureMode=int(number(texture + 'CompositeMode', 0, 0, 9)),
+        textureEmphasis=bool(number(texture + 'StressDensity', 0)),
         texturePerDab=bool(textures and number(texture + 'ForPlot', 0)),
         pixel=False, spray=spray, spraySize=size(prefix + 'SpraySize', 1),
         sprayDensity=tip('SprayDensity', 1, 1, 100),
         spraySync=spray and bool(tip('SpraySizeSyncBrushSize')),
         sprayBias=tip('SprayBias', 0, -100, 100) if spray else 0,
         ribbon=ribbon, dual=False,
+        continuous=bool(tip('ContinuousPlot')), taper=taper_settings(v, secondary),
+        fixedViewSize=not secondary and bool(tip('SizeSyncViewScale')),
         mix=mix, mixMode=int(tip('WaterColor', 0, 0, 2)),
         mixAmount=tip('MixColor', 70) / 100, mixDensity=tip('MixAlpha', 70) / 100,
         mixStretch=tip('MixColorExtension', 35) / 100,
@@ -971,6 +1022,26 @@ def paint_settings(params, uid):
     )
     if tool_type == 'brush':
         primary['stabilization'] = _paint_number(v, 'FlickerReduction', 0)
+        primary['stabilizeBySpeed'] = bool(v.get('FlickerReductionBySpeed'))
+        primary['stabilizeMode'] = _paint_number(v, 'FlickerReductionBySpeedType', 0, 0, 1)
+        if v.get('BrushUseRevision'):
+            primary['correction'] = dict(
+                amount=_paint_number(v, 'BrushRevision', 10),
+                bySpeed=bool(v.get('BrushRevisionBySpeed')), byScale=bool(v.get('BrushRevisionByViewScale')),
+                bezier=bool(v.get('BrushRevisionBezier')))
+        if v.get('BrushUseWaterEdge'):
+            primary['waterEdge'] = dict(
+                radius=_paint_distance(v, 'BrushWaterEdgeRadius', 3),
+                opacity=_paint_number(v, 'BrushWaterEdgeAlphaPower', 20) / 100,
+                darkness=_paint_number(v, 'BrushWaterEdgeValuePower', 0) / 100,
+                blur=_paint_distance(v, 'BrushWaterEdgeBlur'), after=bool(v.get('BrushWaterEdgeAfterDrag')))
+        if v.get('BrushChangePatternColor'):
+            for name, suffix in [('hue', 'HueChange'), ('saturation', 'SaturationChange'),
+                                 ('value', 'ValueChange'), ('subColor', 'SubColor')]:
+                blob = v.get('Brush' + suffix + 'Effector')
+                primary['pressure'][name] = pressure_curve(blob)
+                if extra := input_dynamics(blob):
+                    primary['dynamics'][name] = extra
         primary['jitter'] = {
             name: [_paint_number(v, prefix + channel, 0,
                                  -high if name == 'tip' and channel != 'SubColor' else 0,

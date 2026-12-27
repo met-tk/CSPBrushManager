@@ -24,7 +24,8 @@ FILE_ID = re.compile(r'(sut-[a-f0-9]{64})(?:\.(0|[1-9]\d{0,2}))?')
 LOCAL_ID = re.compile('[a-f0-9]{32}')
 PROJECT_ID = re.compile(r'\d{8}-\d{6}-\d{6}-[0-9a-f]{8}')
 FIELDS = {'name', 'base', 'partner', 'initial', 'tip', 'combine', 'groups', 'rotationMode',
-          'noTexture', 'values', 'curves', 'inputs', 'locks', 'registered', 'tipOrder', 'dualTipOrder'}
+          'noTexture', 'values', 'curves', 'inputs', 'locks', 'registered', 'tipOrder', 'dualTipOrder',
+          'dualRotationMode', 'taper'}
 
 
 def _reference_name(name):

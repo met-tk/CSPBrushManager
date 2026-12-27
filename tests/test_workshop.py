@@ -63,6 +63,46 @@ def memory(data):
 
 
 class Interchange(unittest.TestCase):
+    def test_taper_matches_native_control_ids_and_preserves_short_lists(self):
+        source = model.blank()
+        original = source.current['BrushInOutTarget']
+        self.assertEqual(len(stroke.taper_fields(original)), 21)
+        targets = {'size': 1001, 'flow': 1021, 'spacing': 1041, 'thickness': 1051,
+                   'dual.flow': 51021, 'dual.texture': 50112}
+        edit = {label: dict(enabled=True, floor=5) for label in targets}
+        values = dict(BrushInOutType=1, BrushInRatio=45., BrushOutRatio=35., BrushInOutBySpeed=0,
+                      DualUseSpray=1, DualSprayDensity=9, DualTextureRotate=155, DualSizeUnit=2)
+        v = model.compose(source, None, dict(taper=edit, values=values, dualRotationMode=384))
+        for name, key in targets.items():
+            pos, on, floor = stroke.taper_fields(v['BrushInOutTarget'])[name]
+            self.assertEqual(struct.unpack_from('>III', v['BrushInOutTarget'], pos), (key, 1, 5))
+            self.assertEqual((on, floor), (True, 5))
+        self.assertEqual(v['DualRotationEffectorInSpray'] & 496, 384)
+        self.assertEqual(stroke.taper_settings(v)['start'], .45)
+        self.assertEqual(stroke.taper_settings(v, True)['floors'], dict(flow=.05, texture=.05))
+        self.assertEqual(source.current['BrushInOutTarget'], original)
+        legacy = struct.pack('>III', 12, 7, 12) + original[12:96]
+        result = model.edit_taper(legacy, dict(flow=dict(enabled=True, floor=8)))
+        self.assertEqual(len(result), 96)
+        self.assertEqual(result[48:], legacy[48:])
+        for req in [dict(taper={'unknown': {}}), dict(taper={'flow': dict(enabled=True, floor=120)}),
+                    dict(taper=False), dict(values={'DualSizeUnit': 1}), dict(dualRotationMode=42)]:
+            with self.assertRaises(ValueError):
+                model.compose(source, None, req)
+
+    def test_every_exposed_scalar_has_native_storage_and_value_bounds(self):
+        from brushworkshop.schema import TABLES
+        for name, (lo, hi) in model.LIMITS.items():
+            with self.subTest(name=name):
+                self.assertIn(TABLES['Variant'][name], ('INTEGER','REAL'))
+                for value in (lo, hi):
+                    result = model.compose(model.blank(), None, dict(values={name: value}))
+                    self.assertEqual(result[name], value)
+                with self.assertRaises(ValueError):
+                    model.compose(model.blank(), None, dict(values={name: hi + 1}))
+        for name in model.EFFECTS:
+            self.assertEqual(TABLES['Variant'][name], 'BLOB')
+
     def test_dual_coverage_matches_native_crossed_ellipse_samples(self):
         # CSP 5.1, primary 60% density, secondary 35%, 100% opacity.
         primary = [.6, 0, .6, .6, 0, .6, .6, .2, .6, 0, 0, .2, 1]

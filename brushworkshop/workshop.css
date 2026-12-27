@@ -128,6 +128,10 @@
 .wsParam.adjusted :is(span,label){color:var(--blue)}
 .wsBool{cursor:pointer}
 .wsBool input{margin:0 3px 0 1px;width:15px;height:15px}
+.wsTaper{display:grid;gap:6px;grid-template-columns:1fr 52px 15px;align-items:center}
+.wsPane .wsTaper input[type=number]{height:23px;font:12px var(--mono);text-align:right}
+.wsTaper input:disabled{opacity:.44}
+.wsTaper small{font-size:11px;color:var(--dim)}
 .wsSelect select{flex:1;max-width:62%;height:25px;font-size:12px;margin-left:auto}
 .wsNumber{display:grid;grid-template-columns:minmax(0,1fr) 64px 17px;row-gap:0;column-gap:5px;padding:6px 0 1px}
 .wsNumber label{align-self:center}

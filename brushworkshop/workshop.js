@@ -10,13 +10,41 @@ const groups=[
 const channels={BrushSizeEffector:'笔刷尺寸',BrushOpacityEffector:'不透明度',BrushFlowEffector:'笔刷浓度',
  BrushThicknessEffector:'厚度',BrushIntervalEffector:'间隔',TextureDensityEffector:'纹理浓度',
  BrushSpraySizeEffector:'粒子尺寸',BrushSprayDensityEffector:'粒子密度',BrushMixColorEffector:'颜料量',
+ BrushHueChangeEffector:'色相',BrushSaturationChangeEffector:'饱和度',BrushValueChangeEffector:'明度',BrushSubColorEffector:'与副色混合',
  BrushMixAlphaEffector:'颜料浓度',BrushBlurEffector:'模糊',DualSizeEffector:'第二笔径',DualFlowEffector:'第二浓度',
  DualThicknessEffector:'第二厚度',DualIntervalEffector:'第二间隔',DualTextureDensityEffector:'第二纹理浓度',
  DualSpraySizeEffector:'第二粒子尺寸',DualSprayDensityEffector:'第二粒子密度'}
 const order=['重复','往返','保留末尾','随机','仅一次','随机一次']
 const interval=['指定间隔','宽','普通','窄']
 const flips=['无','始终','随机','往返时']
-const angleModes={0:'固定方向',64:'沿笔画方向',128:'随机方向',192:'沿笔画并随机'}
+const units={0:'像素',2:'毫米'}
+const angles={0:'固定方向',16:'笔杆方向',32:'笔杆旋转',64:'沿笔画方向',128:'随机方向',
+ 144:'笔杆方向与随机',160:'笔杆旋转与随机',192:'沿笔画并随机'}
+const particleAngles={0:'固定方向',64:'沿笔画方向',128:'随机方向',192:'沿笔画并随机',256:'朝向中心',384:'朝向中心并随机'}
+const textureModes={0:'正常',1:'正片叠底',2:'减去',3:'比较',4:'轮廓',5:'叠加',6:'兼容模式 6',
+ 7:'颜色减淡',8:'实色混合',9:'高度'}
+const taperLabels={size:'笔刷尺寸',flow:'笔刷浓度',spacing:'间隔',thickness:'厚度',spraySize:'粒子尺寸',
+ sprayDensity:'粒子密度',texture:'纹理浓度',mixAmount:'颜料量',mixDensity:'颜料浓度',mixBlur:'模糊',
+ hue:'色相',saturation:'饱和度',value:'明度',subColor:'与副色混合'}
+const unitLabel=(v,key)=>v[key+'Unit']===2?'mm':'px'
+function sprayRows(v,p){
+ return [[p+'UseSpray','启用喷散'],[p+'SpraySize','粒子尺寸',.1,10000,.1,unitLabel(v,p+'SpraySize'),100],
+  [p+'SpraySizeUnit','粒子单位',units],[p+'SpraySizeSyncBrushSize','与笔刷尺寸联动'],
+  [p+'SprayDensity','粒子密度',1,100,1,''],[p+'SprayBias','喷散偏向',-100,100,1,'']]
+}
+function textureRows(p){
+ return [[p+'Density','纹理浓度',0,100,1,'%'],[p==='Texture'?'TextureScale2':p+'Scale','缩放率',1,10000,.1,'%',400],
+  [p+'Rotate','旋转',-360,360,.1,'°'],[p+'Brightness','亮度',-100,100,1,''],
+  [p+'Contrast','对比度',-100,100,1,''],[p+'ReverseDensity','反转浓度'],[p+'StressDensity','强调浓度'],
+  [p+'ForPlot','逐个笔尖应用纹理'],[p+'CompositeMode','合成模式',textureModes]]
+}
+function endRows(v,key,title){
+ const prefix='Brush'+key
+ if(key==='In'&&v.BrushInOutType===2)return []
+ return [['BrushUse'+key,'启用'+title],...(v.BrushInOutType===1?
+  [[prefix+'Ratio',title+'比例',.1,100,.1,'%']]:
+  [[prefix+'Length',title+'长度',.1,5000,.1,unitLabel(v,prefix+'Length'),250],[prefix+'LengthUnit',title+'单位',units]])]
+}
 const tabs=[
  ['shape','brush','笔刷与笔尖'],['stroke','contour','笔触与喷散'],['pressure','dynamics','笔刷动态'],
  ['mix','blend','墨水与混色'],['texture','net','纸张纹理'],['color','wsColor','颜色变化'],
@@ -34,44 +62,55 @@ function controls(section,state){
  const v=state.values,spray=!!v.BrushUseSpray,px=v.BrushSizeUnit===2?'mm':'px'
  switch(section){
  case 'shape':return [
-  ['BrushSize','笔刷尺寸',.1,10000,.1,px,px==='px'?300:30],['BrushSizeUnit','单位',{0:'像素',2:'毫米'}],
+  ['BrushSize','笔刷尺寸',.1,10000,.1,px,px==='px'?300:30],['BrushSizeUnit','单位',units],
   ['Opacity','不透明度',0,100,1,'%'],['BrushFlow','笔刷浓度',0,100,1,'%'],
   ['AntiAlias','抗锯齿',['无','弱','中','强']],['BrushAtLeast1Pixel','至少 1 像素'],
+  ['BrushSizeSyncViewScale','按显示倍率调整笔径'],
   '笔尖形状',['BrushHardness','硬度',1,100,1,'%'],['BrushThickness','厚度',1,1000,1,'%',200],
   ['BrushVerticalThicknes','改变垂直方向的厚度'],
   [spray?'BrushRotationInSpray':'BrushRotation','角度',-360,360,.1,'°'],
-  ['rotationMode','方向',angleModes],
+  ['rotationMode','方向',spray?particleAngles:angles],
   [spray?'BrushRotationRandomInSpray':'BrushRotationRandomScale','随机强度',0,100,1,'%'],
   ['BrushPatternReverseHorizontal','水平翻转',flips],['BrushPatternReverseVertical','垂直翻转',flips]]
  case 'stroke':return [
   ['BrushAutoIntervalType','间隔',interval],['BrushInterval','指定间隔',.1,2000,.1,'%',250],
   ['BrushPatternOrderType2','重复方法',order],['BrushAdjustFlowByInterval','根据间隔调整浓度'],
   ['BrushRibbon','丝带'],['BrushContinuousPlot','连续喷涂'],['BrushBlendPatternByDarken','以深色混合笔尖'],
-  '喷散效果',['BrushUseSpray','启用喷散'],['BrushSpraySize','粒子尺寸',.1,10000,.1,'px',100],
-  ['BrushSpraySizeSyncBrushSize','与笔刷尺寸联动'],['BrushSprayDensity','粒子密度',1,100,1,''],
-  ['BrushSprayBias','喷散偏向',-100,100,1,'']]
+  '喷散效果',...sprayRows(v,'Brush')]
  case 'mix':return [['BrushUseWaterColor2','混合底色'],['BrushWaterColor','混合方法',['混色','模糊','指尖']],
   ['BrushMixColor','颜料量',0,100,1,'%'],['BrushMixAlpha','颜料浓度',0,100,1,'%'],
   ['BrushMixColorExtension','颜色延伸',0,100,1,'%'],['BrushBlurLinkSize','模糊与笔径联动'],
-  ['BrushBlur','模糊',0,200,.1,'px',50],['BrushColorMixingMode','感知混色'],
+  ['BrushBlur','模糊',0,200,.1,unitLabel(v,'BrushBlur'),50],['BrushBlurUnit','模糊单位',units],['BrushColorMixingMode','感知混色'],
   ['BrushLMSLinearity','亮度校正',0,4,1,''],'水彩边缘',['BrushUseWaterEdge','启用水彩边缘'],
-  ['BrushWaterEdgeRadius','范围',.1,20,.1,''],['BrushWaterEdgeAlphaPower','透明度影响',0,100,1,'%']]
- case 'texture':return [['TextureDensity','纹理浓度',0,100,1,'%'],['TextureScale2','缩放率',1,10000,.1,'%',400],
-  ['TextureRotate','旋转',-360,360,.1,'°'],['TextureBrightness','亮度',-100,100,1,''],
-  ['TextureContrast','对比度',-100,100,1,''],['TextureReverseDensity','反转浓度'],
-  ['TextureForPlot','逐个笔尖应用纹理'],['TextureCompositeMode','合成模式',0,9,1,'']]
+  ['BrushWaterEdgeRadius','范围',.1,20,.1,unitLabel(v,'BrushWaterEdgeRadius')],['BrushWaterEdgeRadiusUnit','范围单位',units],
+  ['BrushWaterEdgeAlphaPower','不透明度',0,100,1,'%'],['BrushWaterEdgeValuePower','暗度',0,100,1,'%'],
+  ['BrushWaterEdgeAfterDrag','笔画结束后处理'],['BrushWaterEdgeBlur','模糊宽度',0,200,.1,unitLabel(v,'BrushWaterEdgeBlur'),20],
+  ['BrushWaterEdgeBlurUnit','模糊宽度单位',units]]
+ case 'texture':return textureRows('Texture')
  case 'color':return [['BrushChangePatternColor','每个笔尖改变颜色'],...colorRows('Brush'),
   '每条笔画',['BrushChangeStrokeColor','每次落笔改变颜色'],...colorRows('BrushStroke')]
  case 'dual':return [['UseDualBrush','启用双重笔刷'],['DualBrushCompositeMode','合成模式',[
   '正常','正片叠底','添加（发光）','减去','变暗','变亮','滤色','叠加','颜色减淡','颜色加深','线性加深','实色混合','高度（线性）']],
   ['SyncDualBrushSize','与主笔径联动'],['ChangeRGBByDual','应用第二笔尖的颜色'],
-  '第二笔尖',['DualSize','笔刷尺寸',.1,10000,.1,'px',300],['DualFlow','笔刷浓度',0,100,1,'%'],
+  '第二笔尖',['DualSize','笔刷尺寸',.1,10000,.1,unitLabel(v,'DualSize'),300],['DualSizeUnit','尺寸单位',units],
+  ['DualAntiAlias','抗锯齿',['无','弱','中','强']],['DualFlow','笔刷浓度',0,100,1,'%'],
   ['DualHardness','硬度',1,100,1,'%'],['DualThickness','厚度',1,1000,1,'%',200],
-  ['DualRotation','角度',-360,360,.1,'°'],['DualAutoIntervalType','间隔',interval],
-  ['DualInterval','指定间隔',.1,2000,.1,'%',250]]
- case 'correction':return [['FlickerReduction','防抖',0,100,1,''],['BrushUseRevision','事后修正'],
-  ['BrushRevision','修正强度',0,100,1,''],['BrushEnableSnap','可吸附至尺规'],'起笔与收笔',
-  ['BrushUseIn','启用起笔'],['BrushUseOut','启用收笔']]
+  ['DualVerticalThicknes','改变垂直方向的厚度'],
+  [v.DualUseSpray?'DualRotationInSpray':'DualRotation','角度',-360,360,.1,'°'],
+  ['dualRotationMode','方向',v.DualUseSpray?particleAngles:angles],
+  [v.DualUseSpray?'DualRotationRandomInSpray':'DualRotationRandomScale','随机强度',0,100,1,'%'],
+  ['DualPatternReverseHorizontal','水平翻转',flips],['DualPatternReverseVertical','垂直翻转',flips],
+  '第二笔触',['DualAutoIntervalType','间隔',interval],['DualInterval','指定间隔',.1,2000,.1,'%',250],
+  ['DualPatternOrderType','重复方法',order],['DualAdjustFlowByInterval','根据间隔调整浓度'],
+  ['DualRibbon','丝带'],['DualContinuousPlot','连续喷涂'],['DualBlendPatternByDarken2','以深色混合笔尖'],
+  '第二喷散',...sprayRows(v,'Dual'),'第二纹理',...textureRows('DualTexture')]
+ case 'correction':return [['FlickerReduction','防抖',0,100,1,''],['FlickerReductionBySpeed','根据速度调整防抖'],
+  ['FlickerReductionBySpeedType','调整方式',['慢速增强','快速减弱']],['BrushUseRevision','事后修正'],
+  ['BrushRevision','修正强度',0,100,1,''],['BrushRevisionBySpeed','根据速度调整修正'],
+  ['BrushRevisionByViewScale','根据显示倍率调整修正'],['BrushRevisionBezier','贝塞尔曲线修正'],
+  ['Stickness','锥形修正',0,100,1,''],['BrushSharpenCorner','锐化拐角'],['BrushEnableSnap','可吸附至尺规'],
+  '起笔与收笔',['BrushInOutType','指定方式',['指定长度','按百分比','渐隐']],
+  ...endRows(v,'In','起笔'),...endRows(v,'Out','收笔'),['BrushInOutBySpeed','根据速度调整起收笔']]
  default:return []
  }
 }
@@ -514,6 +553,29 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    genes();actions();update()
  }
  function number(v){return Math.round(Number(v)*1000)/1000}
+ function taperEditor(){
+   const entries=Object.entries(info.taper||{})
+   if(!entries.length)return ''
+   const valid=entries.filter(([key])=>!key.startsWith('dual.')||info.brush.dual)
+   const name=key=>(key.startsWith('dual.')?'第二 · ':'')+taperLabels[key.split('.').pop()]
+   const rows=valid.map(([key,{enabled,floor}])=>{
+     const label=name(key)
+     return `<div class="wsTaper">
+       <label class="wsParam wsBool"><input type="checkbox" data-taper="${key}" aria-label="${label}起收笔" ${enabled?'checked':''}><span>${label}</span></label>
+       <input type="number" min="0" max="100" step="1" aria-label="${label}最低值" value="${floor}" data-taper="${key}" ${enabled?'':'disabled'}><small>%</small>
+     </div>`
+   })
+   return '<h4>变化参数与最低值</h4>'+rows.join('')
+ }
+ function taperChange(el){
+   const name=el.dataset.taper,flag=el.type==='checkbox'
+   if(!flag&&(!el.validity.valid||el.value===''))return
+   const old=recipe.taper?.[name]||info.taper[name]
+   remember(recipe,'taper-'+name+'-'+el.type)
+   ;(recipe.taper??={})[name]={...old,...(flag?{enabled:el.checked}:{floor:Number(el.value)})}
+   if(flag)el.closest('.wsTaper').querySelector('input[type=number]').disabled=!el.checked
+   schedule()
+ }
  function inspector(){
    for(const [id] of tabs)on(control('tab-'+id),id===tab)
    $('wsSection').textContent=tabs.find(([id])=>id===tab)[2]
@@ -531,12 +593,13 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    $('wsFields').innerHTML=controls(tab,info).map(spec=>{
      if(typeof spec==='string')return `<h4>${spec}</h4>`
      const [key,title,lo,hi,step,unit,sliderMax]=spec
-     const v=key==='rotationMode'?info.rotationMode:info.values[key]??defaults[key]??0
-     const changed=key==='rotationMode'?recipe.rotationMode!=null:recipe.values[key]!=null
+     const angle=key==='rotationMode'||key==='dualRotationMode'
+     const v=angle?info[key]:info.values[key]??defaults[key]??0
+     const changed=angle?recipe[key]!=null:recipe.values[key]!=null
      const cls='wsParam'+(changed?' adjusted':'')
      if(lo==null)return `<label class="${cls} wsBool"><input type="checkbox" aria-label="${title}" data-field="${key}" ${v?'checked':''}><span>${title}</span></label>`
      if(typeof lo==='object')return `<label class="${cls} wsSelect"><span>${title}</span>
-      <select aria-label="${title}" data-field="${key}">${Object.entries(lo).map(([id,text])=>`<option value="${id}" ${+id===v?'selected':''}>${text}</option>`).join('')}</select></label>`
+      <select aria-label="${title}" data-field="${key}">${Object.entries(Object.hasOwn(lo,v)?lo:{...lo,[v]:'原始设置 '+v}).map(([id,text])=>`<option value="${id}" ${+id===v?'selected':''}>${text}</option>`).join('')}</select></label>`
      const label=unit?title+'（'+unit+'）':title
      return `<div class="${cls} wsNumber">
        <label for="ws-${key}">${title}</label>
@@ -544,16 +607,17 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
        <small>${unit}</small>
        <input aria-label="调整${title}" type="range" data-field="${key}" min="${lo}" max="${Math.max(sliderMax||hi,Math.min(v,hi))}" step="${step}" value="${v}">
       </div>`
-   }).join('')
+   }).join('')+(tab==='correction'?taperEditor():'')
  }
  function fieldInput(e){
    const el=e.target,key=el.dataset.field
+   if(el.dataset.taper&&info)return taperChange(el)
    if(!key||!info)return
    let value=el.type==='checkbox'?Number(el.checked):Number(el.value)
    if(el.type==='number'&&(el.value===''||!el.validity.valid))return
    if(!Number.isFinite(value))return
    if(latch!=='field-'+key)remember(recipe,'field-'+key)
-   if(key==='rotationMode')recipe.rotationMode=value
+   if(key==='rotationMode'||key==='dualRotationMode')recipe[key]=value
    else recipe.values[key]=value
    const row=el.closest('.wsParam')
    row.classList.add('adjusted')
@@ -569,7 +633,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  function fieldCommit(e){
    const el=e.target
    if(el.type==='number'&&(!el.validity.valid||el.value==='')){
-     el.value=recipe.values[el.dataset.field]??info?.values[el.dataset.field]??el.dataset.before??el.min
+     el.value=recipe.taper?.[el.dataset.taper]?.floor??info?.taper?.[el.dataset.taper]?.floor??recipe.values[el.dataset.field]??info?.values[el.dataset.field]??el.dataset.before??el.min
    }
    latch=0
  }
@@ -986,7 +1050,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      recipe.initial=false;rebuild=true
    }else if(id==='initial'){
      recipe.initial=!recipe.initial
-     recipe.values={};recipe.curves={};recipe.inputs={};delete recipe.rotationMode
+     recipe.values={};recipe.curves={};recipe.inputs={};delete recipe.rotationMode;delete recipe.dualRotationMode;delete recipe.taper
    }else if(['groups','dual','tips'].includes(id)){
      recipe.combine=id
      // A+B and A×B both start from A's primary tip, independent of the
@@ -1003,7 +1067,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
        chooseGene(unlocked[0],!recipe.groups.includes(unlocked[0]))
    }else if(id==='restore'){
      Object.assign(recipe,{groups:[],combine:'groups',values:{},curves:{},inputs:{},initial:false,noTexture:false,tip:'source'})
-     delete recipe.rotationMode;delete recipe.registered
+     delete recipe.rotationMode;delete recipe.registered;delete recipe.dualRotationMode;delete recipe.taper
    }else if(id==='resetSection'){
      if(tab==='pressure'){
        if(dynamicSource==='pressure')delete recipe.curves[pressureKey]
@@ -1012,6 +1076,8 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      else if(info){
        for(const spec of controls(tab,info))if(Array.isArray(spec))delete recipe.values[spec[0]]
        if(tab==='shape')delete recipe.rotationMode
+       if(tab==='dual')delete recipe.dualRotationMode
+       if(tab==='correction')delete recipe.taper
        if(tab==='texture')recipe.noTexture=false
      }
    }else if(id==='texture')recipe.noTexture=!recipe.noTexture
