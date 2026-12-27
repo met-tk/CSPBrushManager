@@ -441,6 +441,48 @@ class RecipeStore(unittest.TestCase):
                 self.work.preview(dict(r, tipOrder=invalid))
         self.assertEqual(self.work.preview(self.r)['labels'][0], ['笔尖 a'])
 
+    def test_long_tip_sequence_keeps_each_position_without_reloading_repeated_images(self):
+        order = [int(i in (64, 255)) for i in range(256)]
+        recipe = dict(self.r, combine='tips', tipOrder=order)
+        with patch.object(self.work, '_picture', wraps=self.work._picture) as fetch:
+            data = self.work.preview(recipe)
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual((data['missing'], data['brush']['tips']), (0, 256))
+        self.assertEqual(data['labels'][0], ['笔尖 ' + 'ab'[i] for i in order])
+        self.assertEqual(len(data['assets'][0]), 256)
+        self.assertEqual(data['sequenceFit'], {'tipOrder': 255})
+        self.assertIn('64 KiB', data['exportWarning'])
+        saved = self.work.save(recipe, None)['id']
+        self.assertEqual(self.work.open(saved)['recipe']['tipOrder'], order)
+        with self.assertRaisesRegex(ValueError, '主笔尖引用超过'):
+            self.work.export(recipe, 'sut')
+        with self.assertRaisesRegex(ValueError, '主笔尖引用超过'):
+            self.work.export(self.r, 'sutg', selected=['current', saved], group_name='混合组')
+        self.assertIsNone(self.work.last_export)
+        self.work.export(dict(recipe, tipOrder=order[:255]), 'sut')
+        back = sut.read(self.work.last_export.read_bytes())
+        self.assertEqual([x[2] for x in sut.refs(back.current[stroke.cols[0]])], data['labels'][0][:255])
+        self.assertEqual(len(back.materials), 2)
+
+    def test_sequence_budget_is_per_channel_in_bytes_not_per_tool_or_per_position(self):
+        ref, row = asset('a')
+        smaller = (*ref[:2], '短笔尖', *ref[3:])
+        # 256 entries still fit when their stored names are a little shorter.
+        exact = sut.encode_refs([smaller] * 4 + [ref] * 252)
+        over = sut.encode_refs([smaller] * 3 + [ref] * 253)
+        self.assertEqual((len(exact), len(over)), (65536, 65538))
+        seed = model.blank()
+        v = dict(seed.current, BrushUsePatternImage=1, BrushPatternImageArray=exact,
+                 UseDualBrush=1, DualUsePatternImage=1, DualPatternImageArray=exact)
+        ok = sut.read(sut.write('边界', seed.node, v, v, [row]))
+        self.assertEqual(len(sut.refs(ok.current['DualPatternImageArray'])), 256)
+        v['DualPatternImageArray'] = over
+        self.assertEqual(sut.sequence_fit(v), dict(dualTipOrder=255))
+        with self.assertRaisesRegex(ValueError, '第二笔尖'):
+            sut.write('越界', seed.node, v, v, [row])
+        draft = sut.write('本地草稿', seed.node, v, v, [row], snapshot=True)
+        self.assertEqual(sut.read(draft).current['DualPatternImageArray'], over)
+
     def test_physical_units_are_preview_only_and_use_requested_document_resolution(self):
         values = dict(BrushSize=2.54, BrushSizeUnit=2, DualSize=1.27, DualSizeUnit=2,
                       BrushSpraySize=1.27, BrushSpraySizeUnit=2, BrushUseSpray=1,

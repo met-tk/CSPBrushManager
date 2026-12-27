@@ -181,6 +181,7 @@
 #wsFields h4{margin:15px 0 3px;border-top:1px solid var(--subtle);padding-top:11px;font-size:12px;font-weight:600}
 .wsParam{display:flex;align-items:center;min-height:32px;gap:6px;font-size:12px}
 .wsParam.adjusted :is(span,label){color:var(--blue)}
+#paintPanel .wsSequence .wsFit{color:var(--warn)}
 .wsBool{cursor:pointer}
 :is(.wsBool,.wsSelect):has(:disabled){color:var(--dim);cursor:default;opacity:.84}
 .wsBool input{margin:0 3px 0 1px;width:15px;height:15px}

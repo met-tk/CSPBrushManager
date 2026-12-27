@@ -1,6 +1,7 @@
 /* Brush workshop, mounted only when requested. UI controls are icon-only. */
 const $=id=>document.getElementById(id)
 const clamp=(n,min=0,max=1)=>Math.min(max,Math.max(min,n))
+const maxTips=256
 const groups=[
  ['tip','笔尖形状','stamp'],['pressure','笔刷动态','dynamics'],['stroke','笔触间隔','contour'],
  ['size','笔径与抗锯齿','pressSize'],['ink','墨水与浓度','bucket'],['texture','纸张纹理','net'],
@@ -148,6 +149,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
   wsNew:'M13 3H5v18h14V9Zm0 0v6h6m-7 3v6m-3-3h6',
   wsHand:'M4 4h16v16H4zM9 9h6v6H9zM4 9h5m6 6h5M9 4v5m6 6v5',
   wsCrop:'M6 3v13a2 2 0 0 0 2 2h13M3 6h13a2 2 0 0 1 2 2v13M9 15l6-6m-4 0h4v4',
+  wsCut:'M20 4 8 16m0-8 4 4m4 4 4 4M9 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   wsTip:'M3 18c0-5 1-8 5-8l9-8 5 5-8 9c0 4-4 6-11 5Zm5-8 6 6M4 17l3 3',
   wsEraser:'M2 14 13 3l8 8-10 10H9Zm5-5 8 8M9 21h13',
   wsPrevious:'m15 6-6 6 6 6',
@@ -345,10 +347,11 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  function notify(text='',kind=''){
    feedback=text;feedbackKind=kind
    const el=$('wsStatus')
-   el.textContent=text||(!info?'正在读取笔刷…':info.missing?'有 '+info.missing+' 个素材未参与预览':
-    recipe.tip==='custom'?'ABR 注册笔尖 · 接回 .sut 保留其余参数':
-    info.brush.dual?'双重笔刷 · 模拟预览':info.brush.ribbon?'丝带 · 模拟预览':'模拟预览')
-   el.dataset.kind=kind||(!text&&info?.missing?'warning':'')
+   const warning=info?.exportWarning||(info?.missing?'有 '+info.missing+' 个素材未参与预览':'')
+   const preview=!info?'正在读取笔刷…':recipe.tip==='custom'?'ABR 注册笔尖 · 接回 .sut 保留其余参数':
+     info.brush.dual?'双重笔刷 · 模拟预览':info.brush.ribbon?'丝带 · 模拟预览':'模拟预览'
+   el.textContent=kind==='error'?text:info?.exportWarning||text||warning||preview
+   el.dataset.kind=kind==='error'?'error':info?.exportWarning||!text&&warning?'warning':kind
    el.dataset.tip=el.textContent
  }
  function error(err){
@@ -376,9 +379,9 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    const custom=recipe.tip==='custom'
    $('wsFormat').textContent=custom?'ABR':'SUT'
    const out=control('export')
-   out.dataset.tip=custom?'导出 ABR，在 CSP 中注册自绘笔尖':'导出 CSP 子工具 .sut'
+   out.dataset.tip=custom?'导出 ABR，在 CSP 中注册自绘笔尖':info?.exportWarning||'导出 CSP 子工具 .sut'
    out.setAttribute('aria-label',out.dataset.tip)
-   out.disabled=loading||!recipe.name.trim()||!info||custom&&!tipData
+   out.disabled=loading||!recipe.name.trim()||!info||custom&&!tipData||!custom&&!!info?.exportWarning
    control('save').disabled=loading||!recipe.name.trim()||!info||custom&&!tipData
    control('reveal').disabled=!prepared
    control('group').disabled=loading||!recipe.name.trim()||!info
@@ -506,8 +509,12 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      if(j<0||j>=order.length||j===i)return
      order.splice(j,0,order.splice(i,1)[0]);i=j
    }else if(action==='copy'){
-     if(order.length>=256)return
+     if(order.length>=maxTips)return
      order.splice(i+1,0,order[i]);i++
+   }else if(action==='fit'){
+     const keep=info.sequenceFit?.[field]
+     if(!keep||keep>=order.length)return
+     order.length=keep;i=Math.min(i,keep-1)
    }else if(action==='remove'){
      if(order.length<2)return
      order.splice(i,1);i=Math.min(i,order.length-1)
@@ -562,12 +569,14 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      const label=esc((index+1)+' · '+(name||'素材笔尖'))
      return `<button type="button" draggable="true" data-index="${index}" data-act="ws-asset-${index}" aria-label="${label}" data-tip="${label}" aria-pressed="${index===i}" tabindex="${index===i?0:-1}">${src?`<img draggable="false" src="${esc(src)}" alt="">`:icon('wsStamp')}</button>`
    }).join('')
+   const keep=info.sequenceFit?.[field]
    const bar=`<div class="wsSequence tools">
      ${tool('wsPrevious','前移笔尖 · Alt+左方向键','seq-prev','',i===0)}
      ${tool('next','后移笔尖 · Alt+右方向键','seq-next','',i===last)}
-     ${tool('copy','重复此笔尖','seq-copy','',last>=255)}
+     ${tool('copy','重复此笔尖','seq-copy','',items.length>=maxTips)}
      ${tool('wsHand','仅保留此笔尖','seq-isolate','',last===0)}
      ${tool('trash','移除此笔尖 · Delete','seq-remove','danger',last===0)}
+     ${keep?tool('wsCut','保留前 '+keep+' 项以便 CSP 导出','seq-fit','wsFit'):''}
      <span class="grow"></span>${tool('restore','还原笔尖列表','seq-reset','',!recipe[field])}
    </div>`
    return {html,bar}
@@ -631,7 +640,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    control('lib-next').disabled=busy||!total||offset+limit>=total
    control('lib-clear').disabled=control('lib-apply').disabled=busy||!keys.length
    control('lib-append').hidden=!!(slot%2)||!current
-   control('lib-append').disabled=busy||!keys.length||current+keys.length>256
+   control('lib-append').disabled=busy||!keys.length||current+keys.length>maxTips
    $('wsChoiceCount').textContent=keys.length?'已选 '+keys.length:''
  }
  async function loadMaterials(offset){
@@ -703,8 +712,8 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      const key=id.slice(5),i=keys.indexOf(key)
      if(i>=0)keys.splice(i,1)
      else if(slot%2)keys.splice(0,1,key)
-     else if(keys.length<256)keys.push(key)
-     else $('wsChoiceError').textContent='最多选择 256 个笔尖'
+     else if(keys.length<maxTips)keys.push(key)
+     else $('wsChoiceError').textContent='最多选择 '+maxTips+' 个笔尖'
    }
    selectionState()
  }

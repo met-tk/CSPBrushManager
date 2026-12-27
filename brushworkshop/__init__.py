@@ -249,17 +249,23 @@ class Workshop:
         path = stroke.resolve(ref, self.material_root, self._catalog())
         return stroke.png(stroke.Image.fromarray(stroke.readref(path)))
 
-    def _picture(self, source, ref):
+    def _picture(self, source, ref, edge=384):
         embedded = source.materials.get(ref[0])
         if not embedded and not source.local:
             self._stock_ref(ref[0])
         digest = safeio.sha(embedded[1]) if embedded else getattr(self.lib, 'preview_key', 'offline')
-        key = safeio.sha((digest + ':' + ref[0]).encode())[:32]
+        key = safeio.sha(f'{digest}:{edge}:{ref[0]}'.encode())[:32]
         if key not in self._images:
             image = self._material(source, ref, False)
+            # Keep a complete pair of long sequences addressable until the
+            # browser has decoded them. Native archives are never resampled.
+            if len(image) > 4 * edge * edge:
+                thumb = sut._read_png(image)
+                thumb.thumbnail((edge, edge), stroke.Image.Resampling.LANCZOS)
+                image = stroke.png(thumb)
             self._images[key] = image
             self._image_bytes += len(image)
-            while len(self._images) > 512 or self._image_bytes > 80 * sut.MIB:
+            while len(self._images) > 1024 or self._image_bytes > 80 * sut.MIB:
                 self._image_bytes -= len(self._images.popitem(last=False)[1])
         self._images.move_to_end(key)
         return 'workshop-image/' + key
@@ -487,13 +493,13 @@ class Workshop:
         if (type(append) is not bool or not isinstance(keys, list) or not 1 <= len(keys) <= sut.MAX_ASSETS
                 or any(not isinstance(k, str) or not LOCAL_ID.fullmatch(k) for k in keys)
                 or (slot % 2 and (append or len(keys) != 1))):
-            raise ValueError('请选择一张纹理或最多 256 个笔尖')
+            raise ValueError(f'请选择一张纹理或最多 {sut.MAX_ASSETS} 个笔尖')
         lookup = {key: (owner, ref) for key, owner, ref, _ in choices}
         selected = []
         if append:
             refs = sut.refs(v.get(stroke.cols[slot])) if stroke.active(v, slot) else []
             if not refs or len(refs) + len(keys) > sut.MAX_ASSETS:
-                raise ValueError('请在已有图像笔尖后追加，总数最多 256 个')
+                raise ValueError(f'请在已有图像笔尖后追加，总数最多 {sut.MAX_ASSETS} 个')
             selected.extend((owners[ref[0]], ref) for ref in refs)
         for key in keys:
             if key not in lookup:
@@ -539,7 +545,12 @@ class Workshop:
         owners = self._owners(a, b, self._attachments(recipe))
         assets, names, missed = [], [], 0
         sequences = {}
-        for slot, col in enumerate(stroke.cols):
+        records = [sut.refs(v.get(col)) if stroke.active(v, slot) else []
+                   for slot, col in enumerate(stroke.cols)]
+        unique = len({item[0] for refs in records for item in refs})
+        edge = min(384, int((16 * sut.MIB / max(unique, 1)) ** .5))
+        pictures = {}
+        for slot, refs in enumerate(records):
             urls, labels = [], []
             if slot == 0 and recipe.get('tip') == 'custom':
                 urls.append('custom')
@@ -548,13 +559,12 @@ class Workshop:
                 entries = []
                 if slot % 2 == 0:
                     sequences['dualTipOrder' if slot else 'tipOrder'] = entries
-                for ref in sut.refs(v.get(col)):
+                for ref in refs:
                     entries.append(dict(name=ref[2], src=None))
                     try:
-                        if len(urls) >= 64:
-                            missed += 1
-                            continue
-                        urls.append(self._picture(owners[ref[0]], ref))
+                        if ref[0] not in pictures:
+                            pictures[ref[0]] = self._picture(owners[ref[0]], ref, edge)
+                        urls.append(pictures[ref[0]])
                         entries[-1]['src'] = urls[-1]
                         labels.append(ref[2])
                     except (ValueError, KeyError, OSError, SyntaxError):
@@ -569,6 +579,7 @@ class Workshop:
         item = dict(v=dict(v, _previewDpi=dpi), active=assets, NodeInputOp=a.node['NodeInputOp'])
         settings = stroke.paint_settings({'workshop': item}, 'workshop')
         return dict(brush=settings, resetSize=reset, previewDpi=dpi, assets=assets, labels=names, missing=missed, sequences=sequences,
+                    sequenceFit=sut.sequence_fit(v), exportWarning=sut.sequence_warning(v),
                     baseName=a.name, partnerName=b.name if b else '',
                     hasInitial=bool(a.initial.get('BrushSize')), **model.panel(v))
 

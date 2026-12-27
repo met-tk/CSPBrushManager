@@ -67,6 +67,8 @@ def serve(folder, local):
     blank = model.blank()
     v = dict(blank.current, TextureImage=sut.encode_refs([sheet]), DualTextureImage=sut.encode_refs([another]))
     (folder / 'papers.sut').write_bytes(sut.write('两张纸', blank.node, v, v, [paper, cloth]))
+    over = dict(blank.current, BrushUsePatternImage=1, BrushPatternImageArray=sut.encode_refs([sheet]*256))
+    (folder / 'long.sut').write_bytes(sut.write('长笔尖', blank.node, over, over, [paper], snapshot=True))
     one = abr.write('甲', sut.png_mask(png_data()), dict(model.blank().current, BrushSize=21))
     two = abr.write('乙', sut.png_mask(png_data()), dict(model.blank().current, BrushSize=65))
     (folder / 'pair.abr').write_bytes(one + two[4:])
@@ -344,6 +346,47 @@ def check_view_size_and_spraying(page):
         page.keyboard.press('Control+0')
 
 
+def check_long_sequence(page):
+    """Different marks after the old 64-tip cutoff and at the very end."""
+    canvas = page.locator('#paintCanvas')
+    previous = pixels(page, '#paintCanvas')
+    result = page.evaluate("""async ()=>{
+        const recipe={base:document.getElementById('ws-base').value,partner:document.getElementById('ws-partner').value,
+            name:'长序列',combine:'tips',tipOrder:Array.from({length:256},(_,i)=>+(i===64||i===255)),
+            values:{BrushSize:2,BrushThickness:100,BrushRotation:0,BrushUseWaterColor2:0,
+                BrushFlow:100,Opacity:100,BrushAutoIntervalType:0,BrushInterval:100,BrushAdjustFlowByInterval:0,
+                BrushPatternOrderType2:4,FlickerReduction:0,BrushUseRevision:0},
+            curves:{BrushSizeEffector:{enabled:false}}}
+        const data=await api('workshop_preview',{recipe})
+        const red=data.assets[0][0],color=t=>{
+            const c=document.createElement('canvas'),g=c.getContext('2d')
+            c.width=c.height=8;g.fillStyle=t;g.fillRect(0,0,8,8)
+            return c.toDataURL()
+        }
+        const a=color('#fb0000'),b=color('#0000fb')
+        data.assets[0]=data.assets[0].map(img=>img===red?a:b)
+        await paintPad.workshopBrush(data,recipe.name)
+        return [data.brush.tips,data.assets[0].length,data.missing]
+    }""")
+    assert result == [256, 256, 0], result
+    box = canvas.bounding_box()
+    x, y = box['x']+40, box['y']+145
+    page.mouse.move(x,y)
+    page.mouse.down()
+    page.mouse.move(x+530,y,steps=36)
+    page.mouse.up()
+    samples = canvas.evaluate("""c=>{
+        const {width,height}=c.getBoundingClientRect(),g=c.getContext('2d')
+        return [0,63,64,65,128,254,255,256,257].map(i=>{
+            const [r,,b,a]=g.getImageData((40+2*i)*c.width/width,145*c.height/height,1,1).data
+            return a<10?'-':r>b?'a':'b'
+        }).join('')
+    }""")
+    assert samples == 'aabaaab--', samples
+    page.locator('[data-act=paintUndo]').click()
+    assert pixels(page, '#paintCanvas') == previous
+
+
 def check_ribbons(page):
     canvas = page.locator('#paintCanvas')
     initial = pixels(page, '#paintCanvas')
@@ -541,6 +584,17 @@ def run(page, folder, url, local):
             click('lib-close')
             page.set_viewport_size(dict(width=1350, height=850))
         else:
+            load_file('import-base', 'long.sut')
+            expect(button('export')).to_be_disabled()
+            expect(button('save')).to_be_enabled()
+            expect(page.locator('#wsStatus')).to_contain_text('64 KiB')
+            expect(button('seq-fit')).to_have_attribute('aria-label', '保留前 255 项以便 CSP 导出')
+            click('seq-fit')
+            expect(page.locator('#wsMaterials [data-index]')).to_have_count(255)
+            expect(button('export')).to_be_enabled()
+            click('undo')
+            expect(page.locator('#wsMaterials [data-index]')).to_have_count(256)
+            expect(button('export')).to_be_disabled()
             load_file('import-base', 'papers.sut')
             click('tab-texture')
             click('library-1')
@@ -569,6 +623,8 @@ def run(page, folder, url, local):
         load_file('import-base','one.sut')
         expect(page.locator('#ws-BrushSize')).to_have_value('44')
         load_file('import-partner','two.sut')
+        if not local:
+            check_long_sequence(page)
         click('library-0')
         choices = page.locator('#wsChoices button')
         search = page.locator('#wsMaterialSearch')

@@ -4974,11 +4974,11 @@ function createPaintPad(){
    controls()
  }
  // Convert the library's same-origin thumbnails to alpha masks once per selection.
- async function material(base,slot,index,reverse=false,channel=null){
+ async function material(base,slot,index,reverse=false,channel=null,edge=384){
    const img=new Image()
    img.src=Array.isArray(base)?base[slot][index]:base+'/'+slot+'/'+index
    await img.decode()
-   const f=Math.min(1,384/Math.max(img.naturalWidth,img.naturalHeight))
+   const f=Math.min(1,edge/Math.max(img.naturalWidth,img.naturalHeight))
    const c=make(Math.max(1,Math.round(img.naturalWidth*f)),Math.max(1,Math.round(img.naturalHeight*f)))
    const ctx=c.getContext('2d',{willReadFrequently:true})
    ctx.drawImage(img,0,0,c.width,c.height)
@@ -5012,8 +5012,25 @@ function createPaintPad(){
    ctx.putImageData(image,0,0)
    return c
  }
+ async function sequenceImages(b,base,slot){
+   // Repeated positions share a decoded image. Bound both concurrent decodes
+   // and total pixels for a full 256-tip native sequence in each channel.
+   const refs=Array.from({length:Math.min(256,b.tips||0)},(_,i)=>Array.isArray(base)?base[slot][i]:i)
+   const jobs=new Map()
+   refs.forEach((ref,i)=>{if(!jobs.has(ref))jobs.set(ref,i)})
+   const pending=[...jobs],edge=Math.min(384,Math.floor(384*Math.sqrt(64/Math.max(1,jobs.size))))
+   const worker=async()=>{
+     while(pending.length){
+       const [ref,i]=pending.shift()
+       const img=await material(base,slot,i,false,null,edge).catch(()=>null)
+       jobs.set(ref,img)
+     }
+   }
+   await Promise.all(Array.from({length:Math.min(8,pending.length)},worker))
+   return refs.map(key=>jobs.get(key)).filter(Boolean)
+ }
  async function loadAssets(b,base,start=0){
-   const tips=Array.from({length:Math.min(64,b.tips||0)},(_,i)=>material(base,start,i).catch(()=>null))
+   const tips=sequenceImages(b,base,start)
    const texture=b.texture?material(base,start+1,0,b.textureReverse,b).catch(()=>null):null
    const tex=await texture
    let texAlpha=null
@@ -5024,7 +5041,7 @@ function createPaintPad(){
      texAlpha={w:tex.width,h:tex.height,data:arr}
    }
    const secondary=start===0&&b.dual&&b.secondary?await loadAssets(b.secondary,base,2):null
-   return {tips:(await Promise.all(tips)).filter(Boolean),texture:tex,texAlpha,secondary}
+   return {tips:await tips,texture:tex,texAlpha,secondary}
  }
  async function readSettings(){
    clearTimeout(timer)
@@ -5716,6 +5733,14 @@ function createPaintPad(){
    g.fillStyle=color;g.fillRect(0,0,c.width,c.height)
    return c
  }
+ function tintSequence(items,color,allowColor=false){
+   const seen=new Map()
+   return items.map(tip=>{
+     if(allowColor&&tip.colored)return tip
+     if(!seen.has(tip))seen.set(tip,tint(tip,color))
+     return seen.get(tip)
+   })
+ }
  function bounds(a,x0,y0,x1,y1){
    if(!a)return [x0,y0,x1,y1]
    return [Math.min(x0,a[0]),Math.min(y0,a[1]),Math.max(x1,a[2]),Math.max(y1,a[3])]
@@ -5853,7 +5878,7 @@ function createPaintPad(){
  }
  function prepareInk(b,a,color,output,size,random=Math.random,allowColor=true){
    color=varyInk(color,b.jitter?.stroke,random)
-   const tips=a.tips.length?a.tips.map(t=>allowColor&&t.colored?t:tint(t,color)):[plain]
+   const tips=a.tips.length?tintSequence(a.tips,color,allowColor):[plain]
    const pattern=!!a.texAlpha
    return {b,tips,...textureField(b,a),colored:tips.some(t=>t.colored),color,index:0,pattern,size,output,random,p:1}
  }
@@ -7117,7 +7142,7 @@ function createPaintPad(){
    if(active.vector&&!marquee&&!transparentInk)return appendVector(points,styleFor(b),closed,b.snap===false?null:symmetryForStroke())
    ink.clearRect(0,0,marks.width,marks.height)
    const r={box:paper.getBoundingClientRect(),b,index:0,p:1,force:false,size:Number($('paintSize').value),
-     tips:assets.tips.length?assets.tips.map(t=>tint(t,fgColor)):[plain],color:fgColor,erase:b.eraser||transparentInk}
+     tips:assets.tips.length?tintSequence(assets.tips,fgColor):[plain],color:fgColor,erase:b.eraser||transparentInk}
    if(b.snap!==false)r.mirrors=symmetryForStroke()
    if(mode!==1)fillShape(r,points,mode===2?bgColor:fgColor)
    if(mode!==0){

@@ -26,6 +26,9 @@ MIB = 1024 * 1024
 # envelopes remain bounded independently of the decoded image limits.
 MAX_FILE = 160 * MIB
 MAX_ASSETS = 256
+# CSP 5.1 re-exports a 65,536-byte sequence but fails at 65,538.
+# This is a per-channel reference blob limit, independent of tip count.
+MAX_SEQUENCE_BYTES = 64 * 1024
 MAX_TOOLS = 128
 DRAWING_OPS = {(10, 10), (11, 11)}
 MATERIAL_FILES = ('catalog.zip', 'info.zip', 'thumbnail/thumbnail.png', 'icedata/layerData.xml')
@@ -443,6 +446,30 @@ def write_group(brushes, materials):
     return _serialize(brushes, materials, True, False)
 
 
+def sequence_fit(variant):
+    """Offer a reversible shorter prefix. Do not truncate any data on export."""
+    fit = {}
+    for index, field in ((0, 'tipOrder'), (2, 'dualTipOrder')):
+        blob = variant.get(stroke.cols[index])
+        if not blob or len(blob) <= MAX_SEQUENCE_BYTES:
+            continue
+        size = 8
+        for i, ref in enumerate(refs(blob)):
+            size += len(encode_refs([ref])) - 8
+            if size > MAX_SEQUENCE_BYTES:
+                fit[field] = i
+                break
+    return fit
+
+
+def sequence_warning(variant):
+    for index, label in ((0, '主笔尖'), (2, '第二笔尖')):
+        blob = variant.get(stroke.cols[index])
+        if blob and len(blob) > MAX_SEQUENCE_BYTES:
+            return f'{label}引用超过 64 KiB，请精简序列后再导出'
+    return ''
+
+
 def _serialize(brushes, materials, group, snapshot):
     identities = [uuid.uuid4().bytes for _ in brushes]
     if snapshot:
@@ -458,6 +485,10 @@ def _serialize(brushes, materials, group, snapshot):
                     NodeFirstChildUuid=identities[0], NodeSelectedUuid=identities[0])
         nodes.append(root)
     for i, item in enumerate(brushes):
+        if not snapshot:
+            warning = sequence_warning(item.current) or sequence_warning(item.variant(True))
+            if warning:
+                raise ValueError(f'{item.name} · {warning}')
         vid = i * 2 + 1
         following = identities[i + 1] if i + 1 < len(brushes) else b'\0'
         nodes.append(_node(clean_name(item.name), item.node, identities[i], vid, following))
