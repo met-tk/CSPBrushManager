@@ -102,6 +102,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
   wsHand:'M4 4h16v16H4zM9 9h6v6H9zM4 9h5m6 6h5M9 4v5m6 6v5',
   wsTip:'M3 18c0-5 1-8 5-8l9-8 5 5-8 9c0 4-4 6-11 5Zm5-8 6 6M4 17l3 3',
   wsEraser:'M2 14 13 3l8 8-10 10H9Zm5-5 8 8M9 21h13',
+  wsPrevious:'m15 6-6 6 6 6',
   wsPalette:'M3 5h18v14H3ZM8 5v14m8-14v14'
  })
  const panel=$('paintPanel')
@@ -110,6 +111,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  let sampleBook=null,abrKey=null
  let pendingImport='base',undo=[],redo=[],prepared=false,pendingFrame=0,stroke=null,brushDiameter=30,eraseTip=false
  let drag=null,sel=0,oldFocus='',feedback='',feedbackKind='',latch=0
+ const selectedTip={tipOrder:0,dualTipOrder:0}
  const imported=new Map()
  const tool=(glyph,label,act,cls='',disabled=false)=>btn(glyph,label,'ws-'+act,disabled,cls)
  const control=act=>panel.querySelector('[data-act="ws-'+act+'"]')
@@ -235,7 +237,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    $('wsChannel').onchange=e=>{tipMode=e.target.value;processOriginal().catch(error)}
    $('wsFloor').oninput=e=>{updateCurve({floor:Number(e.target.value)},'floor')}
    $('wsFloor').onchange=()=>{latch=0}
-   setupCurve();setupTips()
+   setupCurve();setupTips();setupSequence()
    panel.addEventListener('dragover',e=>{if(active&&e.dataTransfer.types.includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy'}})
    panel.addEventListener('drop',e=>{
      if(!active||!e.dataTransfer.files.length)return
@@ -333,7 +335,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(!id&&key==='base')return
    remember()
    const previous=donorName(recipe.base)
-   recipe[key]=id
+   recipe[key]=id;resetOrder()
    if(key==='base'){
      sampleBook=null;sampleList()
      recipe.initial=false
@@ -362,21 +364,120 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }).join('')
    for(const el of $('wsGenes').querySelectorAll('button'))on(el,el.classList.contains('on'))
  }
+ function orderKey(){return tab==='dual'?'dualTipOrder':'tipOrder'}
+ function resetOrder(field){
+   for(const key of field?[field]:['tipOrder','dualTipOrder']){
+     delete recipe[key];selectedTip[key]=0
+   }
+ }
+ function stepTip(field,n){
+   selectedTip[field]=Math.min(Math.max(0,n),Math.max(0,(info?.sequences[field]?.length||1)-1))
+   materials()
+   control('asset-'+selectedTip[field])?.focus({preventScroll:true})
+ }
+ async function editSequence(action,to){
+   const field=orderKey(),items=info?.sequences[field]
+   if(!items?.length||loading)return
+   const order=recipe[field]?.slice()||items.map((_,i)=>i)
+   let i=selectedTip[field]
+   if(action==='prev'||action==='next'||action==='move'){
+     const j=to??i+(action==='prev'?-1:1)
+     if(j<0||j>=order.length||j===i)return
+     order.splice(j,0,order.splice(i,1)[0]);i=j
+   }else if(action==='copy'){
+     if(order.length>=256)return
+     order.splice(i+1,0,order[i]);i++
+   }else if(action==='remove'){
+     if(order.length<2)return
+     order.splice(i,1);i=Math.min(i,order.length-1)
+   }else if(action==='isolate'){
+     if(order.length<2)return
+     order.splice(0,order.length,order[i]);i=0
+   }else if(action!=='reset')return
+   remember()
+   if(action==='reset')resetOrder(field)
+   else{recipe[field]=order;selectedTip[field]=i}
+   await update(false)
+   const next=control('seq-'+action)
+   ;(next&&!next.disabled?next:control('asset-'+selectedTip[field]))?.focus({preventScroll:true})
+ }
+ function setupSequence(){
+   const box=$('wsMaterials')
+   let start=null
+   box.addEventListener('keydown',e=>{
+     if(!e.target.matches('[data-index]'))return
+     const step={ArrowLeft:-1,ArrowRight:1}[e.key]
+     if(!step&&e.key!=='Delete')return
+     e.preventDefault();e.stopPropagation()
+     if(!step)editSequence('remove').catch(error)
+     else if(e.altKey)editSequence(step<0?'prev':'next').catch(error)
+     else stepTip(orderKey(),Number(e.target.dataset.index)+step)
+   })
+   box.addEventListener('dragstart',e=>{
+     const node=e.target.closest('[data-index]')
+     if(!node)return
+     start=Number(node.dataset.index)
+     e.dataTransfer.effectAllowed='move'
+     e.dataTransfer.setData('text/plain',String(start))
+   })
+   box.addEventListener('dragover',e=>{
+     if(start===null)return
+     e.preventDefault();e.dataTransfer.dropEffect='move'
+     box.querySelector('.wsTarget')?.classList.remove('wsTarget')
+     e.target.closest('[data-index]')?.classList.add('wsTarget')
+   })
+   box.addEventListener('dragend',()=>{start=null;box.querySelector('.wsTarget')?.classList.remove('wsTarget')})
+   box.addEventListener('drop',e=>{
+     const node=e.target.closest('[data-index]')
+     if(start===null||!node)return
+     e.preventDefault();e.stopPropagation()
+     selectedTip[orderKey()]=start;start=null;node.classList.remove('wsTarget')
+     editSequence('move',Number(node.dataset.index)).catch(error)
+   })
+ }
+ function sequenceList(items,field){
+   const last=items.length-1,i=selectedTip[field]=Math.min(last,selectedTip[field])
+   const html=items.map(({src,name},index)=>{
+     const label=esc((index+1)+' · '+(name||'素材笔尖'))
+     return `<button type="button" draggable="true" data-index="${index}" data-act="ws-asset-${index}" aria-label="${label}" data-tip="${label}" aria-pressed="${index===i}" tabindex="${index===i?0:-1}">${src?`<img draggable="false" src="${esc(src)}" alt="">`:icon('wsStamp')}</button>`
+   }).join('')
+   const bar=`<div class="wsSequence tools">
+     ${tool('wsPrevious','前移笔尖 · Alt+左方向键','seq-prev','',i===0)}
+     ${tool('next','后移笔尖 · Alt+右方向键','seq-next','',i===last)}
+     ${tool('copy','重复此笔尖','seq-copy','',last>=255)}
+     ${tool('wsHand','仅保留此笔尖','seq-isolate','',last===0)}
+     ${tool('trash','移除此笔尖 · Delete','seq-remove','danger',last===0)}
+     <span class="grow"></span>${tool('restore','还原笔尖列表','seq-reset','',!recipe[field])}
+   </div>`
+   return {html,bar}
+ }
  function materials(){
    const box=$('wsMaterials')
    const slot={shape:0,stroke:0,texture:1,dual:2}[tab]
    box.hidden=slot===undefined
    if(box.hidden||!info)return
+   const field=orderKey(),items=slot!==1&&info.sequences[field]
    const data=info.assets[slot]
    const label=slot===1?'纸张纹理':slot===2?'第二笔尖':'笔尖'
    const empty=slot===1?'未指定纹理':'圆形笔尖'
-   box.innerHTML=`<div class="wsAssetList">${data.length?data.map((src,i)=>{
+   const sequence=items?.length?sequenceList(items,field):null
+   const html=sequence?.html||(data.length?data.map((src,i)=>{
      const url=src==='custom'?tipData:src
      return url?`<img src="${esc(url)}" alt="${esc(info.labels[slot][i])}" data-tip="${esc(info.labels[slot][i])}">`:''
-   }).join(''):`<span>${icon(slot===1?'net':'gradCircle')}${empty}</span>`}</div>`+
-   (slot===1?tool('contrast',recipe.noTexture?'恢复纹理':'移除纹理','texture',recipe.noTexture?'on':''):
-   slot===0?tool('wsTip','制作或替换笔尖','editTip'):tool('wsDual','使用 B 的主笔尖','applyDual','',!recipe.partner))
+   }).join(''):`<span>${icon(slot===1?'net':'gradCircle')}${empty}</span>`)
+   const prior=box.querySelector('.wsAssetList')?.scrollLeft||0
+   box.innerHTML=`<div class="wsAssetList">${html}</div>`+
+    (slot===1?tool('contrast',recipe.noTexture?'恢复纹理':'移除纹理','texture',recipe.noTexture?'on':''):
+    slot===0?tool('wsTip','制作或替换笔尖','editTip'):tool('wsDual','使用 B 的主笔尖','applyDual','',!recipe.partner))+
+    (sequence?.bar||'')
    box.setAttribute('aria-label',label)
+   const list=box.querySelector('.wsAssetList'),item=list.querySelector('[aria-pressed=true]')
+   list.scrollLeft=prior
+   if(item){
+     const a=list.getBoundingClientRect(),b=item.getBoundingClientRect()
+     if(b.left<a.left)list.scrollLeft-=a.left-b.left
+     if(b.right>a.right)list.scrollLeft+=b.right-a.right
+   }
  }
  function drawStrip(){
    if(!active||!info||pendingFrame)return
@@ -575,7 +676,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  }
 
  function setTip(data){
-   tipData=data;recipe.tip=data?'custom':'source';delete recipe.registered
+   tipData=data;recipe.tip=data?'custom':'source';delete recipe.registered;resetOrder('tipOrder')
    if(recipe.combine==='tips')recipe.combine='groups'
  }
  async function paintTip(data){
@@ -724,7 +825,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      imported.set(result.id,result.name)
      if(key==='registered'){
        if(!result.tips)throw Error('请选择含图像笔尖的 .sut 文件')
-       remember();recipe.tip='source';recipe.registered=result.id
+       remember();recipe.tip='source';recipe.registered=result.id;resetOrder('tipOrder')
        if(recipe.combine==='tips')recipe.combine='groups'
        side='tip';refresh(true);notify('已接回 '+result.name+' 的笔尖','good')
      }else{
@@ -734,6 +835,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }finally{loading=false;actions()}
  }
  async function restoreState(state){
+   selectedTip.tipOrder=selectedTip.dualTipOrder=0
    recipe=dup(state.recipe);tipData=state.tipData||'';original=state.original||''
    sampleBook=state.sampleBook?.key===abrKey?state.sampleBook:null;sampleList()
    tipMode=state.tipMode||'alpha';$('wsChannel').value=tipMode
@@ -806,7 +908,8 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    const selected=new Set(recipe.groups)
    if(fromB)selected.add(key);else selected.delete(key)
    recipe.groups=[...selected]
-   if(key==='tip'){recipe.tip='source';delete recipe.registered}
+   if(key==='tip'){recipe.tip='source';delete recipe.registered;resetOrder('tipOrder')}
+   if(key==='dual')resetOrder('dualTipOrder')
  }
  function preset(id){
    const v=recipe.values
@@ -821,6 +924,8 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }
  }
  async function act(id){
+   if(id.startsWith('asset-'))return stepTip(orderKey(),Number(id.slice(6)))
+   if(id.startsWith('seq-'))return editSequence(id.slice(4))
    if(id==='editTip')id='tip'
    if(id==='applyDual')id='dual'
    if(id==='close')return close()
@@ -866,10 +971,11 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }
    if(id==='tips'){
      if(recipe.registered||recipe.tip!=='source')throw Error('合并笔尖使用 A 和 B 的图像笔尖，请先还原来源笔尖')
-     await api('workshop_preview',{recipe:{...recipe,combine:'tips'}})
+     await api('workshop_preview',{recipe:{...recipe,combine:'tips',tipOrder:undefined,dualTipOrder:undefined}})
    }
    remember()
    let rebuild=false
+   if(['swap','initial','groups','tips','dual','restore'].includes(id))resetOrder()
    if(id.startsWith('a-')||id.startsWith('b-')){
      chooseGene(id.slice(2),id.startsWith('b-'))
    }else if(id.startsWith('lock-')){
@@ -910,7 +1016,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      }
    }else if(id==='texture')recipe.noTexture=!recipe.noTexture
    else if(id==='round'||id==='sourceTip'||id==='useTip'){
-     recipe.tip=id==='round'?'round':id==='sourceTip'?'source':'custom';delete recipe.registered
+     recipe.tip=id==='round'?'round':id==='sourceTip'?'source':'custom';delete recipe.registered;resetOrder('tipOrder')
      if(recipe.tip!=='source'&&recipe.combine==='tips')recipe.combine='groups'
    }else if(id==='clear'){
      setTip('');original='';await paintTip('')

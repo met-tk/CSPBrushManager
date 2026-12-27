@@ -24,7 +24,7 @@ FILE_ID = re.compile(r'(sut-[a-f0-9]{64})(?:\.(0|[1-9]\d{0,2}))?')
 LOCAL_ID = re.compile('[a-f0-9]{32}')
 PROJECT_ID = re.compile(r'\d{8}-\d{6}-\d{6}-[0-9a-f]{8}')
 FIELDS = {'name', 'base', 'partner', 'initial', 'tip', 'combine', 'groups', 'rotationMode',
-          'noTexture', 'values', 'curves', 'inputs', 'locks', 'registered'}
+          'noTexture', 'values', 'curves', 'inputs', 'locks', 'registered', 'tipOrder', 'dualTipOrder'}
 
 
 def _reference_name(name):
@@ -256,6 +256,18 @@ class Workshop:
                 raise ValueError('这个 .sut 没有已注册的图像笔尖')
             v.update(BrushUsePatternImage=1, BrushPatternImageArray=blob,
                      BrushPatternNameVersion=donor.current.get('BrushPatternNameVersion', 1))
+        # Indices refer to the untouched donor sequence, never to paths from
+        # the browser. Duplicates intentionally repeat a tip in the stroke.
+        for field, prefix in (('tipOrder', 'Brush'), ('dualTipOrder', 'Dual')):
+            if field not in recipe:
+                continue
+            col = prefix + 'PatternImageArray'
+            refs = sut.refs(v.get(col)) if v.get(prefix + 'UsePatternImage') else []
+            order = recipe[field]
+            if (not isinstance(order, list) or not 1 <= len(order) <= sut.MAX_ASSETS or
+                    any(type(i) is not int or not 0 <= i < len(refs) for i in order)):
+                raise ValueError('笔尖顺序与笔刷来源不匹配，请还原笔尖列表')
+            v[col] = sut.encode_refs([refs[i] for i in order])
         return a, b, v
 
     @staticmethod
@@ -283,18 +295,24 @@ class Workshop:
         registered = self.source(recipe['registered']) if recipe.get('registered') else None
         owners = self._owners(a, b, registered)
         assets, names, missed = [], [], 0
+        sequences = {}
         for slot, col in enumerate(stroke.cols):
             urls, labels = [], []
             if slot == 0 and recipe.get('tip') == 'custom':
                 urls.append('custom')
                 labels.append('自绘笔尖')
             elif stroke.active(v, slot):
+                entries = []
+                if slot % 2 == 0:
+                    sequences['dualTipOrder' if slot else 'tipOrder'] = entries
                 for ref in sut.refs(v.get(col)):
+                    entries.append(dict(name=ref[2], src=None))
                     try:
                         if len(urls) >= 64:
                             missed += 1
                             continue
                         urls.append(self._picture(owners[ref[0]], ref))
+                        entries[-1]['src'] = urls[-1]
                         labels.append(ref[2])
                     except (ValueError, KeyError, OSError, SyntaxError):
                         missed += 1
@@ -302,7 +320,7 @@ class Workshop:
             names.append(labels)
         item = dict(v=v, active=assets, NodeInputOp=a.node['NodeInputOp'])
         settings = stroke.paint_settings({'workshop': item}, 'workshop')
-        return dict(brush=settings, assets=assets, labels=names, missing=missed,
+        return dict(brush=settings, assets=assets, labels=names, missing=missed, sequences=sequences,
                     baseName=a.name, partnerName=b.name if b else '',
                     hasInitial=bool(a.initial.get('BrushSize')), **model.panel(v))
 

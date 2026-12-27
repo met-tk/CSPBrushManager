@@ -310,6 +310,26 @@ class RecipeStore(unittest.TestCase):
         self.two = self.work.import_sut(fixture('b', BrushSize=38))['id']
         self.r = dict(base=self.one, partner=self.two, name='新笔刷', combine='dual')
 
+    def test_order_repeat_remove_and_reopen_references_without_duplicating_materials(self):
+        r = dict(self.r, combine='tips', tipOrder=[1, 0, 1])
+        record = self.work.save(r, None)
+        loaded = self.work.open(record['id'])['recipe']
+        preview = self.work.preview(loaded)
+        self.assertEqual([x['name'] for x in preview['sequences']['tipOrder']], ['笔尖 b', '笔尖 a', '笔尖 b'])
+        self.work.export(loaded, 'sut')
+        result = sut.read(self.work.last_export.read_bytes())
+        self.assertEqual(len(result.materials), 2)
+        for v in (result.current, result.initial):
+            self.assertEqual([x[2] for x in sut.refs(v[stroke.cols[0]])], preview['labels'][0])
+        self.work.export(dict(r, tipOrder=[1]), 'sut')
+        self.assertEqual(len(sut.read(self.work.last_export.read_bytes()).materials), 1)
+        dual = self.work.preview(dict(self.r, dualTipOrder=[0, 0]))
+        self.assertEqual(dual['labels'][2], ['笔尖 b', '笔尖 b'])
+        for invalid in [[], [True], [0, -1], [2], '10', [0] * 257]:
+            with self.assertRaises(ValueError):
+                self.work.preview(dict(r, tipOrder=invalid))
+        self.assertEqual(self.work.preview(self.r)['labels'][0], ['笔尖 a'])
+
     def test_immutable_versions_and_complete_sut_export(self):
         first = self.work.save(self.r, None)
         self.r['values'] = {'Opacity': 61}
