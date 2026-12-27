@@ -90,8 +90,25 @@ def exercise_brushes(page, nodes, errors):
         window.testBrush = async id => {
             await choose(id)
             if(changed()) throw Error('Selecting a tool changed the canvas ' + id)
-            stroke(.32, .47, .78, .53)
-            if(!changed()) stroke(.82, .32, .28, .67, 'mouse')
+            // At native scale a sparse 2000 px spray can legitimately miss a
+            // 701 x 378 pad. Keep its actual size, density and scatter radius.
+            // Only for sprays larger than the paper, probe a reproducible
+            // sequence of positions. Still require visible ink and exact undo.
+            const paper=document.getElementById('paintPaper')
+            const oversized=Number(document.getElementById('paintSize').value)>
+                Math.min(paper.clientWidth,paper.clientHeight)
+            const spread=oversized&&(await api('paint_settings',{uid:id})).brush?.spray
+            const random=Math.random
+            let seed=0x42727573
+            try{
+                if(spread)Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+                for(let j=0;j<(spread?16:1);j++){
+                    stroke(.32, .47, .78, .53)
+                    if(changed())break
+                    stroke(.82, .32, .28, .67, 'mouse')
+                    if(changed())break
+                }
+            }finally{Math.random=random}
             if(!changed()) return false
             paintPad.action('paintUndo')
             if(changed()) throw Error('Stroke did not undo cleanly ' + id)

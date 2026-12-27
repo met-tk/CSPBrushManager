@@ -1060,12 +1060,14 @@ def run_packaged():
         updater.verify_package(package.DIST / package.ZIP_NAME, candidate, root)
         tests = root / 'tests'
         tests.mkdir()
-        for name in ['workshop_ui_smoke.py', 'test_workshop.py', 'test_layout.py']:
+        checks = ['workshop_ui_smoke.py', 'workshop_color_smoke.py', 'brush_native_smoke.py',
+                  'correction_smoke.py']
+        for name in [*checks, 'test_workshop.py', 'test_layout.py']:
             shutil.copyfile(ROOT / 'tests' / name, tests / name)
         assert not (root / 'brushworkshop').exists()
         assert (root / '.runtime/brushworkshop/workshop.js').is_file()
-        subprocess.run([sys.executable, '-B', '-X', 'utf8', tests / 'workshop_ui_smoke.py'],
-                       cwd=root, check=True)
+        for name in checks:
+            subprocess.run([sys.executable, '-B', '-X', 'utf8', tests / name], cwd=root, check=True)
         print('PASS packaged workshop', package.VERSION)
 
 
