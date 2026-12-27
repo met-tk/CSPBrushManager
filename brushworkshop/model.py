@@ -55,7 +55,12 @@ EFFECTS = ('BrushSizeEffector', 'BrushOpacityEffector', 'BrushFlowEffector',
            'DualSpraySizeEffector', 'DualSprayDensityEffector')
 LINE = [[0., 0.], [1., 1.]]
 # Only user-editable scalar fields. Never bind arbitrary JSON keys into SQLite.
+# Modes 28 and 30 did not produce a distinct ink operation on pen or
+# brush sub-tools. Keep unrecognized input values for a lossless export.
+INK_MODES = frozenset(range(35)) - {28, 30}
+
 LIMITS = {
+    'CompositeMode': (0, 34),
     'BrushSize': (.1, 10000), 'BrushSizeUnit': (0, 2), 'AntiAlias': (0, 3),
     'Opacity': (0, 100), 'BrushFlow': (0, 100), 'BrushHardness': (1, 100),
     'BrushInterval': (.1, 2000), 'BrushAutoIntervalType': (0, 3),
@@ -316,7 +321,8 @@ def compose(a, b, recipe):
     if not isinstance(controls, dict) or not isinstance(curves, dict):
         raise ValueError('参数设置无效')
     for key, val in controls.items():
-        if key not in LIMITS or (key in UNITS and val not in (0, 2)):
+        if (key not in LIMITS or (key in UNITS and val not in (0, 2)) or
+                (key == 'CompositeMode' and (type(val) is not int or val not in INK_MODES))):
             raise ValueError('不支持的笔刷设置')
         v[key] = _numeric(val, *LIMITS[key], TABLES['Variant'][key] == 'INTEGER')
     if 'BrushUseWaterColor2' in controls:

@@ -218,6 +218,17 @@ class PaintSettingsTests(unittest.TestCase):
         self.assertFalse(plain['ribbon'])
         self.assertEqual(plain['pressure']['spacing'], [[0, 0], [1, 1]])
 
+    def test_native_blend_and_running_color_ignore_dormant_ink_modes(self):
+        for kind in (0, 1, 2):
+            for mode in (0, 2, 8, 27):
+                data = params(BrushUseWaterColor2=1, BrushWaterColor=kind, CompositeMode=mode)
+                settings = stroke.paint_settings(data, 'A')
+                self.assertEqual(settings['compositeMode'], mode if kind==2 else 0)
+                self.assertEqual(settings['eraser'], kind==2 and mode==27)
+                self.assertEqual(data['A']['v']['CompositeMode'], mode)
+                data['A']['v']['BrushUseWaterColor2'] = 0
+                self.assertEqual(stroke.paint_settings(data, 'A')['compositeMode'], mode)
+
     def test_eraser_keeps_its_tip_and_disables_paint_mixing(self):
         for op, mode in ((12, 0), (10, 27), (11, 27)):
             with self.subTest(op=op):

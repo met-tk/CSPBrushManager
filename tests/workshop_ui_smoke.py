@@ -2,12 +2,15 @@
 
 Use python -B -X utf8 tests/workshop_ui_smoke.py. Pass --local to read an
 isolated copy of the installed library in place of the synthetic tools.
+Use --portable to run the synthetic test directly from the verified release ZIP.
 """
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
+import shutil
 from pathlib import Path
 import sqlite3
 import struct
@@ -116,6 +119,77 @@ def pixels(page, selector):
         for(let i=3;i<data.length;i+=4)if(data[i]){count++;hash=(Math.imul(hash,37)+data[i]+i)>>>0}
         return [count,hash]
     }""")
+
+
+def check_ink_modes(page):
+    canvas = page.locator('#paintCanvas')
+    previous = pixels(page, '#paintCanvas')
+    color = page.locator('#paintColor')
+    original_color = color.input_value()
+    box = canvas.bounding_box()
+    x,y = int(box['width']*.48),int(box['height']*.55)
+
+    def tap(mode, rgb, opacity, **fields):
+        page.evaluate("""async ([mode,rgb,opacity,fields])=>{
+            const recipe={base:'round',name:'合成模式',values:{
+                BrushSize:90,BrushFlow:100,BrushHardness:100,BrushUseWaterColor2:0,
+                BrushAdjustFlowByInterval:0,CompositeMode:mode,Opacity:opacity,...fields},
+                curves:{BrushSizeEffector:{enabled:false}}}
+            const data=await api('workshop_preview',{recipe})
+            const effective=fields.BrushUseWaterColor2&&fields.BrushWaterColor!==2?0:mode
+            if(data.brush.compositeMode!==effective)throw Error('unexpected ink mode')
+            await paintPad.workshopBrush(data,recipe.name)
+            const color=document.querySelector('#paintColor')
+            color.value=rgb;color.dispatchEvent(new Event('input'))
+        }""",[mode,rgb,opacity,fields])
+        page.mouse.click(box['x']+x,box['y']+y)
+        return canvas.evaluate("""(c,[x,y])=>{
+            const {width,height}=c.getBoundingClientRect()
+            return Array.from(c.getContext('2d').getImageData(x*c.width/width,y*c.height/height,1,1).data)
+        }""",[x,y])
+
+    # A clipping mode must leave an empty layer untouched.
+    assert tap(8,'#b94f9a',70)[3] == 0
+    assert pixels(page, '#paintCanvas') == previous
+    assert tap(0,'#46b0ce',100,BrushSize=150) == [70,176,206,255]
+    ground = pixels(page, '#paintCanvas')
+    for mode,expected in [(2,[57,90,149,255]),(8,[164,193,227,255]),(12,[200,231,255,255]),
+                          (21,[102,121,98,255]),(25,[170,128,189,255]),(27,[70,176,206,76]),
+                          (31,[185,79,154,179]),(32,[39,145,175,255]),(34,[70,176,206,255])]:
+        result = tap(mode,'#b94f9a',70)
+        assert all(abs(actual-ref)<=3 for actual,ref in zip(result,expected)), (mode,result,expected)
+        if mode!=34:
+            page.locator('[data-act=paintUndo]').click()
+        assert pixels(page, '#paintCanvas') == ground
+    page.locator('[data-act=paintUndo]').click()
+    assert pixels(page, '#paintCanvas') == previous
+    for kind in range(3):
+        active = dict(BrushUseWaterColor2=1, BrushWaterColor=kind, BrushMixColor=100,
+                      BrushMixAlpha=100, BrushMixColorExtension=0, BrushColorMixingMode=0, BrushBlur=0)
+        # Dabs must accumulate within the stroke without exceeding its opacity.
+        tap(0,'#b94f9a',40,BrushFlow=50,BrushInterval=10,BrushAutoIntervalType=0,**active)
+        page.locator('[data-act=paintUndo]').click()
+        page.mouse.move(box['x']+x-130,box['y']+y)
+        page.mouse.down()
+        page.mouse.move(box['x']+x+130,box['y']+y,steps=32)
+        page.mouse.up()
+        middle = canvas.evaluate("""(c,[x,y])=>c.getContext('2d').getImageData(x,y,1,1).data[3]""",[x,y])
+        assert abs(middle-102)<=2, (kind,middle)
+        page.locator('[data-act=paintUndo]').click()
+        assert pixels(page, '#paintCanvas')==previous
+        tap(0,'#46b0ce',100,BrushSize=150)
+        for amt,flow,mode,ref in [
+            (100,100,0,[[110,142,188],[110,142,188],[151,108,170]]),
+            (50,100,0,[[80,167,201],[90,159,197],[84,164,200]]),
+            (100,35,0,[[91,158,197],[91,158,197],[98,152,193]]),
+            (100,100,2,[[110,142,188],[110,142,188],[57,90,149]]),
+            (100,100,8,[[110,142,188],[110,142,188],[164,193,227]])]:
+            actual=tap(mode,'#b94f9a',70,**dict(active,BrushMixColor=amt,BrushFlow=flow))
+            assert actual[3]==255 and all(abs(a-b)<=2 for a,b in zip(actual,ref[kind])), (kind,amt,flow,mode,actual)
+            page.locator('[data-act=paintUndo]').click()
+        page.locator('[data-act=paintUndo]').click()
+        assert pixels(page, '#paintCanvas')==previous
+    color.evaluate("(c,v)=>{c.value=v;c.dispatchEvent(new Event('input'))}", original_color)
 
 
 def check_round_tips(page):
@@ -420,6 +494,7 @@ def run(page, folder, url, local):
         assert pixels(page, '#wsStrip')[0] > 20
         shot('wide')
         if not local:
+            check_ink_modes(page)
             check_round_tips(page)
             check_crossed_tips(page)
             check_taper_stamps(page)
@@ -769,6 +844,20 @@ def run(page, folder, url, local):
                 assert db.execute('SELECT BrushSize, BrushSizeUnit, BrushUseRevision FROM Variant '
                                   'LIMIT 1').fetchone() == (5.1,2,1)
             click('new')
+            click('tab-shape')
+            composite = page.locator('[data-field=CompositeMode]')
+            expect(composite.locator('option')).to_have_count(33)
+            composite.select_option('2')
+            settle()
+            click('tab-mix')
+            page.locator('[data-field=BrushUseWaterColor2]').check()
+            settle()
+            click('tab-shape')
+            expect(composite).to_be_disabled()
+            expect(composite).to_have_value('2')
+            click('undo')
+            settle()
+            expect(composite).to_be_enabled()
             click('tip')
             # Pasting into the editor preserves transparent margins until an explicit crop.
             page.locator('#wsTipCanvas').evaluate("""async (canvas, bytes) => {
@@ -806,6 +895,32 @@ def run(page, folder, url, local):
         raise
 
 
+def run_packaged():
+    """Use the actual archive layout, without imports from the source checkout."""
+    sys.path.insert(0, str(ROOT))
+    import updater
+    from tools import package_portable as package
+
+    if QA.is_symlink() or QA.is_junction():
+        raise RuntimeError('Refusing redirected test folder')
+    QA.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=QA, prefix='workshop-portable-') as folder:
+        feed = json.loads((package.DIST / package.FEED_NAME).read_bytes())
+        candidate = updater.select_release([feed], '0.0.0', 'portable')
+        assert candidate['version'] == package.VERSION
+        root = Path(folder) / 'app'
+        updater.verify_package(package.DIST / package.ZIP_NAME, candidate, root)
+        tests = root / 'tests'
+        tests.mkdir()
+        for name in ['workshop_ui_smoke.py', 'test_workshop.py', 'test_layout.py']:
+            shutil.copyfile(ROOT / 'tests' / name, tests / name)
+        assert not (root / 'brushworkshop').exists()
+        assert (root / '.runtime/brushworkshop/workshop.js').is_file()
+        subprocess.run([sys.executable, '-B', '-X', 'utf8', tests / 'workshop_ui_smoke.py'],
+                       cwd=root, check=True)
+        print('PASS packaged workshop', package.VERSION)
+
+
 def main():
     from playwright.sync_api import sync_playwright
     local = '--local' in sys.argv
@@ -838,7 +953,9 @@ def main():
 
 
 if __name__ == '__main__':
-    if '--serve' in sys.argv:
+    if '--portable' in sys.argv:
+        run_packaged()
+    elif '--serve' in sys.argv:
         serve(Path(sys.argv[2]), '--local' in sys.argv)
     else:
         main()

@@ -575,6 +575,24 @@ class RecipeStore(unittest.TestCase):
         self.work.export(r, 'abr', uri)
         self.assertIn(b'8BIMsamp', self.work.last_export.read_bytes())
 
+    def test_ink_modes_are_inherited_overridden_and_kept_separate_from_dual_composition(self):
+        partner = self.work.import_sut(fixture('b', CompositeMode=12))['id']
+        recipe = dict(self.r, partner=partner, groups=['ink'], values={'DualBrushCompositeMode': 8})
+        self.assertEqual(self.work.preview(recipe)['brush']['compositeMode'], 12)
+        for mode in sorted(model.INK_MODES):
+            recipe['values']['CompositeMode'] = mode
+            a, b, v = self.work._recipe(recipe)
+            back = sut.read(self.work._package('叠色测试', a, b, v, v)).current
+            self.assertEqual((back['CompositeMode'], back['DualBrushCompositeMode']), (mode, 8))
+        for invalid in (28, 30, -1, 35, 2.5, True, None, []):
+            with self.assertRaises(ValueError):
+                self.work.preview(dict(recipe, values={'CompositeMode':invalid}))
+        # An unsupported source value should still survive when never edited.
+        for mode in (28, 30):
+            base = self.work.import_sut(fixture(None, CompositeMode=mode))['id']
+            self.work.export(dict(base=base, name='原样'), 'sut')
+            self.assertEqual(sut.read(self.work.last_export.read_bytes()).current['CompositeMode'], mode)
+
     def test_register_tip_keeps_hand_edited_parameters(self):
         r = dict(base='round', name='接回笔尖', tip='source', registered=self.one,
                  values={'BrushSize': 99, 'BrushMixColor': 45, 'BrushRotation': 18.5})

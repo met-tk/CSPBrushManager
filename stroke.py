@@ -169,7 +169,7 @@ _STROKE_TOOLS = _AREA_PENS | _POLY_TOOLS | {
 def tool_type(v):
     pair = v.get('NodeInputOp'), v.get('NodeOutputOp')
     if pair in ((10, 10), (11, 11)):
-        if v.get('CompositeMode') == 27:
+        if _ink_mode(v) == 27:
             return 'eraser'
         if not _mix_enabled(v):
             return None
@@ -534,6 +534,14 @@ def _paint_distance(v, key, default=0):
 
 def _mix_enabled(v):
     return bool(_paint_number(v, 'BrushUseWaterColor2', _paint_number(v, 'BrushUseWaterColor', 0)))
+
+
+def _ink_mode(v):
+    # The native selector is disabled while Blend or Running Color is
+    # active. Preserve dormant fields in the recipe and file, not the dab.
+    if v.get('BrushUseWaterColor2') and v.get('BrushWaterColor') != 2:
+        return 0
+    return v.get('CompositeMode')
 
 
 def _figure_kind(v):
@@ -1007,7 +1015,7 @@ def paint_settings(params, uid):
     if not item:
         return None
     v, active = item['v'], item['active']
-    mode = v.get('CompositeMode')
+    mode = _ink_mode(v) if item['NodeInputOp'] in (10, 11) else v.get('CompositeMode')
     mode = mode if type(mode) is int and 0 <= mode <= 255 else 0
     tool_type = item.get('toolType') or 'brush'
     eraser = item['NodeInputOp'] == 12 or mode == 27 or tool_type == 'eraser'

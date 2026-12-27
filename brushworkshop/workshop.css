@@ -2,43 +2,45 @@
 #paintPanel:not(.workshop) .wsPane{display:none}
 #paintPanel.workshop{
  --source-width:240px;--detail-width:285px;
+ --ws-raised:color-mix(in srgb,var(--ink) 4%,var(--panel));
+ --ws-border:color-mix(in srgb,var(--dim) 29%,var(--panel));
  inset:6px!important;width:auto!important;height:auto!important;z-index:35;
  grid-template-columns:var(--source-width) minmax(0,1fr) var(--detail-width);
  grid-template-rows:46px 35px 38px minmax(0,1fr) 34px clamp(118px,19vh,180px);
  background:var(--panel);box-shadow:0 12px 48px #08090cc4;isolation:isolate
 }
 #paintPanel.workshop #paintHead{grid-area:2/2}
-#paintPanel.workshop #paintBar{grid-area:3/2;background:#323338}
+#paintPanel.workshop #paintBar{grid-area:3/2;background:var(--ws-raised)}
 #paintPanel.workshop #paintPaper{grid-area:4/2}
-#paintPanel.workshop #paintFoot{grid-area:5/2;background:#323338}
+#paintPanel.workshop #paintFoot{grid-area:5/2;background:var(--ws-raised)}
 #paintPanel.workshop #paintGrip{cursor:default}
 #paintPanel.workshop :is(#paintResize,#paintGrip [data-i="grip"],#paintWindow [data-act="paintExpand"],#paintWindow [data-act="paintClose"],#paintWindow [data-act="workshop"]){display:none}
 #paintPanel.workshop #paintName{font-size:12px;color:var(--dim)}
 #paintPanel.workshop #paintBar,#paintPanel.workshop #paintHead,#paintPanel.workshop #paintFoot{min-width:0}
-#paintPanel.workshop #paintHead{background:#2e2f34}
+#paintPanel.workshop #paintHead{background:var(--panel)}
 .wsPane{min-width:0;min-height:0}
 .wsPane :is(input,select,canvas,button):focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .wsPane :is(input[type=text],input[type=number],select,.wsFilter){
- font:inherit;min-width:0;height:28px;line-height:1.3;color:#eaedf2;background:var(--base);
- border:1px solid #484a50;border-radius:4px;padding:0 7px;caret-color:var(--blue)
+ font:inherit;min-width:0;height:28px;line-height:1.3;color:var(--ink);background:var(--base);
+ border:1px solid var(--ws-border);border-radius:5px;padding:0 7px;caret-color:var(--blue)
 }
 .wsPane select{padding:0 3px;text-overflow:ellipsis}
 .wsPane option{background:var(--panel);color:var(--ink)}
-.wsPane :is(input[type=text],select,input[type=number]):hover{border-color:#686d77}
+.wsPane :is(input[type=text],select,input[type=number]):hover{border-color:color-mix(in srgb,var(--dim) 50%,var(--base))}
 .wsPane :is(input[type=checkbox],input[type=range]){accent-color:var(--blue)}
 .wsPane input[type=range]{appearance:none;background:none;cursor:ew-resize;padding:0;height:19px;margin:0;min-width:0}
-.wsPane input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#575b63}
-.wsPane input[type=range]::-webkit-slider-thumb{appearance:none;width:12px;height:12px;margin-top:-4px;background:#c1d9f7;border-radius:50%}
+.wsPane input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:3px;background:var(--ws-border)}
+.wsPane input[type=range]::-webkit-slider-thumb{appearance:none;width:12px;height:12px;margin-top:-4px;background:var(--blue);border-radius:50%}
 #paintPanel .wsPane button{height:28px;width:28px}
 #paintPanel .wsPane button svg{height:17px;width:17px;stroke-width:1.65}
-#paintPanel .wsPane button.on{background:#465973;color:#e3f0ff}
-#paintPanel .wsPane button.on:hover{background:#546988}
+#paintPanel .wsPane button.on{background:var(--select,#46546d);color:var(--ink)}
+#paintPanel .wsPane button.on:hover{background:color-mix(in srgb,var(--select,#46546d) 84%,var(--blue))}
 #paintPanel .wsPane button:disabled{color:#7c7f87}
 #paintPanel .wsPane :is(.wsSectionTitle,.wsLine,.wsModes){display:flex;align-items:center;gap:5px}
 #wsBar{
  grid-area:1/1/2/-1;padding:0 10px 0 14px;
  display:flex;align-items:center;gap:5px;border-bottom:1px solid var(--line);
- background:#333439;box-shadow:0 1px 3px #11121626
+ background:var(--ws-raised);box-shadow:0 1px 3px #11121626
 }
 #wsBar .wsTitle{display:flex;align-items:center;gap:9px;width:calc(var(--source-width) - 19px);font-size:14px}
 #wsBar .wsTitle svg{color:var(--blue);width:21px;height:21px}
@@ -46,7 +48,7 @@
 #wsBar .wsReveal{display:none}
 #wsBar .sep{height:20px;margin:0 3px}
 #wsName{width:clamp(126px,23vw,356px);font-weight:550}
-#wsDirty{font-size:11px;min-width:38px;margin:0 4px;color:var(--dim);white-space:nowrap}
+#wsDirty{font-size:12px;min-width:38px;margin:0 4px;color:var(--dim);white-space:nowrap}
 #wsVersionBar{margin-left:auto;min-width:36px;width:clamp(94px,14vw,228px)}
 #wsVersions{width:100%;font-size:12px}
 #wsFormat{font:600 11px var(--mono);color:var(--blue);letter-spacing:.03em;margin-left:4px}
@@ -54,13 +56,13 @@
 #wsBar [data-act=ws-close]{margin-left:6px}
 #wsGroup{
  position:fixed;inset:54px 18px auto auto;margin:0;width:min(365px,calc(100vw - 36px));
- max-height:calc(100dvh - 110px);padding:3px 12px 10px;background:#323338;color:var(--ink);
- border:1px solid #55575c;border-radius:6px;box-shadow:0 14px 44px #1212169c
+ max-height:calc(100dvh - 110px);padding:3px 12px 10px;background:var(--ws-raised);color:var(--ink);
+ border:1px solid var(--ws-border);border-radius:6px;box-shadow:0 14px 44px #1212169c
 }
 #wsGroup:popover-open{display:flex;flex-direction:column;gap:4px}
 #wsGroup .wsSectionTitle{height:32px}
 #wsGroup :is(.wsLine,.wsSectionTitle,input[type=text]){flex:none}
-#wsGroup :is(small,output,#wsGroupHint){color:var(--dim);font-size:11px}
+#wsGroup :is(small,output,#wsGroupHint){color:var(--dim);font-size:12px}
 #wsGroupHint{overflow-wrap:anywhere}
 #wsMembers{min-height:0;overflow:auto;overscroll-behavior:contain;margin:6px -4px;border-block:1px solid var(--line)}
 .wsMember{display:flex;align-items:center;gap:7px;min-height:32px;padding:2px 6px;cursor:pointer}
@@ -71,8 +73,8 @@
 .wsMember small{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
 #wsCompare{
  position:fixed;inset:0;margin:auto;width:min(748px,calc(100vw - 38px));height:fit-content;
- max-height:calc(100dvh - 48px);padding:0 14px 14px;background:#2d2e32;color:var(--ink);
- border:1px solid #5c6068;border-radius:6px;box-shadow:0 12px 50px #0d0e1377;overflow:auto
+ max-height:calc(100dvh - 48px);padding:0 14px 14px;background:var(--panel);color:var(--ink);
+ border:1px solid var(--ws-border);border-radius:6px;box-shadow:0 12px 50px #0d0e1377;overflow:auto
 }
 #wsCompare::backdrop{background:#1012175c}
 #wsVariants{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:13px 16px}
@@ -81,12 +83,12 @@
 .wsVariantHead b{font:600 11px var(--mono);color:var(--blue)}
 .wsVariantHead span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
 #paintPanel #wsVariants button{position:relative;display:block;width:100%;height:107px;padding:0;
- background:#f0efeb;color:#304460;border-radius:2px;overflow:hidden}
+ background:#f0efeb;color:#304460;border-radius:3px;overflow:hidden}
 #paintPanel #wsVariants button:is(:focus-visible,:hover){outline:3px solid var(--blue);outline-offset:1px}
 #paintPanel #wsVariants button svg{position:absolute;top:5px;right:5px;opacity:0}
 #paintPanel #wsVariants button:is(:focus-visible,:hover) svg{opacity:1}
 #wsVariants canvas{display:block;width:100%;height:100%;pointer-events:none}
-#wsVariants #wsBaseline{height:107px;background:#f0efeb;border-radius:2px}
+#wsVariants #wsBaseline{height:107px;background:#f0efeb;border-radius:3px}
 .wsSide{background:var(--panel);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 #wsOrigins{grid-area:2/1/-1/2;border-right:1px solid var(--line);padding:0 5px 16px 12px}
 #wsSettings{grid-area:2/3/-1/4;border-left:1px solid var(--line);padding:0 7px 16px 13px}
@@ -96,9 +98,9 @@
 .wsFilter:focus-within{outline:1px solid var(--blue)}
 .wsFilter svg{width:15px;color:var(--dim);flex:none}
 .wsFilter input{outline:none;border:0;background:none;width:100%;min-width:0;font-size:12px}
-.wsFilter input::placeholder{color:#a4a8b2}
+.wsFilter input::placeholder{color:var(--dim)}
 .wsSource{padding:7px 0 5px}
-.wsSource select{width:100%;background:#303136;font-size:12px}
+.wsSource select{width:100%;background:var(--ws-raised);font-size:12px}
 #wsSamples{width:100%;margin-top:5px;font-size:12px}
 .wsDonorPreview{min-height:36px;display:grid;align-items:center;grid-template-columns:21px minmax(0,1fr) 28px;gap:5px}
 .wsDonorPreview strong{display:flex;align-items:center;gap:3px;font-size:12px;color:var(--blue);font-family:var(--mono)}
@@ -106,16 +108,16 @@
 .wsSource:nth-child(2) strong{color:var(--teal)}
 .wsDonorPreview img{width:100%;height:34px;object-fit:contain}
 .wsDonorPreview canvas{width:100%;height:34px;display:block;filter:brightness(0) invert(.93);pointer-events:none}
-.wsSourceGlyph{display:flex;align-items:center;justify-content:center;min-height:30px;color:#9096a2}
-#wsLeftHead{margin-top:7px;padding-top:4px;border-top:1px solid #47484f}
+.wsSourceGlyph{display:flex;align-items:center;justify-content:center;min-height:30px;color:var(--dim)}
+#wsLeftHead{margin-top:7px;padding-top:4px;border-top:1px solid var(--ws-border)}
 #wsGenes{display:flex;flex-direction:column;gap:1px}
 .wsModes{padding:3px 0 7px}
 .wsGene{min-height:34px;display:grid;grid-template-columns:minmax(0,1fr) 28px 28px 28px;gap:3px;align-items:center}
-.wsGene>span{display:flex;align-items:center;gap:8px;color:#d5d7dd;font-size:12px;white-space:nowrap}
-.wsGene>span svg{color:#a7acb5;width:15px;height:15px}
+.wsGene>span{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:12px;white-space:nowrap}
+.wsGene>span svg{color:var(--dim);width:15px;height:15px}
 #paintPanel .wsGene button{height:25px}
-#paintPanel .wsGene button.on[data-act^=ws-b-]{color:#b0f0d9;background:#294f45}
-#paintPanel .wsGene button[data-act^=ws-lock-]:not(.on){color:#9297a1}
+#paintPanel .wsGene button.on[data-act^=ws-b-]{color:var(--teal);background:color-mix(in srgb,var(--teal) 17%,var(--base))}
+#paintPanel .wsGene button[data-act^=ws-lock-]:not(.on){color:var(--dim)}
 #paintPanel .wsGene button[data-act^=ws-lock-] svg{width:14px;height:14px}
 #paintPanel #wsTipTools{justify-content:space-between;padding-bottom:7px}
 #wsTipCanvas{
@@ -126,7 +128,7 @@
 #wsMaker .wsLine{height:36px;font-size:12px}
 .wsLine>span{min-width:36px;color:var(--dim);font-size:12px}
 .wsLine :is(input,select){flex:1;min-width:0}
-.wsLine output{min-width:29px;color:#dce6f7;text-align:right;font-size:12px}
+.wsLine output{min-width:29px;color:var(--blue);text-align:right;font-size:12px}
 #wsMaker .wsModes{margin-top:6px}
 #wsRegister,#wsHint{font-size:12px;line-height:1.65;color:var(--dim);margin:8px 0;overflow-wrap:anywhere}
 #wsTabs{display:flex;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid var(--subtle);padding-bottom:8px;margin-bottom:6px}
@@ -134,35 +136,35 @@
 #wsMaterials{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 0 8px;border-bottom:1px solid #404248;margin-bottom:6px}
 .wsAssetList{flex:1;min-width:0;display:flex;align-items:center;overflow:auto;gap:4px;min-height:42px}
 .wsAssetList img{flex:none;width:46px;height:46px;object-fit:contain;background:#e9e9e6;border-radius:3px;padding:2px}
-#paintPanel .wsAssetList button{flex:none;width:46px;height:46px;padding:0;cursor:grab;border-radius:4px;background:#e9e9e6;color:#525862}
+#paintPanel .wsAssetList button{flex:none;width:46px;height:46px;padding:0;cursor:grab;border-radius:5px;background:#e9e9e6;color:#525862}
 #paintPanel .wsAssetList button img{width:100%;height:100%;pointer-events:none}
 #paintPanel .wsAssetList button[aria-pressed=true]{border:2px solid var(--blue);padding:1px;background:#22262b}
 #paintPanel .wsAssetList button:focus-visible{outline:2px solid #fff;outline-offset:-5px}
-#paintPanel .wsAssetList button.wsTarget{outline:3px solid #8bd5bb;outline-offset:-3px}
+#paintPanel .wsAssetList button.wsTarget{outline:3px solid var(--teal);outline-offset:-3px}
 .wsSequence{flex:1 0 100%;min-width:0;gap:2px}
 #paintPanel .wsSequence button{width:25px;height:24px}
 .wsAssetList span{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim)}
-.wsAssetList span svg{color:#ced3db;width:23px;height:23px}
+.wsAssetList span svg{color:var(--ink);width:23px;height:23px}
 #wsFields h4{margin:15px 0 3px;border-top:1px solid var(--subtle);padding-top:11px;font-size:12px;font-weight:600}
 .wsParam{display:flex;align-items:center;min-height:32px;gap:6px;font-size:12px}
 .wsParam.adjusted :is(span,label){color:var(--blue)}
 .wsBool{cursor:pointer}
-.wsBool:has(:disabled){color:var(--dim);cursor:default;opacity:.68}
+:is(.wsBool,.wsSelect):has(:disabled){color:var(--dim);cursor:default;opacity:.84}
 .wsBool input{margin:0 3px 0 1px;width:15px;height:15px}
 .wsTaper{display:grid;gap:6px;grid-template-columns:1fr 52px 15px;align-items:center}
 .wsPane .wsTaper input[type=number]{height:23px;font:12px var(--mono);text-align:right}
 .wsTaper input:disabled{opacity:.44}
-.wsTaper small{font-size:11px;color:var(--dim)}
+.wsTaper small{font-size:12px;color:var(--dim)}
 .wsSelect select{flex:1;max-width:62%;height:25px;font-size:12px;margin-left:auto}
 .wsNumber{display:grid;grid-template-columns:minmax(0,1fr) 64px 17px;row-gap:0;column-gap:5px;padding:6px 0 1px}
 .wsNumber label{align-self:center}
-.wsNumber small{font-size:11px;color:var(--dim)}
+.wsNumber small{font-size:12px;color:var(--dim)}
 .wsNumber input[type=number]{height:23px;text-align:right;padding:0 6px;font-size:12px;font-family:var(--mono);max-width:100%}
 .wsNumber input[type=number]::-webkit-inner-spin-button{display:none}
 .wsNumber input[type=range]{width:100%;grid-column:1/-1}
 #wsPressure{padding-top:8px}
-#wsCurve{background:#222326;border-radius:4px;width:100%;aspect-ratio:1.4;display:block;touch-action:none;cursor:crosshair;margin:14px 0 6px}
-.wsAxes{display:flex;justify-content:space-between;color:var(--dim);font-size:11px;margin-bottom:8px}
+#wsCurve{background:var(--base);border-radius:5px;width:100%;aspect-ratio:1.4;display:block;touch-action:none;cursor:crosshair;margin:14px 0 6px}
+.wsAxes{display:flex;justify-content:space-between;color:var(--dim);font-size:12px;margin-bottom:8px}
 #wsPressure .wsLine{margin:5px 0}
 #wsFloor,#wsVelocity{width:64px}
 #wsPressure #wsInputSource{flex:0 0 72px}
@@ -171,8 +173,8 @@
  border-top:1px solid var(--line);background:var(--base)}
 #wsStrip{display:block;min-width:0;min-height:0;width:100%;height:100%;background:#e4e4df}
 .workshop:has(#paintPaper.dark) #wsStrip{background:#24262c}
-.wsSampleFoot{display:flex;align-items:center;gap:3px;padding:0 8px;background:#2d2e32}
-#wsStatus{font-size:12px;color:#c0c5ce;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsSampleFoot{display:flex;align-items:center;gap:3px;padding:0 8px;background:var(--panel)}
+#wsStatus{font-size:12px;color:var(--dim);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #wsStatus[data-kind=good]{color:var(--teal)}
 #wsStatus[data-kind=error],#wsStatus[data-kind=warning]{color:var(--warn)}
 @media(max-width:1150px){

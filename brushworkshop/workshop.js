@@ -23,6 +23,11 @@ const angles={0:'固定方向',16:'笔杆方向',32:'笔杆旋转',64:'沿笔画
 const particleAngles={0:'固定方向',64:'沿笔画方向',128:'随机方向',192:'沿笔画并随机',256:'朝向中心',384:'朝向中心并随机'}
 const textureModes={0:'正常',1:'正片叠底',2:'减去',3:'比较',4:'轮廓',5:'叠加',6:'颜色减淡',
  7:'颜色加深',8:'实色混合',9:'高度'}
+const inkModes={0:'正常',1:'变暗',2:'正片叠底',3:'颜色加深',4:'线性加深',5:'减去',6:'深色',
+ 7:'变亮',8:'滤色',9:'颜色减淡',10:'发光减淡',11:'添加',12:'添加（发光）',13:'浅色',
+ 14:'叠加',15:'柔光',16:'强光',17:'亮光',18:'线性光',19:'点光',20:'实色混合',21:'差值',
+ 22:'排除',23:'色相',24:'饱和度',25:'颜色',26:'亮度',27:'擦除',29:'背景',31:'替换透明度',
+ 32:'黑色加深',33:'白色减淡',34:'比较浓度'}
 const taperLabels={size:'笔刷尺寸',flow:'笔刷浓度',spacing:'间隔',thickness:'厚度',spraySize:'粒子尺寸',
  sprayDensity:'粒子密度',texture:'纹理浓度',mixAmount:'颜料量',mixDensity:'颜料浓度',mixBlur:'模糊',
  hue:'色相',saturation:'饱和度',value:'明度',subColor:'与副色混合'}
@@ -64,7 +69,7 @@ function controls(section,state){
  case 'shape':return [
   ['BrushSize','笔刷尺寸',.1,10000,.1,px,px==='px'?300:30],['BrushSizeUnit','单位',units],
   ...(Object.keys(v).some(k=>k.endsWith('Unit')&&v[k]===2)?[['previewDpi','试画分辨率',1,2400,1,'dpi',1200]]:[]),
-  ['Opacity','不透明度',0,100,1,'%'],['BrushFlow','笔刷浓度',0,100,1,'%'],
+  ['Opacity','不透明度',0,100,1,'%'],['CompositeMode','合成模式',inkModes],['BrushFlow','笔刷浓度',0,100,1,'%'],
   ['AntiAlias','抗锯齿',['无','弱','中','强']],['BrushAtLeast1Pixel','至少 1 像素'],
   ['BrushSizeSyncViewScale','按显示倍率调整笔径'],
   '笔尖形状',['BrushHardness','硬度',1,100,1,'%'],['BrushThickness','厚度',1,1000,1,'%',200],
@@ -677,6 +682,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  }
  function unavailable(key){
    const v=info.values
+   if(key==='CompositeMode'&&v.BrushUseWaterColor2&&v.BrushWaterColor!==2)return '关闭混合底色或选择指尖后可用'
    if(key==='BrushRibbon'||key==='DualRibbon'){
      const second=key==='DualRibbon'
      if(second?v.DualUseSpray:v.BrushUseSpray)return '关闭喷散后可用'
@@ -709,12 +715,12 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      const v=key==='previewDpi'?info.previewDpi:angle?info[key]:info.values[key]??defaults[key]??0
      const changed=(angle||key==='previewDpi')?recipe[key]!=null:recipe.values[key]!=null
      const cls='wsParam'+(changed?' adjusted':'')
+     const reason=unavailable(key)
      if(lo==null){
-       const reason=unavailable(key)
        return `<label class="${cls} wsBool" ${reason?'data-tip="'+esc(reason)+'"':''}><input type="checkbox" aria-label="${title}" data-field="${key}" ${v?'checked':''} ${reason?'disabled':''}><span>${title}</span></label>`
      }
-     if(typeof lo==='object')return `<label class="${cls} wsSelect"><span>${title}</span>
-      <select aria-label="${title}" data-field="${key}">${Object.entries(Object.hasOwn(lo,v)?lo:{...lo,[v]:'原始设置 '+v}).map(([id,text])=>`<option value="${id}" ${+id===v?'selected':''}>${text}</option>`).join('')}</select></label>`
+     if(typeof lo==='object')return `<label class="${cls} wsSelect" ${reason?'data-tip="'+esc(reason)+'"':''}><span>${title}</span>
+      <select aria-label="${title}" data-field="${key}" ${reason?'disabled':''}>${Object.entries(Object.hasOwn(lo,v)?lo:{...lo,[v]:'原始设置 '+v}).map(([id,text])=>`<option value="${id}" ${+id===v?'selected':''}>${text}</option>`).join('')}</select></label>`
      const label=unit?title+'（'+unit+'）':title
      return `<div class="${cls} wsNumber">
        <label for="ws-${key}">${title}</label>

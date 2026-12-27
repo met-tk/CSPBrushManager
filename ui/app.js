@@ -2749,6 +2749,87 @@ function createAreaEngine(){
  return {bounds,combine,relocate,scale,feather,smooth,bucket,enclosed,dust,contour,magnet,clip}
 }
 
+// CSP's Ink mode acts on the whole stroke after texture and dual coverage.
+// Some operations preserve the alpha of the existing layer. Others use
+// the layer color over white, then deposit new coverage (CSP 5.1 taps).
+function inkNeedsGround(mode){
+ return mode===3||mode>=6&&mode<=15||mode>=17&&mode<=20||mode>=23&&mode<=25||mode===32||mode===33
+}
+function compositeInk(mode,base,ink,opacity){
+ const clamp=x=>Math.min(1,Math.max(0,x))
+ const burn=(b,s)=>b>=1?1:s<=0?0:Math.max(0,1-(1-b)/s)
+ const dodge=(b,s)=>!b?0:s>=1?1:Math.min(1,b/(1-s))
+ const light=(b,s)=>s<=.5?2*b*s:1-2*(1-b)*(1-s)
+ const lum=(r,g,b)=>.299*r+.587*g+.114*b
+ const locks=inkNeedsGround(mode)
+ function channel(b,s,a){
+   switch(mode){
+     case 1:return Math.min(b,s)
+     case 2:return b*s
+     case 3:return burn(b,s)
+     case 4:return Math.max(0,b+s-1)
+     case 5:return Math.max(0,b-s)
+     case 7:return Math.max(b,s)
+     case 8:return b+s-b*s
+     case 9:return dodge(b,s)
+     case 10:return dodge(b,s*a)
+     case 11:return Math.min(1,b+s)
+     case 12:return Math.min(1,b+s*a)
+     case 14:return light(s,b)
+     case 15:return s<=.5?b-(1-2*s)*b*(1-b):b+(2*s-1)*((b<=.25?((16*b-12)*b+4)*b:Math.sqrt(b))-b)
+     case 16:return light(b,s)
+     case 17:return s<.5?burn(b,2*s):dodge(b,2*s-1)
+     case 18:return clamp(b+2*s-1)
+     case 19:return s<.5?Math.min(b,2*s):Math.max(b,2*s-1)
+     case 20:return b+s>1||b+s===1&&s<.5?1:0
+     case 21:return Math.abs(b-s)
+     case 22:return b+s-2*b*s
+     case 32:return clamp(b-a*a*.25)
+     case 33:return clamp(b+a*a*.25)
+     default:return s
+   }
+ }
+ for(let i=0;i<base.length;i+=4){
+   const a=ink[i+3]/255*opacity,b=base[i+3]/255
+   if(!ink[i+3]||!a&&mode!==31||locks&&!b)continue
+   // Replace alpha weights old coverage by the unpainted fraction of
+   // the tip, independently of the stroke opacity.
+   const alpha=locks?b:mode===31?a+b*(1-ink[i+3]/255):b+(1-b)*a
+   if(!alpha){base[i+3]=0;continue}
+   if(mode===27){base[i+3]*=1-a;continue}
+   if(mode===34){
+     if(a<=b)continue
+     for(let k=i;k<i+3;k++)base[k]=ink[k]
+     base[i+3]=a*255;continue
+   }
+   const w=mode===10||mode===12||mode===32||mode===33?1:mode===29?a*(1-b)/alpha:locks?a:a/alpha
+   let r=base[i]/255,g=base[i+1]/255,c=base[i+2]/255
+   let x=ink[i]/255,y=ink[i+1]/255,z=ink[i+2]/255
+   if(mode===6||mode===13){
+     if((lum(r,g,c)>lum(x,y,z))!==(mode===6))continue
+   }else if(mode>=23&&mode<=26){
+     const level=mode===26?lum(x,y,z):lum(r,g,c)
+     if(mode===23||mode===24){
+       const src=Math.max(x,y,z)-Math.min(x,y,z),back=Math.max(r,g,c)-Math.min(r,g,c)
+       const ratio=mode===23?(src?back/src:0):(back?src/back:0)
+       if(mode===24){x=r;y=g;z=c}
+       x*=ratio;y*=ratio;z*=ratio
+     }else if(mode===26){x=r;y=g;z=c}
+     const offset=level-lum(x,y,z)
+     x+=offset;y+=offset;z+=offset
+     const low=Math.min(x,y,z),high=Math.max(x,y,z)
+     const k=Math.min(low<0?level/(level-low):1,high>1?(1-level)/(high-level):1)
+     x=level+(x-level)*k;y=level+(y-level)*k;z=level+(z-level)*k
+   }else{
+     x=channel(locks?r:b*r+1-b,x,a)
+     y=channel(locks?g:b*g+1-b,y,a)
+     z=channel(locks?c:b*c+1-b,z,a)
+   }
+   base[i]=(r+(x-r)*w)*255;base[i+1]=(g+(y-g)*w)*255;base[i+2]=(c+(z-c)*w)*255
+   base[i+3]=alpha*255
+ }
+}
+
 // Keep the pad in the same asset as the library so 1.5 portable installations
 // can load the new UI through their existing, fixed update manifest.
 function createPaintPad(){
@@ -4884,6 +4965,7 @@ function createPaintPad(){
    else if(t==='vector')kind.textContent=vectorModes[brush.vector?.mode]||'矢量修正'
    else if(active.vector&&t==='brush')kind.textContent='矢量图层'
    else if(toolNames[t]&&!['watercolor','blend','smudge','blur'].includes(t))kind.textContent=toolNames[t]
+   if(!visibleInk&&!erase&&!transparentInk&&inkNeedsGround(brush.compositeMode)&&t==='brush'&&!mixActive())kind.textContent='需要已有笔迹'
    if(quick)kind.textContent='快速蒙版'
    kind.dataset.tip=kind.textContent
    kind.dataset.detail=hint||(!linked&&!forceSize&&!mixActive()&&hasSize()?'未启用笔压参数。可点左下笔径图标试压。':detail)
@@ -5839,15 +5921,36 @@ function createPaintPad(){
    return {surface:target,sx:0,sy:0}
  }
  function mergeMixed(r,ctx,x,y,w,h,background){
-   if(!r.second){ctx.putImageData(r.mixImage,0,0,x,y,w,h);return}
-   const other=materialSurface(r.second,x,y,w,h,r.second.mask??=make())
-   const m=other.surface.getContext('2d').getImageData(other.sx,other.sy,w,h).data
+   const partial=r.nativeMix&&r.b.opacity!==1
+   if(!r.second&&!partial&&!r.smear){ctx.putImageData(r.mixImage,0,0,x,y,w,h);return}
+   const other=r.second&&materialSurface(r.second,x,y,w,h,r.second.mask??=make())
+   const m=other&&other.surface.getContext('2d').getImageData(other.sx,other.sy,w,h).data
    const out=background.getContext('2d').getImageData(x,y,w,h),pixels=r.mixImage.data
+   if(r.smear){
+     // The smear method deposits a separate coat. Ink modes act on this
+     // coat once, never on the already composited document.
+     const top=ctx.createImageData(w,h).data
+     for(let j=0;j<h;j++){
+       const start=((y+j)*r.mixImage.width+x)*4
+       top.set(r.smear.subarray(start,start+4*w),j*w*4)
+       if(!m)continue
+       for(let i=0;i<w;i++){
+         const d=(j*w+i)*4,a=top[d+3]/255,b=m[d+3]/255
+         if(!a&&!b)continue
+         if(!a||r.b.dualColor&&b>a)for(let k=0;k<3;k++)top[d+k]=r.b.dualColor?m[d+k]:r.fgRgb[k]
+         top[d+3]=255*dualCoverage(r.b.dualMode,a,b)
+         if(r.finalizing&&r.b.waterEdge)r.coverage[(start>>2)+i]=top[d+3]
+       }
+     }
+     compositeInk(r.b.compositeMode,out.data,top,r.b.opacity)
+     ctx.putImageData(out,x,y)
+     return
+   }
    for(let j=0;j<h;j++)for(let i=0;i<w;i++){
      const dst=(j*w+i)*4,src=((y+j)*r.mixImage.width+x+i)*4
-     const cover=r.coverage[src>>2]/255,goal=dualCoverage(r.b.dualMode,cover,m[dst+3]/255)
-     if(r.finalizing&&r.b.waterEdge)r.coverage[src>>2]=255*goal
-     const amount=cover>0?Math.min(1,goal/cover):0
+     const cover=m?r.coverage[src>>2]/255:1,goal=m?dualCoverage(r.b.dualMode,cover,m[dst+3]/255):1
+     if(m&&r.finalizing&&r.b.waterEdge)r.coverage[src>>2]=255*goal
+     const amount=(partial?r.b.opacity:1)*(cover>0?Math.min(1,goal/cover):0)
      const a=out.data[dst+3]*(1-amount),b=pixels[src+3]*amount
      if(a+b>0)for(let c=0;c<3;c++)out.data[dst+c]=(a*out.data[dst+c]+b*pixels[src+c])/(a+b)
      out.data[dst+3]=a+b
@@ -5870,7 +5973,9 @@ function createPaintPad(){
      stretch:native?b.mixStretch:.62,blur:native?b.mixBlur:0,
      perceptual:native?b.mixPerceptual:true,linearity:native?b.mixLinearity:1}
 
-   return {b,random,mix,mixImage:image,fgRgb:hexToRgb(color),carry:{init:false,r:0,g:0,b:0,a:0},
+   const nativeMix=native&&(b.mixMode===2||mix.amount>.001||mix.density>.001)
+   return {b,random,mix,nativeMix,mixImage:image,fgRgb:hexToRgb(color),carry:{init:false,r:0,g:0,b:0,a:0},
+     smear:nativeMix&&b.mixMode===2?new Uint8ClampedArray(image.data.length):null,
      coverage:b.waterEdge?new Uint8ClampedArray(image.width*image.height):null,
      rawTips:a.tips.length?a.tips:null,
      ...textureField(b,a),
@@ -5922,6 +6027,22 @@ function createPaintPad(){
    r.bounds=[Math.max(0,x-pad),Math.max(0,y-pad),Math.min(canvas.width,x1+pad),Math.min(canvas.height,y1+pad)]
    r.dirty=r.bounds.slice();r.finalizing=true
  }
+ function compositeStroke(ctx,r,x,y,w,h,source,background){
+   const {surface,sx,sy}=source
+   const mode=r.erase?27:r.b.compositeMode||0
+   const opacity=clamp(r.b.opacity)
+   if(mode===0||mode===27||mode===29){
+     ctx.save();ctx.clearRect(x,y,w,h)
+     if(background)ctx.drawImage(background,x,y,w,h,x,y,w,h)
+     ctx.globalCompositeOperation=mode===27?'destination-out':mode===29?'destination-over':'source-over'
+     ctx.globalAlpha=opacity;ctx.drawImage(surface,sx,sy,w,h,x,y,w,h);ctx.restore()
+   }else{
+     const image=background?background.getContext('2d').getImageData(x,y,w,h):ctx.createImageData(w,h)
+     const top=surface.getContext('2d').getImageData(sx,sy,w,h)
+     compositeInk(mode,image.data,top.data,opacity)
+     ctx.putImageData(image,x,y)
+   }
+ }
  function present(){
    if(frame)cancelAnimationFrame(frame)
    frame=0
@@ -5943,13 +6064,9 @@ function createPaintPad(){
      ink.save();ink.globalCompositeOperation='source-atop';ink.fillStyle=r.color
      ink.fillRect(x,y,w,h);ink.restore()
    }
-   const {surface,sx,sy}=materialSurface(r,x,y,w,h,mask)
-   onScreen.save();onScreen.clearRect(x,y,w,h)
-   onScreen.drawImage(sheet,x,y,w,h,x,y,w,h)
-   onScreen.globalCompositeOperation=r.erase?'destination-out':'source-over'
-   onScreen.globalAlpha=clamp(r.b.opacity)
-   onScreen.drawImage(surface,sx,sy,w,h,x,y,w,h);onScreen.restore()
-   if(r.finalizing)watercolorEdge(r,onScreen,x,y,w,h,{surface,sx,sy})
+   const source=materialSurface(r,x,y,w,h,mask)
+   compositeStroke(onScreen,r,x,y,w,h,source,sheet)
+   if(r.finalizing)watercolorEdge(r,onScreen,x,y,w,h,source)
    clippedRegion(x,y,w,h)
  }
  function tipAt(r){
@@ -6012,7 +6129,7 @@ function createPaintPad(){
    const mixAmount=clamp(r.mix.amount*fx('mixAmount'),0,1)
    const mixDensity=clamp(r.mix.density*fx('mixDensity'),0,1)
    const mixStretch=clamp(r.mix.stretch,0,1)
-   const pureSmudge=r.mix.amount<=.001&&r.mix.density<=.001
+   const pureSmudge=!r.nativeMix&&r.mix.amount<=.001&&r.mix.density<=.001
    const blurOnly=pureSmudge&&b.mixMode===1&&r.mix.blur>0&&b.toolType!=='smudge'
    const stepRatio=clamp(spacing/Math.max(1,span),.05,1)
    const alpha=ribbon?1:dabFlow(b,density,spacing/Math.max(.01,span))
@@ -6100,7 +6217,24 @@ function createPaintPad(){
 
      // Pass 2: update brush loaded pigment (carry) according to CSP paint amount & color stretch.
      const carry=r.carry
-     if(!carry.init){
+     if(r.nativeMix){
+       const type=b.mixMode
+       const share=type===0?mixAmount*mixAmount:type===2?mixAmount**2.5:mixAmount
+       // Use the alpha-weighted ground color. On a transparent area a
+       // reduced amount of paint still carries the original pigment.
+       const input=share+(1-share)*groundCov
+       const pick=input>0?(1-share)*groundCov/input:0
+       const [red,green,blue]=mixRgb(fgR,fgG,fgB,gR,gG,gB,pick,r.mix.perceptual,r.mix.linearity)
+       const hold=carry.init?mixStretch*(1-share)*(.8+.2*mixStretch):0
+       const load=type===2?1:mixDensity+(1-mixDensity)*groundCov
+       if(hold){
+         const [rr,gg,bb]=mixRgb(red,green,blue,carry.r,carry.g,carry.b,hold,r.mix.perceptual,r.mix.linearity)
+         carry.r=rr;carry.g=gg;carry.b=bb;carry.a=load+(carry.a-load)*hold
+       }else{
+         carry.r=red;carry.g=green;carry.b=blue;carry.a=load
+       }
+       carry.init=true
+     }else if(!carry.init){
        carry.init=true
        if(pureSmudge){
          carry.r=gR;carry.g=gG;carry.b=gB;carry.a=groundCov
@@ -6158,7 +6292,34 @@ function createPaintPad(){
          const m=clamp(deposited*opacity,0,1)
          const di=rowOff+px*4,dstA=buf[di+3]/255
          if(r.coverage){const i=di>>2;r.coverage[i]+=(255-r.coverage[i])*clamp(deposited)}
-         if(blurOnly){
+         if(r.smear){
+           const layer=r.smear,coverage=deposited*carry.a,previous=layer[di+3]*(1-coverage)/255
+           const result=previous+coverage
+           if(result<=0)continue
+           layer[di]=(previous*layer[di]+coverage*cr)/result
+           layer[di+1]=(previous*layer[di+1]+coverage*cg)/result
+           layer[di+2]=(previous*layer[di+2]+coverage*cb)/result
+           layer[di+3]=pigmentByte(error,di+3,255*result)
+         }else if(r.nativeMix){
+           // Color mixing weights the two pigments before applying stroke
+           // opacity. Density controls alpha separately from the RGB ratio.
+           const load=b.mixMode===1?mixDensity+(1-mixDensity)*(.5*groundCov+.5*dstA):carry.a
+           const add=deposited*load
+           const next=pigmentByte(error,di+3,255*(dstA*(1-deposited)+add))
+           if(!next){buf[di+3]=0;continue}
+           const tint=add/Math.max(.00001,add+dstA)
+           if(!dstA){
+             buf[di]=cr;buf[di+1]=cg;buf[di+2]=cb
+           }else if(r.mix.perceptual){
+             const [red,green,blue]=mixRgb(buf[di],buf[di+1],buf[di+2],cr,cg,cb,tint,true,r.mix.linearity)
+             buf[di]=red;buf[di+1]=green;buf[di+2]=blue
+           }else{
+             buf[di]=pigmentByte(error,di,buf[di]+(cr-buf[di])*tint)
+             buf[di+1]=pigmentByte(error,di+1,buf[di+1]+(cg-buf[di+1])*tint)
+             buf[di+2]=pigmentByte(error,di+2,buf[di+2]+(cb-buf[di+2])*tint)
+           }
+           buf[di+3]=next
+         }else if(blurOnly){
            if(!hasGround&&dstA<=.002)continue
            const wBlur=clamp(m*.38,0,.6)
            const outA=dstA+(groundCov-dstA)*wBlur
@@ -6373,7 +6534,7 @@ function createPaintPad(){
      if(tip.mixImage){
        const {width,height}=tip.mixImage
        tip.mixImage=background.getContext('2d').getImageData(0,0,width,height)
-       tip.mixError=null;tip.coverage?.fill(0)
+       tip.mixError=null;tip.coverage?.fill(0);tip.smear?.fill(0)
        tip.carry={init:false,r:0,g:0,b:0,a:0}
        if(tip.carries)tip.carries=tip.carries.map(()=>({...tip.carry}))
      }else{
@@ -7378,7 +7539,7 @@ function createPaintPad(){
      const shape=figurePath(r.b.toolType,r.b.geometry,start,end,bend,shift)
      appendVector(shape.points,styleFor(r.b),shape.closed,r.mirrors)
    }else if(!quick&&r.gradient?.makeLayer&&!r.erase&&r.bounds)insertArtwork(marks,r.b.opacity)
-   else commitPreview(r.bounds,false,!!(r.clone||r.erase||r.mixImage||r.second||!r.b.opacity))
+   else commitPreview(r.bounds,false,!!(r.clone||r.erase||r.mixImage||r.second||r.b.compositeMode||!r.b.opacity))
    feedback();cursor.hidden=true;controls()
  }
  function setPaper(){
@@ -7870,7 +8031,18 @@ function createPaintPad(){
    }
    else{
      const result=materialSurface(r,0,0,w,h,make(w,h))
-     g.globalAlpha=clamp(b.opacity);g.drawImage(result.surface,0,0,w,h,0,0,w,h)
+     let ground=null
+     if(b.compositeMode){
+       // Erasing, compare and alpha-preserving modes need painted pixels.
+       ground=make(w,h)
+       const bg=ground.getContext('2d')
+       for(let i=0;i<3;i++){
+         bg.fillStyle=['#b6c6ce','#637684','#ddbf94'][i]
+         bg.fillRect(Math.round(w*i/3),0,Math.round(w*(i+1)/3)-Math.round(w*i/3),h)
+       }
+       if(b.compositeMode===29||b.compositeMode===34)bg.clearRect(Math.round(w*.22),0,Math.round(w*.56),h)
+     }
+     compositeStroke(g,r,0,0,w,h,result,ground)
      watercolorEdge(r,g,0,0,w,h,result)
    }
  }
