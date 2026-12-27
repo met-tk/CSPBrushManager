@@ -81,6 +81,7 @@
 .wsFilter input::placeholder{color:#a4a8b2}
 .wsSource{padding:7px 0 5px}
 .wsSource select{width:100%;background:#303136;font-size:12px}
+#wsSamples{width:100%;margin-top:5px;font-size:12px}
 .wsDonorPreview{min-height:36px;display:grid;align-items:center;grid-template-columns:21px minmax(0,1fr) 28px;gap:5px}
 .wsDonorPreview strong{font-size:14px;color:var(--blue);font-family:var(--mono);text-align:center}
 .wsSource:nth-child(2) strong{color:var(--teal)}

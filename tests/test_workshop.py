@@ -244,6 +244,50 @@ class Interchange(unittest.TestCase):
             with self.assertRaises(ValueError):
                 model.compose(model.blank(), None, edits)
 
+    def test_abr_readback_checks_native_pixels_dynamics_and_shape(self):
+        tip = sut.png_mask(png_data())
+        values = dict(BrushSize=69, Opacity=83, BrushFlow=41, BrushThickness=55,
+                      BrushAdjustFlowByInterval=0, BrushRotation=28, BrushInterval=83, BrushAutoIntervalType=0)
+        v = model.compose(model.blank(), None, dict(values=values, rotationMode=64,
+                          curves=dict(BrushSizeEffector=dict(enabled=True, floor=26))))
+        payload = abr.write('雨丝', tip, v)
+        brushes, skipped = abr.read(payload)
+        self.assertEqual(skipped, 0)
+        preset, = brushes
+        self.assertEqual(preset['name'], '雨丝')
+        self.assertEqual(preset['mask'].tobytes(), tip.tobytes())
+        self.assertEqual(preset['mask'].size, tip.size)
+        self.assertEqual(preset['rotationMode'], 64)
+        self.assertEqual(preset['curves']['BrushSizeEffector'], dict(enabled=True, floor=26))
+        for key, val in values.items():
+            self.assertAlmostEqual(preset['values'][key], val, msg=key)
+        for invalid in [payload[:27], payload[:4] + b'8BIMsamp\xff\xff\xff\xfe',
+                        payload[:79]+b'\xff\xff\xff\xfe'+payload[83:]]:
+            with self.assertRaises(ValueError):
+                abr.read(invalid)
+
+    def test_abr_packbits_and_sixteen_bit_samples_and_round_tools(self):
+        def sample(uid, data, depth, mode):
+            return abr._padded(bytes([len(uid)]) + uid + bytes(264)
+                               + struct.pack('>4iHB', 0, 0, 1, 4, depth, mode) + data)
+        def samples(data):
+            return struct.pack('>HH', 9, 2) + b'8BIMsamp' + abr._padded(data)
+        one = sample(b'a', b'\0\4\x80\xfd\x7f\x80', 8, 1)
+        two = sample(b'b', b'\xff\xff\xab\xcd\x80\0\0\0', 16, 0)
+        result, _ = abr.read(samples(one + two))
+        self.assertEqual(result[0]['mask'].tobytes(), bytes([127] * 4))
+        self.assertEqual(result[1]['mask'].tobytes(), b'\xff\xab\x80\0')
+        for invalid in [one + one, sample(b'c', b'\0\2\x81\0', 8, 1),
+                        sample(b'c', b'\0\2\xff\0', 8, 1), sample(b'd', b'', 32, 0)]:
+            with self.assertRaises(ValueError):
+                abr.read(samples(invalid))
+        circle = abr._object('computedBrush', {'Dmtr': abr._unit(b'Pxl', 37.5)})
+        item = b'Objc' + abr._object('brushPreset', {'Brsh': b'Objc' + circle})
+        desc = abr._count(16) + abr._object('null', {'Brsh': b'VlLs' + abr._count(1) + item})
+        tools, _ = abr.read(samples(b'') + b'8BIMdesc' + abr._padded(desc))
+        self.assertIsNone(tools[0]['mask'])
+        self.assertEqual(tools[0]['values']['BrushSize'], 37.5)
+
     def test_sampled_abr_v6_has_original_coverage_and_link(self):
         tip = sut.png_mask(png_data())
         data = abr.write('积云', tip, model.blank().current)
@@ -320,6 +364,27 @@ class RecipeStore(unittest.TestCase):
         for selected in ([], ['current', 'current'], ['../'], [key, None], ['x'] * 129):
             with self.assertRaises(ValueError):
                 self.work.export(recipe, 'sutg', selected=selected, group_name='验证')
+
+    def test_sample_book_is_temporary_but_saved_tip_is_independent(self):
+        tip = sut.png_mask(png_data())
+        data = abr.write('墨花', tip, model.blank().current)
+        book = self.work.import_file(data)
+        self.assertEqual(book['samples'], [dict(name='墨花', hasTip=True)])
+        for key, i in [(book['key'], -1), (book['key'], True), (book['key'], 1), ('unknown', 0)]:
+            with self.assertRaises(ValueError):
+                self.work.sample(key, i)
+        sample = self.work.command(dict(cmd='workshop_sample', key=book['key'], index=0))
+        saved = self.work.save(**sample)
+        with self.assertRaisesRegex(ValueError, 'ABR'):
+            self.work.export(kind='sut', **sample)
+        work = Workshop(self.lib, self.lib.home / 'none')
+        with self.assertRaises(ValueError):
+            work.sample(book['key'], 0)
+        loaded = work.open(saved['id'])
+        self.assertEqual(loaded['recipe'], sample['recipe'])
+        self.assertEqual(loaded['png'], sample['png'])
+        work.export(loaded['recipe'], 'abr', loaded['png'])
+        self.assertEqual(abr.read(work.last_export.read_bytes())[0][0]['mask'].tobytes(), tip.tobytes())
 
     def test_custom_tip_requires_csp_registration_for_sut(self):
         uri = 'data:image/png;base64,' + base64.b64encode(png_data()).decode()

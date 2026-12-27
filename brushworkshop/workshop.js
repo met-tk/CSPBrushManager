@@ -107,6 +107,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  const panel=$('paintPanel')
  let active=false,loading=false,waiting=0,serial=0,recipe,info,side='hybrid',tab='shape',pressureKey='BrushSizeEffector',dynamicSource='pressure'
  let projects=[],options=[],filter='',dirty=false,currentVersion='',tipData='',original='',tipMode='alpha'
+ let sampleBook=null,abrKey=null
  let pendingImport='base',undo=[],redo=[],prepared=false,pendingFrame=0,stroke=null,brushDiameter=30,eraseTip=false
  let drag=null,sel=0,oldFocus='',feedback='',feedbackKind='',latch=0
  const imported=new Map()
@@ -136,6 +137,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      </div></div>
      <label class="wsFilter">${icon('search')}<input id="wsSearch" type="search" aria-label="筛选来源笔刷" placeholder="搜索笔刷、分组或笔尖" autocomplete="off"></label>
      <div id="wsSources"></div>
+     <select id="wsSamples" aria-label="ABR 预设" hidden></select>
      <div class="wsSectionTitle" id="wsLeftHead"><b id="wsLeftTitle">笔刷杂交</b><div class="tools">
        ${tool('wsHybrid','按参数杂交','hybrid')}${tool('wsTip','制作图像笔尖','tip')}
      </div></div>
@@ -147,7 +149,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      </div>
      <div id="wsMaker" hidden>
       <div id="wsTipTools" class="tools">
-       ${tool('pencil','绘制笔尖','draw')}${tool('wsEraser','擦除笔尖','erase')}${tool('wsPng','从图片制作笔尖','image')}
+       ${tool('pencil','绘制笔尖','draw')}${tool('wsEraser','擦除笔尖','erase')}${tool('wsPng','从图片或 ABR 取出笔尖','image')}
        ${tool('wsHand','从画板或当前选区提取笔尖','capture')}${tool('trash','清空笔尖草图','clear','danger')}
       </div>
       <canvas id="wsTipCanvas" width="512" height="512" aria-label="手绘笔尖，支持数位笔" tabindex="0"></canvas>
@@ -193,8 +195,8 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
        ${tool('export','导出所选配方为 .sutg','sutg','main')}
      </div>
     </div>
-    <input type="file" accept=".sut,.sutg" id="wsInput" hidden>
-    <input type="file" accept="image/png,image/jpeg,image/webp" id="wsBitmap" hidden>`)
+    <input type="file" accept=".sut,.sutg,.abr" id="wsInput" hidden>
+    <input type="file" accept="image/png,image/jpeg,image/webp,.abr" id="wsBitmap" hidden>`)
    const blocks=['wsBar','wsOrigins','wsSettings','wsSample','wsGroup']
    for(const id of blocks){
      $(id).addEventListener('click',e=>{
@@ -214,6 +216,13 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    $('wsGroupName').oninput=countMembers
    $('wsInput').onchange=e=>{const f=e.target.files[0];if(f)importSut(f,pendingImport).catch(error);e.target.value=''}
    $('wsBitmap').onchange=e=>{const f=e.target.files[0];if(f)fromFile(f).catch(error);e.target.value=''}
+   $('wsSamples').onchange=async e=>{
+     if(loading||!sampleBook)return
+     loading=true;actions()
+     try{await applySample(sampleBook,Number(e.target.value))}
+     catch(err){sampleList();error(err)}
+     finally{loading=false;actions()}
+   }
    $('wsFields').oninput=fieldInput
    $('wsFields').onchange=fieldCommit
    $('wsFields').onfocusin=e=>{if(e.target.dataset.field)e.target.dataset.before=e.target.value}
@@ -232,9 +241,9 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      if(!active||!e.dataTransfer.files.length)return
      e.preventDefault();e.stopPropagation()
      const file=e.dataTransfer.files[0]
-     if(/\.sutg?$/i.test(file.name)){
+     if(/\.(sutg?|abr)$/i.test(file.name)){
        const target=e.target.closest('[data-donor]')?.dataset.donor
-       importSut(file,target||(recipe.tip==='custom'&&/\.sut$/i.test(file.name)?'registered':'base')).catch(error)
+       importSut(file,target||(/\.abr$/i.test(file.name)&&e.target.closest('#wsMaker')?'tip':recipe.tip==='custom'&&/\.sut$/i.test(file.name)?'registered':'base')).catch(error)
      }else fromFile(file).catch(error)
    })
    new ResizeObserver(()=>{drawStrip();if(tab==='pressure')curveView()}).observe($('wsStrip'))
@@ -254,7 +263,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    notify(err?.message||'工坊操作未完成','error')
    if(active)toast(err?.message||'工坊操作未完成')
  }
- function snapshot(value=recipe){return {recipe:dup(value),tipData,original,tipMode,currentVersion}}
+ function snapshot(value=recipe){return {recipe:dup(value),tipData,original,tipMode,currentVersion,sampleBook}}
  function remember(value=recipe,key=''){
    if(!key||latch!==key){
      undo.push(snapshot(value))
@@ -271,6 +280,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  function actions(){
    $('wsDirty').textContent=dirty?'未保存':currentVersion?'已保存':''
    control('undo').disabled=!undo.length;control('redo').disabled=!redo.length
+   $('wsSamples').disabled=loading
    const custom=recipe.tip==='custom'
    $('wsFormat').textContent=custom?'ABR':'SUT'
    const out=control('export')
@@ -313,7 +323,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      const photo=active?`<img alt="" draggable="false" src="img/${esc(library().preview)}/${esc(active.id)}">`:
       `<span class="wsSourceGlyph">${icon(id==='round'?'gradCircle':id?'brush':'wsImport')}</span>`
      return `<div class="wsSource" data-donor="${key}">
-       <div class="wsDonorPreview"><strong>${who}</strong>${photo}${tool('wsImport','导入 .sut 或 .sutg 到 '+who,'import-'+key)}</div>
+       <div class="wsDonorPreview"><strong>${who}</strong>${photo}${tool('wsImport',(i?'导入 .sut 或 .sutg 到 ':'导入 .sut、.sutg 或 .abr 到 ')+who,'import-'+key)}</div>
        <select data-source="${key}" id="ws-${key}" aria-label="${label}" data-tip="${esc(donorName(id)||label)}">
         ${i?'<option value="">选择第二支笔刷</option>':''}${choices}
        </select></div>`
@@ -325,6 +335,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    const previous=donorName(recipe.base)
    recipe[key]=id
    if(key==='base'){
+     sampleBook=null;sampleList()
      recipe.initial=false
      if(recipe.name===previous+' 副本'||recipe.name==='自定义笔刷')recipe.name=(donorName(id)+' 副本').slice(0,96)
      recipe.tip='source';delete recipe.registered
@@ -572,7 +583,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    g.clearRect(0,0,c.width,c.height)
    if(!data)return
    const img=new Image();img.src=data;await img.decode()
-   if(data===tipData)g.drawImage(img,0,0,c.width,c.height)
+   if(data===tipData)drawSource(g,img)
  }
  function commitTip(){
    const c=$('wsTipCanvas'),g=c.getContext('2d',{willReadFrequently:true})
@@ -615,6 +626,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }
  }
  async function fromFile(file){
+   if(/\.abr$/i.test(file.name))return importSut(file,'tip')
    if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>16*1024*1024)
      throw Error('请使用 16 MiB 以内的 PNG、JPEG 或 WebP 图片')
    const bitmap=await createImageBitmap(file)
@@ -639,7 +651,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    original=original||tipData
    const img=new Image();img.src=original;await img.decode()
    const c=$('wsTipCanvas'),g=c.getContext('2d',{willReadFrequently:true})
-   g.clearRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height)
+   g.clearRect(0,0,c.width,c.height);drawSource(g,img)
    const image=g.getImageData(0,0,c.width,c.height),d=image.data
    let max=0
    for(let i=0;i<d.length;i+=4){
@@ -651,14 +663,56 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    setTip(max?c.toDataURL():'');actions();await update()
    if(!max)throw Error('当前提取结果为空，请切换提取方式')
  }
+ function sampleList(){
+   const list=$('wsSamples')
+   list.hidden=!sampleBook||sampleBook.items.length<2
+   list.replaceChildren()
+   if(list.hidden)return
+   for(const {name,index} of sampleBook.items)list.add(new Option(name,String(index)))
+   list.value=String(sampleBook.selected)
+ }
+ async function applySample(book,index){
+   const {recipe:fields,png}=await api('workshop_sample',{key:book.key,index})
+   if(!active)return
+   remember()
+   book={...book,selected:index}
+   if(book.tipOnly){
+     if(!png)throw Error('该预设没有采样图像笔尖')
+     sampleBook=book;sampleList()
+     original='';tipMode='alpha';$('wsChannel').value='alpha'
+     side='tip';setTip(png);await paintTip(tipData);refresh()
+   }else{
+     await restoreState({recipe:fields,tipData:png,sampleBook:book})
+   }
+   notify('已载入 '+fields.name+(book.skipped?' · 已跳过 '+book.skipped+' 项':'')+' · ABR 基础参数','good')
+ }
+ function drawSource(g,img){
+   const c=g.canvas,f=Math.min(c.width/img.width,c.height/img.height)
+   const w=img.width*f,h=img.height*f
+   g.imageSmoothingQuality='high';g.drawImage(img,(c.width-w)/2,(c.height-h)/2,w,h)
+ }
  async function importSut(file,key){
-   if(!/\.sutg?$/i.test(file.name)||!file.size||file.size>64*1024*1024)throw Error('请选择 64 MiB 以内的.sut 或 .sutg 文件')
+   if(!/\.(sutg?|abr)$/i.test(file.name)||!file.size||file.size>64*1024*1024)
+     throw Error('请选择 64 MiB 以内的 .sut、.sutg 或 .abr 文件')
+   if(/\.abr$/i.test(file.name)&&!['base','tip'].includes(key))
+     throw Error('请将 ABR 载入 A，或通过 CSP 导出 .sut 用于杂交')
    if(loading)return
    loading=true;actions();notify('正在载入 '+file.name)
    try{
      const response=await fetch('workshop-import',{method:'POST',headers:{'X-Brush':'1','Content-Type':'application/octet-stream'},body:file})
      const result=await response.json()
      if(!response.ok)throw Error(result.error||'未能载入笔刷')
+     if(!active)return
+     if(result.samples){
+       abrKey=result.key
+       const tipOnly=key==='tip'
+       const items=result.samples.map((s,index)=>({...s,index})).filter(s=>!tipOnly||s.hasTip)
+       if(!items.length)throw Error('这个 ABR 只有圆形预设，没有采样笔尖')
+       if(!tipOnly&&key!=='base')throw Error('请将 ABR 载入 A')
+       await applySample({key:result.key,items,tipOnly,skipped:result.skipped},items[0].index)
+       return
+     }
+     if(key==='tip')throw Error('请选择带有采样笔尖的 ABR')
      if(result.brushes){
        if(key==='registered')throw Error('接回笔尖时请选择单个 .sut')
        for(const item of result.brushes)imported.set(item.id,item.name)
@@ -681,6 +735,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  }
  async function restoreState(state){
    recipe=dup(state.recipe);tipData=state.tipData||'';original=state.original||''
+   sampleBook=state.sampleBook?.key===abrKey?state.sampleBook:null;sampleList()
    tipMode=state.tipMode||'alpha';$('wsChannel').value=tipMode
    currentVersion=state.currentVersion||'';dirty=!currentVersion
    $('wsVersions').value=currentVersion
@@ -797,7 +852,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(id==='draw'||id==='erase'){eraseTip=id==='erase';actions();return}
    if(id.startsWith('import-')||id==='link'){
      pendingImport=id==='link'?'registered':id.slice(7)
-     $('wsInput').accept=id==='link'?'.sut':'.sut,.sutg'
+     $('wsInput').accept=id==='link'?'.sut':pendingImport==='base'?'.sut,.sutg,.abr':'.sut,.sutg'
      $('wsInput').click();return
    }
    if(id==='image'){$('wsBitmap').click();return}
@@ -902,6 +957,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      if(base!=='round')recipe.name=(donorName(base)+' 副本').slice(0,96)
      if(partner)recipe.groups=['tip','texture']
      tipData='';original='';currentVersion='';redo=[];info=null;side='hybrid';tab='shape';await paintTip('')
+     sampleBook=null;sampleList()
    }
    active=true;filter='';$('wsSearch').value='';$('wsName').value=recipe.name
    panel.dataset.drawer='';feedback='';feedbackKind=''

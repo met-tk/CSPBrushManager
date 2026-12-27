@@ -60,6 +60,7 @@ class Workshop:
         self._cache = OrderedDict()
         self._cache_bytes = 0
         self._group = None
+        self._abr = None
         self._local = OrderedDict()
         self._images = OrderedDict()
         self._image_bytes = 0
@@ -103,6 +104,35 @@ class Workshop:
         if path.stat().st_size > limit:
             raise ValueError('本地工坊文件过大')
         return safeio.read_stable(path)
+
+    def import_file(self, data):
+        if not data.startswith(b'\0'):
+            return self.import_sut(data)
+        presets, skipped = abr.read(data)
+        key = safeio.sha(data)
+        # Return the index only. Send a single decoded preset on demand and
+        # keep at most one ABR in memory. Saved recipes own a copy of the tip.
+        self._abr = key, presets
+        return dict(key=key, skipped=skipped,
+                    samples=[dict(name=p['name'], hasTip=p['mask'] is not None) for p in presets])
+
+    def sample(self, key, index):
+        if not self._abr or key != self._abr[0]:
+            raise ValueError('请重新选择 ABR 文件')
+        presets = self._abr[1]
+        if type(index) is not int or not 0 <= index < len(presets):
+            raise ValueError('请选择有效的 ABR 预设')
+        fields = dict(presets[index])
+        mask = fields.pop('mask')
+        fields['tip'] = 'custom' if mask else 'round'
+        recipe = dict(base='round', partner='', combine='groups', groups=[], locks=[], **fields)
+        self._recipe(recipe)
+        png = None
+        if mask:
+            image = stroke.Image.new('RGBA', mask.size, (0, 0, 0, 0))
+            image.putalpha(mask)
+            png = 'data:image/png;base64,' + base64.b64encode(stroke.png(image)).decode('ascii')
+        return dict(recipe=recipe, png=png)
 
     def import_sut(self, data):
         result = sut.read_collection(data)
@@ -427,6 +457,8 @@ class Workshop:
         recipe = body.get('recipe')
         if cmd == 'workshop_list':
             return dict(projects=self.projects())
+        if cmd == 'workshop_sample':
+            return self.sample(body.get('key'), body.get('index'))
         if cmd == 'workshop_preview':
             return self.preview(recipe)
         if cmd == 'workshop_save':
