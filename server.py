@@ -2,7 +2,8 @@
 import json, secrets, sys, re, threading, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
-from library import Library, ROOT, MATERIAL
+from library import Library, ROOT
+from preferences import Preferences, choose_file
 import brushworkshop
 from safeio import encode
 from updater import Manager as UpdateManager, distribution
@@ -19,9 +20,10 @@ BROWSER_BLOCKED_PORTS=frozenset((1719,1720,1723,2049,3659,4045,4190,5060,5061,60
 class LocalHTTP(ThreadingHTTPServer):
     request_queue_size=32
     allow_reuse_address=False
-    def __init__(self,lib,marker=None):
+    def __init__(self,lib,marker=None,preferences=None):
         self.lib=lib
-        self.workshop=brushworkshop.Workshop(lib,MATERIAL)
+        self.preferences=preferences or Preferences(lib.home,lib)
+        self.workshop=brushworkshop.Workshop(lib,lib.material)
         self.updates=UpdateManager(lib.home,marker)
         self.prefix='/'+secrets.token_urlsafe(32)+'/'
         self.draw=threading.Semaphore(2)
@@ -42,9 +44,22 @@ class LocalHTTP(ThreadingHTTPServer):
         cmd=body['cmd']
         if cmd.startswith('update_') and cmd!='update_install':
             return self.updates.command(body)
+        if cmd=='settings_browse':
+            return choose_file(body.get('key'))
         with self.lib.lock:
             if self.updates.phase=='installing':
                 raise ValueError('正在更新并重启管理器')
+            if cmd=='settings':
+                if body.get('detect'):self.preferences.detect()
+                return self.preferences.info(self.lib)
+            if cmd=='settings_reveal':
+                return self.preferences.reveal(self.lib,body.get('key'))
+            if cmd=='settings_save':
+                result=self.preferences.save(self,body)
+                if result['changed']:
+                    self.workshop.material_root=self.lib.material
+                    result['library']=self.lib.state()
+                return result
             if cmd=='update_install':
                 if self.lib.snapshots.busy() or (self.lib.home/'restore-pending.json').exists():
                     raise ValueError('请先完成备份、校验或恢复')
@@ -83,7 +98,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         resource=self.route()
         if resource in ASSETS:
-            return self.reply((ROOT/'ui'/(resource or 'index.html')).read_bytes(),ASSETS[resource])
+            data=(ROOT/'ui'/(resource or 'index.html')).read_bytes()
+            if not resource:
+                # Only validated enum/boolean values go into the initial page.
+                prefs=self.server.preferences
+                values=prefs.values
+                attrs=('data-theme="%s" data-follow="%d" data-config-error="%d"' %
+                       (values['theme'],values['follow'],bool(prefs.warning)))
+                data=data.replace(b'<html ',b'<html '+attrs.encode('ascii')+b' ',1)
+            return self.reply(data,ASSETS[resource])
         if resource in brushworkshop.ASSETS:
             return self.reply((brushworkshop.ROOT/resource).read_bytes(),brushworkshop.ASSETS[resource])
         preview=re.fullmatch(r'workshop-image/([a-f0-9]{32})',resource or '')
@@ -136,15 +159,16 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc(file=sys.stderr)
             self.reply(encode({'error':'操作未完成，请检查工具库、素材索引或草稿格式'}),code=500)
 
-def start(lib,marker=None):
-    server=LocalHTTP(lib,marker)
+def start(lib,marker=None,preferences=None):
+    server=LocalHTTP(lib,marker,preferences)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     return server
 
 if __name__=='__main__':
-    lib=Library(home=distribution()[1]/'data')
+    preferences=Preferences(distribution()[1]/'data')
+    lib=preferences.open_library()
     marker=sys.argv[2] if len(sys.argv)==3 and sys.argv[1]=='--launcher' else None
-    server=start(lib,marker)
+    server=start(lib,marker,preferences)
     print(server.url,flush=True)
     try:
         if '--console' in sys.argv:threading.Event().wait()

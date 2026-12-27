@@ -82,6 +82,7 @@ def launcher_version(exe: Path) -> str:
 BUNDLED = {'.runtime/brushworkshop/' + name: 'brushworkshop/' + name for name in (
     '__init__.py', 'schema.py', 'sut.py', 'abr.py', 'model.py', 'workshop.js', 'workshop.css',
 )}
+BUNDLED['.runtime/preferences.py'] = 'preferences.py'
 
 
 def source_path(name: str) -> Path:

@@ -126,6 +126,7 @@ class Library:
     def __init__(self,path=DB,home=ROOT/'data',cache=CACHE,catalog=CATALOG):
         self.lock=threading.RLock()
         self.path,self.home,self.cache,self.catalog=map(Path,(path,home,cache,catalog))
+        self.material,self.paint,self.check_program=MATERIAL,PAINT,Path.is_file
         self.snapshots=snapshots.Manager(self.path,self.home,self.catalog,self.cache)
         self.dfile=self.home/'draft.json'
         self.data=None
@@ -171,7 +172,7 @@ class Library:
                 self.dir_cache=stamps[2],dirs
             except (ValueError,OSError,sqlite3.Error):
                 warnings.append('素材索引暂不可用')
-        with memory(data) as c:params=stroke.assemble(c,ids,MATERIAL,dirs)
+        with memory(data) as c:params=stroke.assemble(c,ids,self.material,dirs)
         for n in ids.values():
             n['native']=n['id'] in native
         self.live,self.data,self.params,self.native,self.draft=live,data,params,native,draft
@@ -182,7 +183,7 @@ class Library:
         self.key=io.sha(data)
         self.layout_key=shape(live)
         self.restore=io.last_backup(self.home,self.path,self.key)
-        self.preview_key=io.sha(io.encode([self.key,stamps[1:3]]))[:24]
+        self.preview_key=io.sha(io.encode([str(self.path),str(self.material),self.key,stamps[1:3]]))[:24]
         self.image.cache_clear()
         stroke.plane.cache_clear()
         self.stamps=stamps
@@ -217,7 +218,7 @@ class Library:
         if short:return common
         note,self.notice=self.notice,''
         return dict(**common,**self.view(),steps=self.draft['steps'],redo=len(self.draft['redo']),
-                matched=note,launchable=self.can_launch and self.path==DB and PAINT.is_file(),
+                matched=note,launchable=self.can_launch and self.path==DB and self.check_program(self.paint),
                 conflict=self.conflict,restore=self.restore[0].parent.name if self.restore else None,
                 warnings=self.warnings,preview=self.preview_key,test=self.path!=DB,source=str(self.path))
 
@@ -270,10 +271,10 @@ class Library:
                 if cmd=='native_apply':self.live_plan=None
                 raise ValueError('工具库或草稿刚发生变化，请刷新后重试')
             if cmd=='launch':
-                if (not self.can_launch or self.path!=DB or not PAINT.is_file()
-                        or PAINT.is_symlink() or self.run_state):
+                if (not self.can_launch or self.path!=DB or not self.check_program(self.paint)
+                        or self.paint.is_symlink() or self.run_state):
                     raise ValueError('CSP 正在运行或启动路径不可用')
-                subprocess.Popen([str(PAINT)],cwd=str(PAINT.parent),close_fds=True,
+                subprocess.Popen([str(self.paint)],cwd=str(self.paint.parent),close_fds=True,
                                  stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 self.can_launch=False
                 return dict(**self.state(),notice='已请求启动 CSP')
@@ -286,10 +287,10 @@ class Library:
                     raise ValueError(reason)
                 if cmd=='native_plan':
                     self.live_plan=None
-                    self.live_plan=csp_native.prepare(self,PAINT)
+                    self.live_plan=csp_native.prepare(self,self.paint)
                     return csp_native.summary(self.live_plan)
                 import native_execute
-                return native_execute.execute(self,body,PAINT)
+                return native_execute.execute(self,body,self.paint)
             if cmd in ('commit','restore') and self.run_state:
                 raise ValueError('请完全退出 CSP 后再写入或恢复，草稿会保留')
             if cmd in ('commit','restore'):

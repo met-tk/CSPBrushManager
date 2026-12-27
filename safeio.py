@@ -48,7 +48,7 @@ def _is_paint(name):
 # Remember an observed PID until it exits, even if it closes its windows first.
 _seen_paint=set()
 
-def _paint_window_pids():
+def _paint_window_pids(images=None):
     u=ctypes.WinDLL('user32',use_last_error=True)
     k=ctypes.WinDLL('kernel32',use_last_error=True)
     owners=set(_seen_paint)
@@ -88,6 +88,7 @@ def _paint_window_pids():
                 continue
             checked=True
             if _is_paint(os.path.basename(image.value)):
+                if images is not None:images.add(Path(image.value))
                 _seen_paint.add(pid)
                 found.add(pid)
             else:

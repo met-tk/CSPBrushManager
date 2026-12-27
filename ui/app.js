@@ -667,7 +667,7 @@ async function poll(force=false){
  }catch(e){
    offline=true
    if(!S){
-     $('rows').innerHTML='<div class="waiting">'+esc(e.message)+'<br>正在重试…</div>'
+     $('rows').innerHTML='<div class="waiting">'+esc(e.message)+'<br>正在重试… 点击左上角标志或按 Ctrl + , 指定工具库。</div>'
      if(!$('bar').querySelector('[data-act="snapshot"]'))$('bar').innerHTML=btn('archive','备份与恢复笔刷配置','snapshot')+btn('workshop','笔刷工坊  Ctrl Shift B','workshop')+paintPad.trigger()
    }
    else renderBar()
@@ -778,8 +778,8 @@ function renderTree(){
 function renderBar(){
  const dirty=S.steps.length>0
  $('sync').className=offline||S.conflict?'bad':S.running?'watch':'ready'
- $('sync').lastElementChild.textContent=offline?'连接中断':S.conflict?'布局冲突':S.test?'副本模式':S.running?'CSP 运行中':'CSP 已退出'
- $('sync').dataset.tip=offline?'同步暂停，正在重试':S.conflict?'核对草稿后重新预演':S.running?'可通过 CSP 界面应用草稿，退出后可直接写入':'应用前自动备份工具库'
+ $('sync').lastElementChild.textContent=offline?'连接中断':S.conflict?'布局冲突':S.test?'外部工具库':S.running?'CSP 运行中':'CSP 已退出'
+ $('sync').dataset.tip=offline?'同步暂停，正在重试':S.conflict?'核对草稿后重新预演':S.test?'退出 CSP 后可写入所选文件，应用前请核对路径':S.running?'可通过 CSP 界面应用草稿，退出后可直接写入':'应用前自动备份工具库'
  if(S.writeBlock){
    $('sync').className='bad restricted'
    $('sync').dataset.tip=$('sync').lastElementChild.textContent+' · '+S.writeBlock
@@ -1016,7 +1016,7 @@ function filterDialog(){
 function review(){
  const conflict=S.conflict,blocked=offline||S.running||conflict||!!S.writeBlock
  let text=conflict?'工具库已有不同的分组、顺序或名称。可在最新布局上重新预演草稿，原有重做记录将清空。':
-   S.running?(S.test?'副本模式仅供预览。':S.steps.length?'可通过 CSP 界面改名、排序和跨组移动。直接写入或恢复备份需先退出 CSP。':'正在跟踪 CSP 已保存的变化。'):
+   S.running?(S.test?'外部工具库仅支持退出 CSP 后写入，请核对下方路径。':S.steps.length?'可通过 CSP 界面改名、排序和跨组移动。直接写入或恢复备份需先退出 CSP。':'正在跟踪 CSP 已保存的变化。'):
    S.steps.length?'应用前会备份原工具库。重新启动 CSP 后查看变化。':'没有待应用的变更。'
  let rows=S.steps.map((b,i)=>'<details><summary>'+String(i+1).padStart(2,'0')+'　'+esc(b.label)+'</summary>'+
    b.ops.map(o=>'<p>'+esc(o.op==='move'?'移至 '+(by.get(o.parent)?.name||'新分组')+' · '+o.ids.map(id=>by.get(id)?.name||id).join('、')+(o.before?' · 放在「'+(by.get(o.before)?.name||'目标')+'」前':' · 末尾'):o.op==='group'?'新增 '+o.name:(b.names?.[o.id]||'原名')+' → '+o.name)+'</p>').join('')+'</details>').join('')
@@ -1393,9 +1393,123 @@ async function openWorkshop(){
    await workshopPanel.open()
  }catch(err){workshopModule=null;toast(err.message||'笔刷工坊载入失败')}
 }
+const themes={graphite:'石墨',ocean:'深海',forest:'松林',paper:'暖纸',system:'跟随系统'}
+const systemLight=matchMedia('(prefers-color-scheme: light)')
+let savedTheme='graphite',settingsPending=false,settingsOpening=false
+function applyTheme(name){
+ const theme=name==='system'?(systemLight.matches?'paper':'graphite'):name
+ document.documentElement.dataset.theme=theme
+}
+systemLight.addEventListener('change',()=>applyTheme($('dialog').open&&$('preferencesPanel')?.dataset.theme||savedTheme))
+function previewTheme(name){
+ const panel=$('preferencesPanel')
+ panel.dataset.theme=name
+ applyTheme(name)
+ for(const swatch of panel.querySelectorAll('[data-choice]'))
+   swatch.setAttribute('aria-pressed',String(swatch.dataset.choice===name))
+}
+function settingPath(state,key,label,file){
+ const custom=state[key],detected=state.detected[key]
+ return `<div class="prefPath"><div class="prefLabel"><label for="pref-${key}">${label}</label>
+   <small>${file}</small><span id="status-${key}"></span></div>
+   <div class="prefEntry"><input type="text" autocomplete="off" spellcheck="false" id="pref-${key}"
+     value="${esc(custom)}" placeholder="${esc(detected)}" aria-describedby="status-${key}">
+     ${btn('folder','选择'+file,'pref-browse-'+key)}
+     ${btn('target','在资源管理器中定位已保存的'+label,'pref-reveal-'+key,!state.found[key])}
+     ${btn('refresh','恢复自动识别'+label,'pref-auto-'+key)}</div></div>`
+}
+function pathStatus(state,key){
+ const field=$('pref-'+key),status=$('status-'+key)
+ const value=field.value.trim(),pending=value!==state[key]||!value&&key==='database'&&state.source!==state.detected.database
+ status.textContent=pending?(value?'保存时验证':'重新识别'):!state.found[key]?'未找到':value?'已指定':'自动识别'
+ status.classList.toggle('missing',!pending&&!state.found[key])
+ field.title=value||field.placeholder
+}
+async function showSettings(){
+ if(settingsOpening||$('dialog').open||workshopPanel?.active)return
+ settingsOpening=true
+ try{
+   const state=await api('settings',{detect:true})
+   if(busy||$('dialog').open||workshopPanel?.active)return
+   savedTheme=state.theme
+   const palette=Object.entries(themes).map(([key,name])=>`<div>
+     <button type="button" data-choice="${key}" data-act="pref-theme-${key}" data-tip="${name}" aria-label="${name}">
+      <svg aria-hidden="true" viewBox="0 0 84 46"><rect width="84" height="46" rx="4"/>
+       <path d="M0 11h84M23 11v35"/><path d="M7 6h10M6 19h11M6 25h8M6 31h10"/>
+       <path d="M32 34C49 2 51 49 75 21"/></svg>
+     </button><span>${name}</span></div>`).join('')
+   modal('设置',`<section id="preferencesPanel"><div id="appearance">
+     <div class="prefLabel">界面主题</div><div class="prefPalette" role="group" aria-label="界面主题">${palette}</div>
+     <label id="prefFollowRow"><input type="checkbox" id="prefFollow" ${state.follow?'checked':''}>启动时跟随 CSP 已保存的当前笔刷</label></div>
+     ${settingPath(state,'database','笔刷工具库','EditImageTool.todb')}
+     ${settingPath(state,'program','CSP 程序','CLIPStudioPaint.exe')}
+     <small>可粘贴文件或文件夹路径。留空自动识别。切换工具库时，草稿按库分别保留。</small>
+     </section>`,btn('check','保存设置','pref-save',false,'main'))
+   previewTheme(state.theme)
+   const panel=$('preferencesPanel')
+   panel.dataset.token=state.token
+   $('problem').textContent=state.warning
+   for(const key of ['database','program']){
+     $('pref-'+key).oninput=()=>{pathStatus(state,key);$('problem').textContent=''}
+     pathStatus(state,key)
+   }
+   panel.querySelector('[aria-pressed=true]').focus({preventScroll:true})
+   $('content').scrollTop=0
+ }catch(e){notifyError(e)}
+ finally{settingsOpening=false}
+}
+async function settingAction(act){
+ const panel=$('preferencesPanel')
+ if(!panel||!$('dialog').open||settingsPending)return
+ const [,op,key]=act.split('-')
+ if(op==='theme')return previewTheme(key)
+ const field=$('pref-'+key)
+ if(op==='auto'){field.value='';field.oninput();field.focus();return}
+ settingsPending=true
+ $('problem').textContent=''
+ const controls=[...$('dialog').querySelectorAll('button:enabled,input:enabled')]
+ controls.forEach(el=>el.disabled=true)
+ try{
+   if(op==='reveal'){await api('settings_reveal',{key});return}
+   if(op==='browse'){
+     const result=await api('settings_browse',{key})
+     if(result.path){field.value=result.path;field.oninput()}
+     return
+   }
+   const settings={theme:panel.dataset.theme,follow:$('prefFollow').checked,
+     database:$('pref-database').value,program:$('pref-program').value}
+   const r=await api('settings_save',{settings,token:panel.dataset.token})
+   savedTheme=r.theme
+   follow=r.follow
+   if(r.changed){
+     selected.clear();expanded.clear();group=focusId=anchor=null
+     q=filter=$('query').value=''
+     accept(r.library,true);render(true);revealNav()
+   }
+   $('dialog').close()
+   if(S&&!r.changed){renderTree();renderBar();inspect()}
+   toast(r.changed?'已切换笔刷工具库':'设置已保存')
+ }catch(e){notifyError(e);$('problem').scrollIntoView({block:'nearest'})}
+ finally{
+   controls.forEach(el=>el.disabled=false)
+   settingsPending=false
+   if(field)field.focus()
+ }
+}
+function startup(){
+ const config=document.documentElement.dataset
+ savedTheme=config.theme||'graphite'
+ follow=config.follow==='1'
+ applyTheme(savedTheme)
+ if(config.configError==='1')toast('设置文件无法读取，请重新确认工具库位置')
+ poll()
+}
 function doAct(act,el){
  if(act.startsWith('win'))return windowHost.action(act)
  if(updateData?.phase==='installing')return
+ if(!busy&&act==='settings')return showSettings()
+ if(act.startsWith('pref-'))return settingAction(act)
+ if(settingsPending)return
  if(!busy&&act==='workshop')return openWorkshop()
  if(!busy&&act.startsWith('paint'))return paintPad.action(act,el)
  if(!busy&&(act==='updates'||act.startsWith('update_')))return updateAction(act)
@@ -1417,7 +1531,7 @@ function doAct(act,el){
  case 'collapse':expanded.clear();renderTree();break
  case 'locate':{
    follow=!follow
-   if(!follow){renderTree();toast('已停止跟随');return}
+   if(!follow){renderTree();inspect();toast('已停止跟随');return}
    const n=by.get(S.current);if(!editable(n))allTools=true
    toast('跟随 CSP 已保存的当前笔刷，多选或搜索时暂停')
    return openGroup(n.parent,n.id)
@@ -1524,6 +1638,7 @@ $('query').oninput=()=>{
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&!$('tooltip').hidden&&!$('dialog').open){e.preventDefault();hideTip();return}
  if(!e.isComposing&&!busy&&!$('dialog').open){
+   if((e.ctrlKey||e.metaKey)&&e.key===','){e.preventDefault();if(!e.repeat)showSettings();return}
    if(workshopPanel?.active&&workshopPanel.shortcut(e))return
    if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='b'){
      e.preventDefault();if(!e.repeat)openWorkshop();return
@@ -1751,9 +1866,10 @@ document.addEventListener('pointerout',e=>{
 },true)
 for(const type of ['focusout','scroll','dragstart','pointerdown'])document.addEventListener(type,hideTip,true)
 for(const type of ['blur','resize'])window.addEventListener(type,hideTip)
-$('dialog').oncancel=e=>{if(nativeBusy||writing||updateData?.phase==='installing'||updatePending&&!$('close').childElementCount)e.preventDefault()}
+$('dialog').oncancel=e=>{if(settingsPending||nativeBusy||writing||updateData?.phase==='installing'||updatePending&&!$('close').childElementCount)e.preventDefault()}
 $('dialog').onclose=()=>{
  if($('dialog').open)return
+ if($('preferencesPanel')){applyTheme(savedTheme);$('content').replaceChildren()}
  if(!snapshotActive()||snapshotData.job.action!=='plan')snapshotPlanId=''
  confirmFn=null;reviewing=false;pendingWrite='';hideTip();document.body.appendChild($('tooltip'))
  if(!nativeBusy&&!busy)poll()
@@ -8401,7 +8517,7 @@ document.querySelectorAll('[data-i]').forEach(el=>el.innerHTML=icon(el.dataset.i
 $('tree').setAttribute('role','tree')
 window.addEventListener('focus',()=>poll())
 setInterval(()=>poll(),2500)
-poll()
+startup()
 updateBadge()
 setTimeout(()=>updateRequest(),3200)
 // The native launcher accepts the window only after this renderer ran the app.
