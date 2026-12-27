@@ -63,6 +63,7 @@ function controls(section,state){
  switch(section){
  case 'shape':return [
   ['BrushSize','笔刷尺寸',.1,10000,.1,px,px==='px'?300:30],['BrushSizeUnit','单位',units],
+  ...(Object.keys(v).some(k=>k.endsWith('Unit')&&v[k]===2)?[['previewDpi','试画分辨率',1,2400,1,'dpi',1200]]:[]),
   ['Opacity','不透明度',0,100,1,'%'],['BrushFlow','笔刷浓度',0,100,1,'%'],
   ['AntiAlias','抗锯齿',['无','弱','中','强']],['BrushAtLeast1Pixel','至少 1 像素'],
   ['BrushSizeSyncViewScale','按显示倍率调整笔径'],
@@ -76,6 +77,7 @@ function controls(section,state){
   ['BrushAutoIntervalType','间隔',interval],['BrushInterval','指定间隔',.1,2000,.1,'%',250],
   ['BrushPatternOrderType2','重复方法',order],['BrushAdjustFlowByInterval','根据间隔调整浓度'],
   ['BrushRibbon','丝带'],['BrushContinuousPlot','连续喷涂'],['BrushBlendPatternByDarken','以深色混合笔尖'],
+  ['BrushAdjustVelocity','修正速度输入'],
   '喷散效果',...sprayRows(v,'Brush')]
  case 'mix':return [['BrushUseWaterColor2','混合底色'],['BrushWaterColor','混合方法',['混色','模糊','指尖']],
   ['BrushMixColor','颜料量',0,100,1,'%'],['BrushMixAlpha','颜料浓度',0,100,1,'%'],
@@ -587,6 +589,57 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(flag)el.closest('.wsTaper').querySelector('input[type=number]').disabled=!el.checked
    schedule()
  }
+ // Only the display rounds. Apply the exact linked ratio against the
+ // values at the start of an edit, even when typing passes through 0.1.
+ let sizeAnchor
+ const pxPerMm=()=> (recipe.previewDpi??254)/25.4
+ const currentFields=()=>({...defaults,...info.values,...recipe.values})
+ function applySize(key,value,anchor){
+   const changes=recipe.values
+   const scale=(field,ratio)=>clamp((anchor[field]??1)*ratio,.1,10000)
+   function secondary(next){
+     changes.DualSize=next
+     if(anchor.DualSpraySizeSyncBrushSize&&anchor.DualSize>0)
+       changes.DualSpraySize=scale('DualSpraySize',next/anchor.DualSize)
+   }
+   if(key==='DualSize'){secondary(value);return}
+   changes.BrushSize=value
+   if(!(anchor.BrushSize>0))return
+   const ratio=value/anchor.BrushSize
+   if(anchor.BrushSpraySizeSyncBrushSize)changes.BrushSpraySize=scale('BrushSpraySize',ratio)
+   if(anchor.SyncDualBrushSize)secondary(scale('DualSize',ratio))
+ }
+ function sizeFromPad(px,done){
+   if(!active||loading||!info)return
+   const base=currentFields()
+   const n=clamp(px/(base.BrushSizeUnit===2?pxPerMm():1),.1,10000)
+   if(Math.abs(n-base.BrushSize)>1e-9){
+     if(latch!=='pad-size'){sizeAnchor=base;remember(recipe,'pad-size')}
+     applySize('BrushSize',n,sizeAnchor)
+     for(const el of $('wsFields').querySelectorAll('[data-field]')){
+       const k=el.dataset.field
+       if(!['BrushSize','DualSize','BrushSpraySize','DualSpraySize'].includes(k)||recipe.values[k]==null)continue
+       const current=recipe.values[k]
+       if(el.type==='range'&&+el.max<current)el.max=Math.ceil(current)
+       el.value=number(current)
+       el.closest('.wsParam').classList.add('adjusted')
+     }
+     schedule()
+   }
+   if(done)latch=0
+ }
+ function unavailable(key){
+   const v=info.values
+   if(key==='BrushRibbon'||key==='DualRibbon'){
+     const second=key==='DualRibbon'
+     if(second?v.DualUseSpray:v.BrushUseSpray)return '关闭喷散后可用'
+     if(!info.assets[second?2:0].length)return '需要图像笔尖'
+   }
+   if((key==='BrushContinuousPlot'||key==='DualContinuousPlot')&&v.BrushUseRevision)return '关闭事后修正后可用'
+   if(key==='BrushAdjustVelocity'&&!Object.values(info.inputs||{}).some(d=>d.velocity?.enabled))
+     return '先在笔刷动态中启用速度'
+   return ''
+ }
  function inspector(){
    for(const [id] of tabs)on(control('tab-'+id),id===tab)
    $('wsSection').textContent=tabs.find(([id])=>id===tab)[2]
@@ -601,14 +654,18 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      mix:'水彩边缘随 .sut 导出，以 CSP 实际效果为准。'}
    $('wsHint').textContent=hint[tab]||''
    if(tab==='pressure'){curveView();return}
+   const focused=$('wsFields').contains(document.activeElement)?document.activeElement.dataset.field:null
    $('wsFields').innerHTML=controls(tab,info).map(spec=>{
      if(typeof spec==='string')return `<h4>${spec}</h4>`
      const [key,title,lo,hi,step,unit,sliderMax]=spec
      const angle=key==='rotationMode'||key==='dualRotationMode'
-     const v=angle?info[key]:info.values[key]??defaults[key]??0
-     const changed=angle?recipe[key]!=null:recipe.values[key]!=null
+     const v=key==='previewDpi'?info.previewDpi:angle?info[key]:info.values[key]??defaults[key]??0
+     const changed=(angle||key==='previewDpi')?recipe[key]!=null:recipe.values[key]!=null
      const cls='wsParam'+(changed?' adjusted':'')
-     if(lo==null)return `<label class="${cls} wsBool"><input type="checkbox" aria-label="${title}" data-field="${key}" ${v?'checked':''}><span>${title}</span></label>`
+     if(lo==null){
+       const reason=unavailable(key)
+       return `<label class="${cls} wsBool" ${reason?'data-tip="'+esc(reason)+'"':''}><input type="checkbox" aria-label="${title}" data-field="${key}" ${v?'checked':''} ${reason?'disabled':''}><span>${title}</span></label>`
+     }
      if(typeof lo==='object')return `<label class="${cls} wsSelect"><span>${title}</span>
       <select aria-label="${title}" data-field="${key}">${Object.entries(Object.hasOwn(lo,v)?lo:{...lo,[v]:'原始设置 '+v}).map(([id,text])=>`<option value="${id}" ${+id===v?'selected':''}>${text}</option>`).join('')}</select></label>`
      const label=unit?title+'（'+unit+'）':title
@@ -619,6 +676,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
        <input aria-label="调整${title}" type="range" data-field="${key}" min="${lo}" max="${Math.max(sliderMax||hi,Math.min(v,hi))}" step="${step}" value="${v}">
       </div>`
    }).join('')+(tab==='correction'?taperEditor():'')
+   if(focused)$('wsFields').querySelector('[data-field="'+focused+'"]:not([type=range])')?.focus({preventScroll:true})
  }
  function fieldInput(e){
    const el=e.target,key=el.dataset.field
@@ -627,9 +685,18 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    let value=el.type==='checkbox'?Number(el.checked):Number(el.value)
    if(el.type==='number'&&(el.value===''||!el.validity.valid))return
    if(!Number.isFinite(value))return
-   if(latch!=='field-'+key)remember(recipe,'field-'+key)
-   if(key==='rotationMode'||key==='dualRotationMode')recipe[key]=value
-   else recipe.values[key]=value
+   if(latch!=='field-'+key){sizeAnchor=currentFields();remember(recipe,'field-'+key)}
+   if(key==='rotationMode'||key==='dualRotationMode'||key==='previewDpi')recipe[key]=value
+   else if(key==='BrushSize'||key==='DualSize')applySize(key,value,sizeAnchor)
+   else if(key.endsWith('Unit')){
+     const before=currentFields(),field=key.slice(0,-4)
+     const old=before[key]===2?pxPerMm():1,next=value===2?pxPerMm():1
+     if(old!==next&&before[field]!=null){
+       const max=field.endsWith('Length')?5000:field==='BrushWaterEdgeRadius'?20:field.endsWith('Blur')?200:10000
+       recipe.values[field]=clamp(before[field]*old/next,field.endsWith('Blur')?0:.1,max)
+     }
+     recipe.values[key]=value
+   }else recipe.values[key]=value
    const row=el.closest('.wsParam')
    row.classList.add('adjusted')
    for(const sibling of row.querySelectorAll('input'))if(sibling!==el)sibling.value=value
@@ -644,7 +711,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  function fieldCommit(e){
    const el=e.target
    if(el.type==='number'&&(!el.validity.valid||el.value==='')){
-     el.value=recipe.taper?.[el.dataset.taper]?.floor??info?.taper?.[el.dataset.taper]?.floor??recipe.values[el.dataset.field]??info?.values[el.dataset.field]??el.dataset.before??el.min
+     el.value=recipe.taper?.[el.dataset.taper]?.floor??info?.taper?.[el.dataset.taper]?.floor??(el.dataset.field==='previewDpi'?info?.previewDpi:recipe.values[el.dataset.field])??info?.values[el.dataset.field]??el.dataset.before??el.min
    }
    latch=0
  }
@@ -1143,7 +1210,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      }
      else if(info){
        for(const spec of controls(tab,info))if(Array.isArray(spec))delete recipe.values[spec[0]]
-       if(tab==='shape')delete recipe.rotationMode
+       if(tab==='shape'){delete recipe.rotationMode;delete recipe.previewDpi}
        if(tab==='dual')delete recipe.dualRotationMode
        if(tab==='correction')delete recipe.taper
        if(tab==='texture')recipe.noTexture=false
@@ -1202,7 +1269,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }
    active=true;filter='';$('wsSearch').value='';$('wsName').value=recipe.name
    panel.dataset.drawer='';feedback='';feedbackKind=''
-   pad.enterWorkshop();sources();genes();actions();notify();versions()
+   pad.enterWorkshop(sizeFromPad);sources();genes();actions();notify();versions()
    $('wsName').focus({preventScroll:true});$('wsName').select()
    await Promise.all([update(),api('workshop_list').then(r=>{projects=r.projects;versions()}).catch(error)])
  }

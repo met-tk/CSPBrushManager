@@ -4222,7 +4222,7 @@ function createPaintPad(){
    const prev=r.motion,now=e.timeStamp
    if(prev&&now>prev.time){
      const instant=Math.hypot(x-prev.x,y-prev.y)*1000/Math.max(1,now-prev.time)
-     const gain=1-Math.exp(-(now-prev.time)/24)
+     const gain=r.b.correctVelocity===false?1:1-Math.exp(-(now-prev.time)/24)
      r.speed=(r.speed||0)*(1-gain)+instant*gain
    }
    if(!prev||now>prev.time)r.motion={x,y,time:now}
@@ -4389,15 +4389,33 @@ function createPaintPad(){
    if(pop.matches(':popover-open'))pop.hidePopover()
    else pop.showPopover()
  }
+ const resetDiameter=()=>studio?.resetSize??brush.size
+ function drawingSize(b=brush){
+   const slider=Number($('paintSize').value)
+   return slider/(b.fixedViewSize?view.zoom:1)
+ }
+ function editSize(size,done=false){
+   sizes(size)
+   studio?.onSize?.(Number($('paintSize').value),done)
+ }
+ function stepSize(up){
+   const current=Number($('paintSize').value)
+   // Default CSP pixel stops. A typed size between stops goes to its neighbour.
+   const stops=[.1,.2,.3,.4,.5,.6,.7,.8,.9,1,1.5,2,2.5,3,3.5,4,5,6,7,8,10,12,15,17,20,
+     25,30,40,50,60,70,80,100,120,150,170,200,250,300,400,500,600,700,800,1000,1200,
+     1500,1700,2000,2500,3000,4000,5000,6000,7000,8000,10000]
+   const value=up?stops.find(n=>n>current):stops.findLast(n=>n<current)
+   if(value!=null)editSize(value,true)
+ }
  function sizes(size){
    const slider=$('paintSize')
-   slider.max=studio?Math.max(300,Math.ceil(brush.size)):300
+   slider.max=studio?Math.max(300,Math.ceil(brush.size),Math.ceil(resetDiameter()),Math.min(10000,Math.ceil(size))):300
    slider.min=studio ? .1 : .5
    const rounded=brush.pixel&&!erase?1:Math.round(clamp(size,+slider.min,+slider.max)*10)/10
    slider.value=rounded
    $('paintSizeValue').textContent=slider.value+' px'
    slider.setAttribute('aria-valuetext',slider.value+' 像素')
-   control('Reset').disabled=Math.abs(slider.value-clamp(brush.size,+slider.min,+slider.max))<.06
+   control('Reset').disabled=Math.abs(slider.value-clamp(resetDiameter(),+slider.min,+slider.max))<.06
  }
  function feedback(p=0){
    const mouse=device==='mouse'
@@ -4769,7 +4787,8 @@ function createPaintPad(){
      label(options,toolNames[t]+'设置')
    }
    $('paintSize').disabled=control('Force').disabled=!hasSize()
-   control('Reset').disabled=!hasSize()||Math.abs($('paintSize').value-clamp(brush.size,.5,300))<.06
+   const slider=$('paintSize')
+   control('Reset').disabled=!hasSize()||Math.abs(slider.value-clamp(resetDiameter(),+slider.min,+slider.max))<.06
    $('paintSizeValue').hidden=!hasSize()&&!brush.pixel
    pressed(control('Pick'),t==='eyedropper')
    pressed(control('Mix'),mixActive())
@@ -6602,7 +6621,7 @@ function createPaintPad(){
  function areaStart(t,e,pt,box){
    const b=brush,pen=areaPens.includes(t),tap=buckets.includes(t)
    const r={id:e.pointerId,box,region:t,b,pen:e.pointerType==='pen',mode:selectModeFor(e),tap,penMask:pen,
-     start:pt,last:pt,points:[],shift:e.shiftKey,alt:e.altKey,ctrl:e.ctrlKey,force:forceSize,size:Number($('paintSize').value),
+     start:pt,last:pt,points:[],shift:e.shiftKey,alt:e.altKey,ctrl:e.ctrlKey,force:forceSize,size:drawingSize(b),
      curve:calibrated?profile.points:line,p:1,index:0,erase:!!(b.eraser||transparentInk),fg:fgColor}
    if(tap){
      const index=indexAt(pt)
@@ -7007,8 +7026,8 @@ function createPaintPad(){
      gesture={kind:'size',id:e.pointerId,startX:e.clientX,anchorX:px,anchorY:py,startSize}
      cursor.className='sizing';cursor.hidden=false
      cursor.style.left=px+'px';cursor.style.top=py+'px'
-     cursor.style.width=cursor.style.height=Math.max(3,startSize*view.zoom)+'px'
-     showHud(startSize+' px',px,py+Math.max(14,startSize*view.zoom*.5))
+     cursor.style.width=cursor.style.height=Math.max(3,drawingSize()*view.zoom)+'px'
+     showHud(startSize+' px',px,py+Math.max(14,drawingSize()*view.zoom*.5))
      updatePaperCursorMode();return
    }
    // View-only gestures never enter the bitmap history. Keep them available
@@ -7090,7 +7109,7 @@ function createPaintPad(){
    }else if(useMix){
      const sheetCtx=sheet.getContext('2d',{willReadFrequently:true})
      const mixImage=sheetCtx.getImageData(0,0,canvas.width,canvas.height)
-     const size=Number($('paintSize').value)
+     const size=drawingSize(b)
      record={id:e.pointerId,pen:device==='pen',erase:false,force:forceSize,box,
        ...prepareMix(b,assets,fgColor,size,mixImage,brush.mix&&mixOverride===null),
        curve:calibrated?profile.points:line}
@@ -7098,7 +7117,7 @@ function createPaintPad(){
      const source=toolErase?{tips:[]}:assets
      ink.clearRect(0,0,marks.width,marks.height)
      record={id:e.pointerId,pen:device==='pen',erase:erasing,force:forceSize,box,
-       ...prepareInk(b,source,fgColor,ink,Number($('paintSize').value)),curve:calibrated?profile.points:line}
+       ...prepareInk(b,source,fgColor,ink,drawingSize(b)),curve:calibrated?profile.points:line}
      if(t==='clone'){
        record.clone=cloneOffset||{x:clonePoint.x-pt.x,y:clonePoint.y-pt.y}
        if(aligned)cloneOffset=record.clone
@@ -7144,7 +7163,7 @@ function createPaintPad(){
    cursor.hidden=!inside
    cursor.style.left=x+'px';cursor.style.top=y+'px'
    const f=record&&record.p!=null?(record.force?record.p:response(record.b.pressure.size,record.p)):1
-   cursor.style.width=cursor.style.height=Math.max(3,Number($('paintSize').value)*f*view.zoom)+'px'
+   cursor.style.width=cursor.style.height=Math.max(3,drawingSize()*f*view.zoom)+'px'
  }
  function move(e){
    if(e.pointerType==='touch')return lightTouchMove(e)
@@ -7158,9 +7177,9 @@ function createPaintPad(){
      if(gesture.kind==='size'){
        const dx=e.clientX-gesture.startX
        const factor=Math.max(.32,gesture.startSize*.012)
-       const next=clamp(gesture.startSize+dx*factor,.5,300)
-       sizes(next)
-       const d=Math.max(3,Number($('paintSize').value)*view.zoom)
+       const next=clamp(gesture.startSize+dx*factor,studio ? .1 : .5,studio?10000:300)
+       editSize(next)
+       const d=Math.max(3,drawingSize()*view.zoom)
        cursor.style.width=cursor.style.height=d+'px'
        showHud($('paintSize').value+' px',gesture.anchorX,gesture.anchorY+Math.max(14,d*.5))
        return
@@ -7255,6 +7274,7 @@ function createPaintPad(){
    if(e&&chainUp(e))return
    if(gesture&&(!e||e.pointerId===gesture.id)){
      const g=gesture;gesture=null
+     if(g.kind==='size')studio?.onSize?.(Number($('paintSize').value),true)
      if(g.kind==='zoom'){
        $('zoomBox').hidden=true
        if(e?.type==='pointerup'){
@@ -7442,7 +7462,7 @@ function createPaintPad(){
        case 'paintPressure':calibrated=!calibrated;feedback();break
        case 'paintEraser':navOverride='';erase=!erase;if(erase){eyedropMode=false;transparentInk=false}break
        case 'paintForce':forceSize=!forceSize;erase=false;eyedropMode=false;break
-       case 'paintReset':sizes(brush.size);break
+       case 'paintReset':editSize(resetDiameter(),true);break
        case 'paintUndo':history(past,future);break
        case 'paintRedo':history(future,past);break
        case 'paintClear':
@@ -7556,7 +7576,7 @@ function createPaintPad(){
      setZoom(view.zoom*(k==='-'?1/1.25:1.25),paper.clientWidth/2,paper.clientHeight/2)
      showHud(Math.round(view.zoom*100)+'%',paper.clientWidth/2,paper.clientHeight/2,true)
    }
-   else if(!ctrl&&!e.altKey&&hasSize()&&(k==='['||k===']'))sizes(Number($('paintSize').value)*(k===']'?1.15:1/1.15))
+   else if(!ctrl&&!e.altKey&&hasSize()&&(k==='['||k===']'))stepSize(k===']')
    else if(!ctrl&&!e.altKey&&['h','r','/'].includes(k)){
      cancelDraft();if(record||gesture)finish()
      navOverride={h:'hand',r:'rotate','/':'zoom'}[k];display()
@@ -7653,7 +7673,8 @@ function createPaintPad(){
    if(v&&!v.startsWith('#'))v='#'+v
    if(/^#[a-f0-9]{6}$/i.test(v)){transparentInk=false;erase=false;eyedropMode=false;setFg(v);display()}
  })
- $('paintSize').oninput=e=>sizes(Number(e.target.value))
+ $('paintSize').oninput=e=>editSize(Number(e.target.value))
+ $('paintSize').onchange=e=>studio?.onSize?.(Number(e.target.value),true)
  $('paintColor').oninput=()=>{transparentInk=false;erase=false;setFg($('paintColor').value);display()}
  paper.addEventListener('wheel',e=>{
    if(record||gesture)return
@@ -7696,7 +7717,7 @@ function createPaintPad(){
    spaceDown=altDown=ctrlDown=hoveringPad=false;updatePaperCursorMode()
  })
  document.addEventListener('visibilitychange',()=>{if(document.hidden)finish();else refreshEdges()})
- function enterWorkshop(){
+ function enterWorkshop(onSize){
    if(studio)return
    if(deform)finishTransform(false)
    if(editing)finishType(true,false)
@@ -7704,7 +7725,7 @@ function createPaintPad(){
    cancelChain();cancelDraft();dropObject();finish()
    for(const box of [pop,layerBox,optionBox])if(box.matches?.(':popover-open'))box.hidePopover()
    clearTimeout(timer);requestID++
-   studio={hidden:panel.hidden,full:full(),focus:document.activeElement,request:0,
+   studio={onSize,hidden:panel.hidden,full:full(),focus:document.activeElement,request:0,
      node:{id:'workshop',kind:'brush',name:'笔刷工坊',toolType:'brush'},
      previous:{view,forceSize,erase,mixOverride,navOverride,transparentInk,eyedropMode,applied}}
    panel.hidden=false;panel.classList.add('workshop')
@@ -7745,6 +7766,7 @@ function createPaintPad(){
    if(studio!==state||state.request!==id)return false
    if(record||gesture)finish()
    state.signature=signature
+   state.resetSize=data.resetSize??b.size
    state.node.name=name||'笔刷工坊'
    profile={...adjustment,brush:b};brush=b;assets=images
    loading=false;canvas.removeAttribute('aria-busy')

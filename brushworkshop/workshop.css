@@ -145,6 +145,7 @@
 .wsParam{display:flex;align-items:center;min-height:32px;gap:6px;font-size:12px}
 .wsParam.adjusted :is(span,label){color:var(--blue)}
 .wsBool{cursor:pointer}
+.wsBool:has(:disabled){color:var(--muted);cursor:default;opacity:.68}
 .wsBool input{margin:0 3px 0 1px;width:15px;height:15px}
 .wsTaper{display:grid;gap:6px;grid-template-columns:1fr 52px 15px;align-items:center}
 .wsPane .wsTaper input[type=number]{height:23px;font:12px var(--mono);text-align:right}

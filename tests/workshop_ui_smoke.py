@@ -53,6 +53,9 @@ def serve(folder, local):
     source.write_bytes(data)
     (folder / 'one.sut').write_bytes(preset('a', BrushSize=44., BrushInterval=95., BrushThickness=80))
     (folder / 'two.sut').write_bytes(preset('b', BrushSize=37., BrushInterval=40., BrushRotation=35.))
+    (folder / 'sync.sut').write_bytes(preset(None, BrushSize=51., BrushSpraySize=7.,
+        BrushSpraySizeSyncBrushSize=1, UseDualBrush=0, DualSize=23., SyncDualBrushSize=1,
+        DualSpraySize=9., DualSpraySizeSyncBrushSize=1, BrushUseRevision=0, BrushUseSpray=0))
     (folder / 'tip.png').write_bytes(png_data())
     from brushworkshop import abr, model, sut
     one = abr.write('甲', sut.png_mask(png_data()), dict(model.blank().current, BrushSize=21))
@@ -175,6 +178,41 @@ def check_taper_stamps(page):
     assert all(abs(a-b)<.022 for a,b in zip(expected,measured)), measured
     page.locator('[data-act=paintUndo]').click()
     assert pixels(page, '#paintCanvas') == baseline
+
+
+def check_view_size_and_spraying(page):
+    canvas = page.locator('#paintCanvas')
+    initial = pixels(page, '#paintCanvas')
+    for fixed in (1, 0, 2):
+        page.evaluate("""async mode=>{
+            const recipe={base:'round',name:'笔径',values:{
+                BrushSize:100,BrushFlow:mode===2?20:100,BrushHardness:100,
+                BrushSizeSyncViewScale:+(mode===1),BrushContinuousPlot:+(mode===2),
+                BrushAdjustFlowByInterval:0}, curves:{BrushSizeEffector:{enabled:false}}}
+            const data=await api('workshop_preview',{recipe})
+            await paintPad.workshopBrush(data,recipe.name)
+        }""", fixed)
+        canvas.focus()
+        if fixed != 2:
+            page.keyboard.press('Control+=')
+        box = page.locator('#paintPaper').bounding_box()
+        page.mouse.move(box['x'] + box['width']*.5, box['y'] + box['height']*.5)
+        page.mouse.down()
+        if fixed == 2:
+            page.wait_for_timeout(340)
+        page.mouse.up()
+        width, opacity = canvas.evaluate("""c=>{
+            const a=c.getContext('2d').getImageData(0,Math.floor(c.height/2),c.width,1).data
+            let n=0,peak=0
+            for(let k=3;k<a.length;k+=4){if(a[k]>=128)n++;peak=Math.max(peak,a[k])}
+            return [n*document.getElementById('paintPaper').clientWidth/c.width,peak]
+        }""")
+        assert abs(width - (80 if fixed==1 else 100)) <= 3, (fixed,width,opacity)
+        assert opacity >= (140 if fixed==2 else 252), (fixed, width, opacity)
+        page.locator('[data-act=paintUndo]').click()
+        assert pixels(page, '#paintCanvas') == initial
+        canvas.focus()
+        page.keyboard.press('Control+0')
 
 
 def check_ribbons(page):
@@ -336,6 +374,7 @@ def run(page, folder, url, local):
             check_taper_stamps(page)
             check_paper_and_watercolor(page)
             check_ribbons(page)
+            check_view_size_and_spraying(page)
             expect(page.locator('#ws-BrushSize')).to_have_value('19')
             click('initial')
             expect(page.locator('#ws-BrushSize')).to_have_value('52')
@@ -579,6 +618,55 @@ def run(page, folder, url, local):
         page.set_viewport_size(dict(width=1280,height=800))
         page.keyboard.press('Control+Shift+b')
         expect(page.locator('#wsBar')).to_be_visible()
+        if not local:
+            click('new')
+            click('tab-shape')
+            load_file('import-base','sync.sut')
+            expect(page.locator('#ws-BrushSize')).to_have_value('51')
+            page.locator('#paintCanvas').focus()
+            page.keyboard.press(']')
+            expect(page.locator('#ws-BrushSize')).to_have_value('60')
+            settle()
+            # The native case has hidden particle flags enabled. Linked
+            # values follow the size even while spray or dual is disabled.
+            page.locator('#wsName').fill('等比联动')
+            click('export')
+            expect(page.locator('#wsStatus')).to_contain_text('等比联动.sut')
+            linked, = exports.glob('*/等比联动.sut')
+            with contextlib.closing(sqlite3.connect(':memory:')) as db:
+                db.deserialize(linked.read_bytes())
+                fields = db.execute('SELECT BrushSize, BrushSpraySize, DualSize, DualSpraySize '
+                                    'FROM Variant ORDER BY VariantID').fetchall()
+                for values in fields:
+                    assert max(abs(v-u*60/51) for v,u in zip(values,[51,7,23,9])) < 1e-10, fields
+            page.locator('[data-act=paintReset]').click()
+            expect(page.locator('#ws-BrushSize')).to_have_value('51')
+            click('tab-stroke')
+            expect(page.locator('[data-field=BrushRibbon]')).to_be_disabled()
+            click('tab-correction')
+            post = page.locator('[data-field=BrushUseRevision]')
+            post.check()
+            settle()
+            expect(post).to_be_focused()
+            click('tab-stroke')
+            expect(page.locator('[data-field=BrushContinuousPlot]')).to_be_disabled()
+            click('tab-shape')
+            units = page.locator('[data-field=BrushSizeUnit]')
+            units.focus()
+            units.select_option('2')
+            expect(page.locator('#ws-BrushSize')).to_have_value('5.1')
+            expect(units).to_be_focused()
+            page.locator('#ws-previewDpi').fill('508')
+            page.locator('#ws-previewDpi').press('Tab')
+            expect(page.locator('#paintSize')).to_have_value('102')
+            page.locator('#wsName').fill('毫米联动')
+            click('export')
+            expect(page.locator('#wsStatus')).to_contain_text('毫米联动.sut')
+            metric, = exports.glob('*/毫米联动.sut')
+            with contextlib.closing(sqlite3.connect(':memory:')) as db:
+                db.deserialize(metric.read_bytes())
+                assert db.execute('SELECT BrushSize, BrushSizeUnit, BrushUseRevision FROM Variant '
+                                  'LIMIT 1').fetchone() == (5.1,2,1)
         click('close')
         assert hashlib.sha256((folder / 'sample.todb').read_bytes()).hexdigest() == before
         assert not (folder / 'data/draft.json').exists()

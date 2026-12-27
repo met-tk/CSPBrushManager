@@ -26,7 +26,7 @@ LOCAL_ID = re.compile('[a-f0-9]{32}')
 PROJECT_ID = re.compile(r'\d{8}-\d{6}-\d{6}-[0-9a-f]{8}')
 FIELDS = {'name', 'base', 'partner', 'initial', 'tip', 'combine', 'groups', 'rotationMode',
           'noTexture', 'values', 'curves', 'inputs', 'locks', 'registered', 'tipOrder', 'dualTipOrder',
-          'dualRotationMode', 'taper'}
+          'dualRotationMode', 'taper', 'previewDpi'}
 
 
 def _reference_name(name):
@@ -245,6 +245,9 @@ class Workshop:
                 or not isinstance(recipe.get('locks', []), list)
                 or any(not isinstance(g, str) or g not in model.NAMES for g in recipe.get('locks', []))):
             raise ValueError('笔刷配方无效')
+        dpi = recipe.get('previewDpi', 254)
+        if type(dpi) is not int or not 1 <= dpi <= 2400:
+            raise ValueError('试画分辨率须在 1 至 2400 dpi 之间')
         a = self.source(recipe.get('base'))
         b = self.source(recipe['partner']) if recipe.get('partner') else None
         v = model.compose(a, b, recipe)
@@ -361,9 +364,14 @@ class Workshop:
                         missed += 1
             assets.append(urls)
             names.append(labels)
-        item = dict(v=v, active=assets, NodeInputOp=a.node['NodeInputOp'])
+        dpi = recipe.get('previewDpi', 254)
+        # Only the pad and the pixel-based ABR bridge use document DPI.
+        # Preserve every native unit and floating-point value in SUT exports.
+        origin = b.current if b and 'size' in recipe.get('groups', []) else a.variant(recipe.get('initial'))
+        reset = stroke.aspx(origin.get('BrushSize'), origin.get('BrushSizeUnit'), dpi)
+        item = dict(v=dict(v, _previewDpi=dpi), active=assets, NodeInputOp=a.node['NodeInputOp'])
         settings = stroke.paint_settings({'workshop': item}, 'workshop')
-        return dict(brush=settings, assets=assets, labels=names, missing=missed, sequences=sequences,
+        return dict(brush=settings, resetSize=reset, previewDpi=dpi, assets=assets, labels=names, missing=missed, sequences=sequences,
                     baseName=a.name, partnerName=b.name if b else '',
                     hasInitial=bool(a.initial.get('BrushSize')), **model.panel(v))
 
@@ -440,7 +448,7 @@ class Workshop:
         elif kind in ('abr', 'png') and custom:
             mask = _source_png(png)
             if kind == 'abr':
-                data = abr.write(name, mask, v)
+                data = abr.write(name, mask, dict(v, _previewDpi=recipe.get('previewDpi', 254)))
             else:
                 image = stroke.Image.new('RGBA', mask.size, (0, 0, 0, 0))
                 image.putalpha(mask)

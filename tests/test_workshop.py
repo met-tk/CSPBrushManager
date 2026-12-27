@@ -414,6 +414,32 @@ class RecipeStore(unittest.TestCase):
                 self.work.preview(dict(r, tipOrder=invalid))
         self.assertEqual(self.work.preview(self.r)['labels'][0], ['笔尖 a'])
 
+    def test_physical_units_are_preview_only_and_use_requested_document_resolution(self):
+        values = dict(BrushSize=2.54, BrushSizeUnit=2, DualSize=1.27, DualSizeUnit=2,
+                      BrushSpraySize=1.27, BrushSpraySizeUnit=2, BrushUseSpray=1,
+                      BrushUseRevision=1, BrushContinuousPlot=1, DualContinuousPlot=1)
+        recipe = dict(self.r, values=values, previewDpi=300)
+        result = self.work.preview(recipe)
+        primary = result['brush']
+        self.assertAlmostEqual(primary['size'], 30)
+        self.assertAlmostEqual(primary['secondary']['size'], 15)
+        self.assertAlmostEqual(primary['spraySize'], 15)
+        self.assertFalse(primary['continuous'] or primary['secondary']['continuous'])
+        self.assertEqual(result['previewDpi'], 300)
+        self.assertEqual(result['resetSize'], 81)
+        key = self.work.save(recipe, None)['id']
+        self.assertEqual(self.work.open(key)['recipe'], recipe)
+        self.work.export(recipe, 'sut')
+        restored = sut.read(self.work.last_export.read_bytes()).current
+        self.assertEqual({k:restored[k] for k in values}, values)
+        for bad in (0, -1, 2401, True, 300.5, '300'):
+            with self.assertRaises(ValueError):
+                self.work.preview(dict(recipe, previewDpi=bad))
+        data = 'data:image/png;base64,' + base64.b64encode(png_data()).decode()
+        self.work.export(dict(recipe, tip='custom'), 'abr', data)
+        samples, _ = abr.read(self.work.last_export.read_bytes())
+        self.assertEqual(samples[0]['values']['BrushSize'], 30)
+
     def test_immutable_versions_and_complete_sut_export(self):
         first = self.work.save(self.r, None)
         self.r['values'] = {'Opacity': 61}

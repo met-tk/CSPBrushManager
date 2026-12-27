@@ -425,8 +425,8 @@ def orderseq(n,k,rng,count):
     if k==5:return rng.permutation(n)
     return np.arange(count)%n
 CSPRAY,LSPRAY=35.,.90
-def aspx(size,unit):
-    return max(.1,float(size or 1)*(10 if unit==2 else 1))
+def aspx(size, unit, dpi=254):
+    return max(.1, float(size or 1) * (dpi / 25.4 if unit == 2 else 1))
 
 
 _MAX_CURVE_POINTS = 256
@@ -524,8 +524,10 @@ def _paint_number(v, key, default, low=0, high=100):
 
 
 def _paint_distance(v, key, default=0):
-    # The pad has no document DPI. Match aspx(), but allow a zero radius.
-    return _paint_number(v, key, default, 0, 10000) * (10 if v.get(key + 'Unit') == 2 else 1)
+    # No document exists in the portable pad. The workshop can supply
+    # an explicit resolution without changing the original CSP variant.
+    scale = v.get('_previewDpi', 254) / 25.4 if v.get(key + 'Unit') == 2 else 1
+    return _paint_number(v, key, default, 0, 10000) * scale
 
 
 def _mix_enabled(v):
@@ -664,7 +666,7 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
 
     def size(key, default):
         # Match the palette preview's estimate when no canvas DPI is available.
-        return aspx(number(key, default, .01, 10000), v.get(key + 'Unit'))
+        return aspx(number(key, default, .01, 10000), v.get(key + 'Unit'), v.get('_previewDpi', 254))
 
     def tip(key, default=0, low=0, high=100):
         return number(prefix + key, default, low, high)
@@ -740,7 +742,8 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
         spraySync=spray and bool(tip('SpraySizeSyncBrushSize')),
         sprayBias=tip('SprayBias', 0, -100, 100) if spray else 0,
         ribbon=ribbon, dual=False,
-        continuous=bool(tip('ContinuousPlot')), taper=taper_settings(v, secondary),
+        continuous=bool(tip('ContinuousPlot') and not v.get('BrushUseRevision') and not ribbon),
+        taper=taper_settings(v, secondary),
         fixedViewSize=not secondary and bool(tip('SizeSyncViewScale')),
         mix=mix, mixMode=int(tip('WaterColor', 0, 0, 2)),
         mixAmount=tip('MixColor', 70) / 100, mixDensity=tip('MixAlpha', 70) / 100,
@@ -1022,6 +1025,7 @@ def paint_settings(params, uid):
     )
     if tool_type == 'brush':
         primary['stabilization'] = _paint_number(v, 'FlickerReduction', 0)
+        primary['correctVelocity'] = bool(_paint_number(v, 'BrushAdjustVelocity', 1))
         primary['stabilizeBySpeed'] = bool(v.get('FlickerReductionBySpeed'))
         primary['stabilizeMode'] = _paint_number(v, 'FlickerReductionBySpeedType', 0, 0, 1)
         if v.get('BrushUseRevision'):

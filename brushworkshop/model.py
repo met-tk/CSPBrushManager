@@ -94,7 +94,7 @@ UNITS = ('BrushSizeUnit', 'BrushSpraySizeUnit', 'BrushBlurUnit', 'BrushWaterEdge
          'DualSpraySizeUnit')
 LIMITS.update(dict.fromkeys(UNITS, (0, 2)))
 LIMITS.update(dict.fromkeys((
-    'BrushSizeSyncViewScale', 'FlickerReductionBySpeed', 'FlickerReductionBySpeedType',
+    'BrushSizeSyncViewScale', 'BrushAdjustVelocity', 'FlickerReductionBySpeed', 'FlickerReductionBySpeedType',
     'BrushRevisionBySpeed', 'BrushRevisionByViewScale', 'BrushRevisionBezier',
     'BrushInOutBySpeed', 'BrushSharpenCorner', 'BrushWaterEdgeAfterDrag', 'TextureStressDensity',
     'DualAdjustFlowByInterval', 'DualContinuousPlot', 'DualVerticalThicknes', 'DualTextureReverseDensity',
