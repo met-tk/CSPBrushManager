@@ -69,6 +69,8 @@ class Workshop:
         self._image_bytes = 0
         self.last_export = None
         self._revision = None
+        self._stock = {}
+        self._stock_revision = None
 
     def _dir(self, area, create=False):
         path = self.home / area
@@ -213,12 +215,31 @@ class Workshop:
     def _catalog(self):
         return self.lib.dir_cache[1] if self.lib.dir_cache else {}
 
+    def _stock_ref(self, key):
+        # CSP sometimes omits built-in material rows. Only an exact ID already
+        # present in the open local library can supply an installed reference.
+        # Never use an imported catalog path for filesystem access.
+        revision = (getattr(self.lib, 'key', None), getattr(self.lib, 'preview_key', None))
+        if revision != self._stock_revision:
+            known = {}
+            for brush in self.lib.params.values():
+                try:
+                    for ref in sut.referenced(brush.get('v', {})):
+                        if 'paint' in ref[0].lower():
+                            known[ref[0]] = ref
+                except ValueError:
+                    continue
+            self._stock, self._stock_revision = known, revision
+        if key not in self._stock:
+            raise ValueError('该 .sut 依赖 CSP 自带素材，当前工具库中未找到对应的原生素材')
+        return self._stock[key]
+
     def _material(self, source, ref, export):
         item = source.materials.get(ref[0])
         if item:
             return item[0] if export else item[1]
         if not source.local:
-            raise ValueError('该 .sut 未附带完整的原生素材')
+            ref = self._stock_ref(ref[0])
         if export:
             return sut.material_row(ref, self.material_root, self._catalog())
         path = stroke.resolve(ref, self.material_root, self._catalog())
@@ -226,6 +247,8 @@ class Workshop:
 
     def _picture(self, source, ref):
         embedded = source.materials.get(ref[0])
+        if not embedded and not source.local:
+            self._stock_ref(ref[0])
         digest = safeio.sha(embedded[1]) if embedded else getattr(self.lib, 'preview_key', 'offline')
         key = safeio.sha((digest + ':' + ref[0]).encode())[:32]
         if key not in self._images:
@@ -289,7 +312,7 @@ class Workshop:
                         # Same registered asset may be present in both sources.
                         old = owners[key].materials.get(key)
                         new = source.materials.get(key)
-                        if old and new and old[0]['FileData'] != new[0]['FileData'] and old[1] != new[1]:
+                        if old and new and not sut.same_material(old[0], new[0]):
                             raise ValueError('两支笔刷的素材标识冲突')
                         if old:
                             continue
@@ -422,10 +445,8 @@ class Workshop:
                 if key not in owners:
                     raise ValueError('找不到笔尖来源')
                 if key in materials:
-                    other = owners[key].materials.get(key)
-                    if other and materials[key]['FileData'] != other[0]['FileData'] and (
-                            sut.archive_thumbnail(materials[key]) != other[1]):
-                        raise ValueError('不同配方的素材标识冲突')
+                    # Each tool owns a separate material table. Repeated
+                    # sequence positions and the reset variant share one row.
                     continue
                 row = self._material(owners[key], ref, True)
                 total += len(row['FileData'])
@@ -520,8 +541,11 @@ class Workshop:
             tip_key = safeio.sha(raw)
             self._persist(tip_key + '.png', raw)
         # A saved recipe must reopen even if a live brush is moved or removed.
-        for field, source in (('base', a), ('partner', b)):
-            if source and source.local:
+        registered = self.source(recipe['registered']) if recipe.get('registered') else None
+        for field, source in (('base', a), ('partner', b), ('registered', registered)):
+            if source and (source.local or any(ref[0] not in source.materials
+                                               for var in (source.current, source.initial)
+                                               for ref in sut.referenced(var))):
                 data = self._package(source.name, source, None, source.current, source.initial, snapshot=True)
                 snapshot[field] = self._store_source(data, sut.read(data))
         key = safeio.stamp_name() + '-' + secrets.token_hex(4)

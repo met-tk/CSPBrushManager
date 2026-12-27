@@ -588,6 +588,52 @@ class RecipeStore(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.work.preview(dict(r, registered='round'))
 
+    def test_omitted_stock_material_must_match_the_local_library_and_becomes_portable(self):
+        stock = '.:Install:Paint001:' + 'd'*36 + ':data:material_0.layer'
+        ref = (stock, 2, '预置图像', 1, '', b'\0'*4)
+        trusted = dict(BrushUsePatternImage=1, BrushPatternImageArray=sut.encode_refs([ref]))
+        source = self.work.import_sut(fixture(None, **trusted))['id']
+        recipe = dict(base=source, name='自带素材')
+        # Even a correctly named file on disk must be unreachable until the
+        # *local* tool library contains a matching reference.
+        folder = self.work.material_root / 'Install' / 'Paint001' / ('d'*36)
+        (folder / 'data').mkdir(parents=True)
+        (folder / 'thumbnail').mkdir()
+        (folder / 'data/material_0.layer').write_bytes(b'native-sample')
+        (folder / 'thumbnail/thumbnail.png').write_bytes(png_data())
+        with patch.object(stroke, 'readref', side_effect=AssertionError('unregistered file read')):
+            self.assertEqual(self.work.preview(recipe)['missing'], 1)
+        with self.assertRaisesRegex(ValueError, '自带素材'):
+            self.work.export(recipe, 'sut')
+        self.lib.params = {'known': dict(v=trusted)}
+        self.lib.key = 'with-sample'
+        self.assertEqual(self.work.preview(recipe)['missing'], 0)
+        self.work.export(recipe, 'sut')
+        self.assertIn(stock, sut.read(self.work.last_export.read_bytes()).materials)
+        saved = self.work.save(recipe, None)['id']
+        self.lib.params.clear()
+        self.lib.key = 'empty'
+        self.assertEqual(self.work.preview(recipe)['missing'], 1)
+        fresh = Workshop(self.lib, self.lib.home / 'now-offline')
+        recovered = fresh.open(saved)['recipe']
+        self.assertNotEqual(recovered['base'], source)
+        self.assertEqual(fresh.preview(recovered)['missing'], 0)
+        fresh.export(recovered, 'sut')
+        self.assertIn(stock, sut.read(fresh.last_export.read_bytes()).materials)
+
+    def test_equal_thumbnails_cannot_hide_conflicting_native_layers(self):
+        ref, row = asset()
+        rewrapped = dict(row, FileData=row['FileData'] + b'\0'*1024)
+        self.assertTrue(sut.same_material(row, rewrapped))
+        changed = dict(row, FileData=row['FileData'].replace(b'test-only', b'other-tip'))
+        self.assertEqual(sut.archive_thumbnail(row), sut.archive_thumbnail(changed))
+        self.assertFalse(sut.same_material(row, changed))
+        a = model.blank()
+        v = dict(a.current, BrushUsePatternImage=1, BrushPatternImageArray=sut.encode_refs([ref]))
+        other = self.work.import_sut(sut.write('不同内容', a.node, v, v, [changed]))['id']
+        with self.assertRaisesRegex(ValueError, '标识冲突'):
+            self.work.export(dict(self.r, partner=other), 'sut')
+
     def test_no_client_supplied_paths_or_modified_sources(self):
         for uid in ('..', 'C:/not-a-file', 'sut-' + '0' * 63 + '/'):
             with self.assertRaises(ValueError):

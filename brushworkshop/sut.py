@@ -124,7 +124,7 @@ def _check_path(path):
     return 'data/' + path.rsplit(':', 1)[-1]
 
 
-def archive_thumbnail(row):
+def _archive_assets(row):
     """Inspect the plain tar directory without extracting files or expanding zip data."""
     path = row['OriginalPath']
     layer = _check_path(path)
@@ -144,7 +144,7 @@ def archive_thumbnail(row):
     # so extended headers, sparse files and links cannot redirect paths.
     offset = 0
     items = set()
-    thumb = None
+    thumb = payload = None
     while offset + 512 <= len(data):
         block = data[offset:offset + 512]
         if not block.strip(b'\0'):
@@ -160,13 +160,28 @@ def archive_thumbnail(row):
                 or not 0 < item.size <= len(data) - offset):
             raise ValueError('素材包包含不支持的项目')
         items.add(name)
+        if name == expected:
+            # Opaque native layer. Keep a view to avoid copying a large file.
+            payload = memoryview(data)[offset:offset + item.size]
         if name == prefix + 'thumbnail/thumbnail.png':
             if item.size > 16 * MIB:
                 raise ValueError('笔尖预览图过大')
             thumb = data[offset:offset + item.size]
         offset += (item.size + 511) // 512 * 512
-    if expected not in items or not thumb or offset > len(data):
+    if payload is None or not thumb or offset > len(data):
         raise ValueError('素材缺少原生图层或缩略图')
+    return thumb, payload
+
+
+def same_material(first, second):
+    """Compare the registered image, allowing a repacked tar with new timestamps."""
+    if first['FileData'] == second['FileData']:
+        return True
+    return _archive_assets(first)[1] == _archive_assets(second)[1]
+
+
+def archive_thumbnail(row):
+    thumb, _ = _archive_assets(row)
     # Re-encode previews. No archive-supplied metadata is served by the UI.
     return stroke.png(_read_png(thumb))
 
