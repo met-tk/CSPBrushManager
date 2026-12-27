@@ -51,8 +51,8 @@ def serve(folder, local):
             UPDATE Node SET NodeName='干笔侧锋' WHERE NodeVariantID=10;
         """)
     source.write_bytes(data)
-    (folder / 'one.sut').write_bytes(preset('a', BrushSize=44., BrushInterval=95., BrushThickness=80))
-    (folder / 'two.sut').write_bytes(preset('b', BrushSize=37., BrushInterval=40., BrushRotation=35.))
+    (folder / 'one.sut').write_bytes(preset('a', BrushSize=44., BrushAutoIntervalType=0, BrushInterval=95., BrushThickness=80))
+    (folder / 'two.sut').write_bytes(preset('b', BrushSize=37., BrushAutoIntervalType=0, BrushInterval=40., BrushRotation=35.))
     (folder / 'sync.sut').write_bytes(preset(None, BrushSize=51., BrushSpraySize=7.,
         BrushSpraySizeSyncBrushSize=1, UseDualBrush=0, DualSize=23., SyncDualBrushSize=1,
         DualSpraySize=9., DualSpraySizeSyncBrushSize=1, BrushUseRevision=0, BrushUseSpray=0))
@@ -619,6 +619,53 @@ def run(page, folder, url, local):
         page.keyboard.press('Control+Shift+b')
         expect(page.locator('#wsBar')).to_be_visible()
         if not local:
+            click('new')
+            # Drop both sources together as one undoable operation.
+            page.evaluate("""()=>{
+                const elem=document.createElement('input')
+                elem.type='file';elem.multiple=true;elem.id='testSources'
+                document.body.append(elem)
+            }""")
+            page.locator('#testSources').set_input_files([folder/'one.sut',folder/'two.sut'])
+            page.locator('#testSources').evaluate("""elem=>{
+                const transfer=new DataTransfer()
+                for(const file of elem.files)transfer.items.add(file)
+                document.getElementById('paintPanel').dispatchEvent(new DragEvent('drop',{
+                    bubbles:true,cancelable:true,dataTransfer:transfer}))
+                elem.remove()
+            }""")
+            expect(page.locator('#wsName')).to_have_value('测试 a × 测试 b')
+            expect(page.locator('#ws-partner option:checked')).to_contain_text('测试 b')
+            expect(page.locator('#wsSources canvas')).to_have_count(2)
+            page.wait_for_function("""()=>[...document.querySelectorAll('#wsSources canvas')].every(c=>
+                c.width!==300&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v))""")
+            click('undo')
+            expect(page.locator('#wsName')).to_have_value('自定义笔刷')
+            click('redo')
+            expect(page.locator('#wsName')).to_have_value('测试 a × 测试 b')
+            click('tips')
+            expect(page.locator('#wsMaterials img')).to_have_count(2)
+            click('seq-copy')
+            expect(page.locator('#wsMaterials img')).to_have_count(3)
+            page.locator('#wsName').fill('一次杂交')
+            click('save')
+            expect(page.locator('#wsDirty')).to_have_text('已保存')
+            project = page.locator('#wsVersions').input_value()
+            assert project
+            click('new')
+            page.locator('#ws-partner').select_option('project:'+project)
+            expect(page.locator('#ws-partner option:checked')).to_contain_text('一次杂交')
+            click('dual')
+            expect(page.locator('#wsMaterials img')).to_have_count(3)
+            page.locator('#wsName').fill('二次杂交')
+            shot('descendant')
+            click('export')
+            expect(page.locator('#wsStatus')).to_contain_text('二次杂交.sut')
+            derived, = exports.glob('*/二次杂交.sut')
+            with contextlib.closing(sqlite3.connect(':memory:')) as db:
+                db.deserialize(derived.read_bytes())
+                assert db.execute('SELECT UseDualBrush, DualSize FROM Variant LIMIT 1').fetchone()==(1,44.)
+                assert db.execute('SELECT count(*) FROM MaterialFile').fetchone()[0]==2
             click('new')
             click('tab-shape')
             load_file('import-base','sync.sut')

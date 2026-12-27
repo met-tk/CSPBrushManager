@@ -101,9 +101,11 @@
 .wsSource select{width:100%;background:#303136;font-size:12px}
 #wsSamples{width:100%;margin-top:5px;font-size:12px}
 .wsDonorPreview{min-height:36px;display:grid;align-items:center;grid-template-columns:21px minmax(0,1fr) 28px;gap:5px}
-.wsDonorPreview strong{font-size:14px;color:var(--blue);font-family:var(--mono);text-align:center}
+.wsDonorPreview strong{display:flex;align-items:center;gap:3px;font-size:12px;color:var(--blue);font-family:var(--mono)}
+.wsDonorPreview strong svg{width:11px;height:11px;flex:none;stroke-width:2.4}
 .wsSource:nth-child(2) strong{color:var(--teal)}
 .wsDonorPreview img{width:100%;height:34px;object-fit:contain}
+.wsDonorPreview canvas{width:100%;height:34px;display:block;filter:brightness(0) invert(.93);pointer-events:none}
 .wsSourceGlyph{display:flex;align-items:center;justify-content:center;min-height:30px;color:#9096a2}
 #wsLeftHead{margin-top:7px;padding-top:4px;border-top:1px solid #47484f}
 #wsGenes{display:flex;flex-direction:column;gap:1px}
@@ -145,7 +147,7 @@
 .wsParam{display:flex;align-items:center;min-height:32px;gap:6px;font-size:12px}
 .wsParam.adjusted :is(span,label){color:var(--blue)}
 .wsBool{cursor:pointer}
-.wsBool:has(:disabled){color:var(--muted);cursor:default;opacity:.68}
+.wsBool:has(:disabled){color:var(--dim);cursor:default;opacity:.68}
 .wsBool input{margin:0 3px 0 1px;width:15px;height:15px}
 .wsTaper{display:grid;gap:6px;grid-template-columns:1fr 52px 15px;align-items:center}
 .wsPane .wsTaper input[type=number]{height:23px;font:12px var(--mono);text-align:right}

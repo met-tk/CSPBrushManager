@@ -296,6 +296,42 @@ class Workshop:
                     owners[key] = source
         return owners
 
+    def project_source(self, key):
+        """Flatten an immutable revision once, so descendants need no chain of projects."""
+        recipe = self.open(key)['recipe']
+        if recipe.get('tip') == 'custom':
+            raise ValueError('先将自绘笔尖接回 .sut，再作为杂交来源')
+        a, b, v = self._recipe(recipe)
+        registered = self.source(recipe['registered']) if recipe.get('registered') else None
+        data = self._package(recipe['name'], a, b, v, v, registered, snapshot=True)
+        source = sut.read(data)
+        return self._summary(self._store_source(data, source), source)
+
+    @staticmethod
+    def _appearance(v, custom):
+        # Skip dormant controls when offering trial crosses: the hidden size
+        # of a disabled spray or an automatic gap cannot change the stroke.
+        active = [[ref[0] for ref in sut.refs(v.get(col))] if stroke.active(v, slot) else []
+                  for slot, col in enumerate(stroke.cols)]
+        if custom:
+            active[0] = ['custom']
+        b = stroke.paint_settings({'trial': dict(v=v, active=active, NodeInputOp=10)}, 'trial')
+        for channel in (b, b.get('secondary')):
+            if not channel:
+                continue
+            for feature in ('texture', 'spray', 'mix', 'dual'):
+                if channel.get(feature):
+                    continue
+                for k in list(channel):
+                    if k.startswith(feature):
+                        del channel[k]
+            if channel.get('tips'):
+                channel.pop('hardness', None)
+            else:
+                for k in ('patternOrder', 'flipX', 'flipY', 'ribbon'):
+                    channel.pop(k, None)
+        return b, active
+
     def variations(self, recipe):
         """Mix only unlocked, effective differences. The active recipe, both
         sources and custom or hand-ordered tips stay untouched until selection.
@@ -320,9 +356,11 @@ class Workshop:
         # Test one group at a time after applying manual overrides. This also
         # excludes a group whose only differing setting has been edited by hand.
         choices = []
+        custom = recipe.get('tip') == 'custom'
+        baseline = self._appearance(original, custom)
         for name in sorted(model.NAMES - fixed):
-            candidate = model.compose(a, b, swap([name]))
-            if any(original.get(k) != candidate.get(k) for k, group in model.GROUPS.items() if group == name):
+            candidate = self._recipe(swap([name]))[2]
+            if self._appearance(candidate, custom) != baseline:
                 choices.append(name)
         if not choices:
             raise ValueError('可变参数都相同或已锁定，请换一支来源或解锁参数组')
@@ -550,6 +588,8 @@ class Workshop:
             return dict(projects=self.projects())
         if cmd == 'workshop_sample':
             return self.sample(body.get('key'), body.get('index'))
+        if cmd == 'workshop_donor':
+            return self.project_source(body.get('id'))
         if cmd == 'workshop_variations':
             return self.variations(recipe)
         if cmd == 'workshop_preview':

@@ -376,6 +376,33 @@ class RecipeStore(unittest.TestCase):
         self.two = self.work.import_sut(fixture('b', BrushSize=38))['id']
         self.r = dict(base=self.one, partner=self.two, name='新笔刷', combine='dual')
 
+    def test_a_saved_hybrid_can_be_used_as_an_independent_parent(self):
+        r = dict(self.r, name='第一代', combine='tips', tipOrder=[0, 1, 0], values={'BrushSize': 41.5})
+        key = self.work.save(r, None)['id']
+        donor = self.work.command(dict(cmd='workshop_donor', id=key))
+        self.assertEqual(self.work.project_source(key), donor)
+        self.assertEqual((donor['name'], donor['tips']), ('第一代', 3))
+        self.assertFalse((self.work.home / 'exports').exists())
+        cross = dict(base=self.two, partner=donor['id'], name='第二代', combine='dual')
+        self.assertEqual(self.work.preview(cross)['labels'][2], ['笔尖 a', '笔尖 b', '笔尖 a'])
+        saved = self.work.save(cross, None)
+        (self.work.home / 'projects' / (key+'.json')).unlink()
+        reopened = Workshop(self.lib, Path('.'))
+        data = reopened.open(saved['id'])
+        reopened.export(data['recipe'], 'sut')
+        brush = sut.read(reopened.last_export.read_bytes())
+        self.assertEqual((brush.current['DualSize'], len(brush.materials)), (41.5, 2))
+        with self.assertRaises(ValueError):
+            self.work.project_source('../not-a-project')
+
+    def test_variations_skip_inactive_settings(self):
+        a = self.work.import_sut(fixture(None, BrushAutoIntervalType=2, BrushInterval=5.,
+                                         BrushUseSpray=0, BrushSprayDensity=1))['id']
+        b = self.work.import_sut(fixture(None, BrushAutoIntervalType=2, BrushInterval=130.,
+                                         BrushUseSpray=0, BrushSprayDensity=80))['id']
+        with self.assertRaisesRegex(ValueError, '相同'):
+            self.work.variations(dict(base=a,partner=b))
+
     def test_variants_respect_locks_manual_edits_and_custom_tip(self):
         original = dict(self.r, combine='groups', groups=['size'], locks=['size'])
         before = copy.deepcopy(original)
