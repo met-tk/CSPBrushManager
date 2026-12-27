@@ -523,6 +523,10 @@ def run(page, folder, url, local):
         page.mouse.move(*at(b), steps=12)
         page.mouse.up()
     def settle():
+        # Wait for the adopted source and its decoded images. A fixed delay
+        # alone could race a pending preview and overwrite the test brush.
+        page.wait_for_function("""()=>['wsBar','wsSettings'].every(id=>
+            document.getElementById(id)?.getAttribute('aria-busy')!=='true')""")
         page.wait_for_timeout(240)
         assert not errors, errors
     def load_file(act, name):
@@ -624,6 +628,8 @@ def run(page, folder, url, local):
         expect(page.locator('#ws-BrushSize')).to_have_value('44')
         load_file('import-partner','two.sut')
         if not local:
+            expect(page.locator('#ws-partner option:checked')).to_contain_text('测试 b')
+            expect(page.locator('#wsSettings')).to_have_attribute('aria-busy', 'false')
             check_long_sequence(page)
         click('library-0')
         choices = page.locator('#wsChoices button')

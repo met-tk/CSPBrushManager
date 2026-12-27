@@ -373,6 +373,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    actions()
  }
  function actions(){
+   $('wsBar').setAttribute('aria-busy',String(loading))
    $('wsDirty').textContent=dirty?'未保存':currentVersion?'已保存':''
    control('undo').disabled=!undo.length;control('redo').disabled=!redo.length
    $('wsSamples').disabled=loading
@@ -771,6 +772,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  async function update(rebuild=true){
    clearTimeout(waiting)
    const id=++serial
+   $('wsSettings').setAttribute('aria-busy','true')
    const body=dup(recipe)
    try{
      const data=await api('workshop_preview',{recipe:body})
@@ -784,10 +786,13 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }catch(e){
      if(id!==serial||!active)return
      info=null;actions();inspector();error(e)
+   }finally{
+     if(id===serial)$('wsSettings').setAttribute('aria-busy','false')
    }
  }
  function schedule(rebuild=false){
    ++serial;clearTimeout(waiting)
+   $('wsSettings').setAttribute('aria-busy','true')
    waiting=setTimeout(()=>update(rebuild),60)
  }
  function refresh(rebuildSources=false){
