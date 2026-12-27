@@ -4210,6 +4210,40 @@ function createPaintPad(){
  const mixActive=()=>!brush.eraser&&!erase&&!transparentInk&&!viewTools.includes(tool())&&!effects.includes(tool())&&tool()!=='eyedropper'&&(mixOverride!==null?mixOverride:!!brush.mix)
  const viewChanged=()=>Math.abs(view.angle)>.00001||Math.abs(view.zoom-1)>.0001||Math.abs(view.x)>.01||Math.abs(view.y)>.01
  const paperRgb=()=>dark?[38,40,46]:[239,238,233]
+ function sampleDevice(r,e,x,y){
+   if(e.release)return
+   // A missing tilt channel (notably a mouse) must not suppress the stroke.
+   if(r.pen&&(e.tiltX||e.tiltY||r.tilt!=null)){
+     const ax=Math.tan((e.tiltX||0)*Math.PI/180),ay=Math.tan((e.tiltY||0)*Math.PI/180)
+     r.tilt=clamp(Math.atan(Math.hypot(ax,ay))*2/Math.PI)
+     r.azimuth=Math.atan2(ay,ax)
+   }
+   const prev=r.motion,now=e.timeStamp
+   if(prev&&now>prev.time){
+     const instant=Math.hypot(x-prev.x,y-prev.y)*1000/Math.max(1,now-prev.time)
+     const gain=1-Math.exp(-(now-prev.time)/24)
+     r.speed=(r.speed||0)*(1-gain)+instant*gain
+   }
+   if(!prev||now>prev.time)r.motion={x,y,time:now}
+ }
+ function influence(r,name,p){
+   const extra=r.b.dynamics?.[name]
+   let value=response(r.b.pressure?.[name],p)
+   if(!extra)return value
+   if(extra.tilt&&r.tilt!=null){
+     const {points,amount}=extra.tilt
+     value*=1-amount*(1-response(points,r.tilt))
+   }
+   if(extra.velocity){
+     const {points,minimum,speed}=extra.velocity
+     // Use a continuous bounded input. Hard clipping a fast sample to 1
+     // wipes out all subsequent dabs on a descending zero-minimum graph.
+     const velocity=r.speed||0
+     value*=minimum+(1-minimum)*response(points,velocity/(velocity+speed*3))
+   }
+   if(extra.random!=null)value*=extra.random+(1-extra.random)*(r.random||Math.random)()
+   return clamp(value)
+ }
  function response(points,p){
    if(!points?.length)return 1
    if(p<=points[0][0])return points[0][1]
@@ -4354,11 +4388,13 @@ function createPaintPad(){
  }
  function sizes(size){
    const slider=$('paintSize')
-   const rounded=brush.pixel&&!erase?1:Math.round(clamp(size,.5,300)*10)/10
+   slider.max=studio?Math.max(300,Math.ceil(brush.size)):300
+   slider.min=studio?.1:.5
+   const rounded=brush.pixel&&!erase?1:Math.round(clamp(size,+slider.min,+slider.max)*10)/10
    slider.value=rounded
    $('paintSizeValue').textContent=slider.value+' px'
    slider.setAttribute('aria-valuetext',slider.value+' 像素')
-   control('Reset').disabled=Math.abs(slider.value-clamp(brush.size,.5,300))<.06
+   control('Reset').disabled=Math.abs(slider.value-clamp(brush.size,+slider.min,+slider.max))<.06
  }
  function feedback(p=0){
    const mouse=device==='mouse'
@@ -5514,9 +5550,10 @@ function createPaintPad(){
    else{g.beginPath();g.arc(64,64,64,0,Math.PI*2);g.fill()}
    return plain
  }
- function tint(tip,color){
-   const c=make(tip.width,tip.height),g=c.getContext('2d')
-   g.drawImage(tip,0,0);g.globalCompositeOperation='source-in'
+ function tint(tip,color,c=make(tip.width,tip.height)){
+   if(c.width!==tip.width||c.height!==tip.height){c.width=tip.width;c.height=tip.height}
+   const g=c.getContext('2d')
+   g.globalCompositeOperation='copy';g.drawImage(tip,0,0);g.globalCompositeOperation='source-in'
    g.fillStyle=color;g.fillRect(0,0,c.width,c.height)
    return c
  }
@@ -5627,7 +5664,7 @@ function createPaintPad(){
    const b=r.b.secondary,target=r.output?.canvas||canvas
    const surface=make(target.width,target.height)
    const factor=r.b.dualSync?r.size/Math.max(.1,r.b.size):1
-   const size=clamp(b.size*factor,.1,1000)
+   const size=clamp(b.size*factor,.1,studio?10000:1000)
    r.second=prepareInk(b,a.secondary,r.color||fgColor,surface.getContext('2d'),size,r.random)
    r.second.mirrors=r.mirrors
  }
@@ -5640,7 +5677,7 @@ function createPaintPad(){
    g.save();g.clearRect(0,0,w,h);g.drawImage(surface,x,y,w,h,0,0,w,h)
    if(r.pattern){
      g.globalCompositeOperation='destination-out';g.fillStyle=r.pattern
-     g.globalAlpha=clamp(r.b.textureDensity*response(r.b.pressure.texture,r.p))
+     g.globalAlpha=clamp(r.b.textureDensity*(r.textureResponse??1))
      g.translate(-x,-y);g.fillRect(x,y,w,h);g.translate(x,y)
    }
    if(r.second){
@@ -5693,12 +5730,13 @@ function createPaintPad(){
    }
    ctx.putImageData(out,x,y)
  }
- function prepareMix(b,a,color,size,image,native=true){
+ function prepareMix(b,a,color,size,image,native=true,random=Math.random){
+   color=varyInk(color,b.jitter?.stroke,random)
    const mix={amount:native?b.mixAmount:.62,density:native?b.mixDensity:.8,
      stretch:native?b.mixStretch:.62,blur:native?b.mixBlur:0,
      perceptual:native?b.mixPerceptual:true,linearity:native?b.mixLinearity:1}
    const rad=(b.textureRotation||0)*Math.PI/180,f=clamp(b.textureScale||1,.05,8)*scale
-   return {b,mix,mixImage:image,fgRgb:hexToRgb(color),carry:{init:false,r:0,g:0,b:0,a:0},
+   return {b,random,mix,mixImage:image,fgRgb:hexToRgb(color),carry:{init:false,r:0,g:0,b:0,a:0},
      rawTips:a.tips.length?a.tips:null,whiteTip:tint(solidTip(b,'#ffffff'),'#ffffff'),
      texAlpha:a.texAlpha,texCos:Math.cos(-rad),texSin:Math.sin(-rad),texInv:1/Math.max(.05,f),
      index:0,size,color,p:1}
@@ -5775,7 +5813,7 @@ function createPaintPad(){
    return next
  }
  function dabMix(r,x,y,p,angle){
-   const b=r.b,fx=name=>response(b.pressure?.[name],p)
+   const b=r.b,fx=name=>influence(r,name,p)
    const pressureSize=r.force?p:fx('size')
    const width=Math.max(b.minPixel?1:0,r.size*pressureSize)
    const thick=clamp(b.thickness*fx('thickness'),.01,4)
@@ -5800,11 +5838,11 @@ function createPaintPad(){
    if(!pureSmudge&&!r.mixError&&alpha*opacity*mixDensity<.04&&mixDensity>0)
      r.mixError=new Int8Array(buf.length)
    const error=r.mixError
-   const [fgR,fgG,fgB]=r.fgRgb
    const tex=r.texAlpha,texCos=r.texCos,texSin=r.texSin,texInv=r.texInv
    const texStrength=tex?clamp(b.textureDensity*fx('texture'),0,1):0
 
    for(let i=0;i<amount;i++){
+     const [fgR,fgG,fgB]=b.jitter?.tip?hexToRgb(varyInk(r.color,b.jitter.tip,r.random||Math.random)):r.fgRgb
      const tip=r.rawTips?tipAt(r):null
      if(r.rawTips&&!tip)break
      let w=span*scale,h=span*scale
@@ -5998,7 +6036,8 @@ function createPaintPad(){
  function singleDab(r,x,y,p,angle){
    if(r.mixImage)return dabMix(r,x,y,p,angle)
    const output=r.output||ink
-   const b=r.b,fx=name=>response(b.pressure[name],p)
+   const b=r.b,fx=name=>influence(r,name,p)
+   if(r.pattern)r.textureResponse=fx('texture')
    const pressureSize=r.force?p:fx('size')
    const width=Math.max(b.minPixel?1:0,r.size*pressureSize)
    const thick=clamp(b.thickness*fx('thickness'),.01,4)
@@ -6027,7 +6066,8 @@ function createPaintPad(){
      tipTransform(output,r,angle)
      if(r.flip)output.scale(1,-1)
      output.globalAlpha=alpha
-     const mark=b.jitter?.tip&&!r.erase?tint(tip,varyInk(r.color,b.jitter.tip,r.random||Math.random)):tip
+     const mark=b.jitter?.tip&&!r.erase?tint(tip,varyInk(r.color,b.jitter.tip,r.random||Math.random),
+       r.tintBuffer??=make(tip.width,tip.height)):tip
      output.drawImage(mark,-w/2,-h/2,w,h);output.restore()
      r.dirty=bounds(r.dirty,x0,y0,x1,y1)
      r.bounds=bounds(r.bounds,x0,y0,x1,y1)
@@ -6037,6 +6077,7 @@ function createPaintPad(){
  function sample(r,e){
    const pt=sheetPoint(e.clientX-r.box.left,e.clientY-r.box.top)
    const {x,y}=r.trace?r.trace(pt):pt
+   sampleDevice(r,e,x,y)
    const raw=r.pen?clamp(e.pressure):1
    const p=r.pen?clamp(response(r.curve,raw)):1
    r.p=p;r.raw=raw
@@ -6067,6 +6108,7 @@ function createPaintPad(){
  function plot(r,x,y,p){
    r.p=p
    if(r.second){
+     r.second.tilt=r.tilt;r.second.speed=r.speed;r.second.azimuth=r.azimuth
      plot(r.second,x,y,p)
      if(r.second.dirty){
        r.dirty=bounds(r.dirty,...r.second.dirty)
@@ -6856,7 +6898,7 @@ function createPaintPad(){
      const shape=figurePath(r.b.toolType,r.b.geometry,start,end,bend,shift)
      appendVector(shape.points,styleFor(r.b),shape.closed,r.mirrors)
    }else if(!quick&&r.gradient?.makeLayer&&!r.erase&&r.bounds)insertArtwork(marks,r.b.opacity)
-   else commitPreview(r.bounds,false,!!(r.clone||r.erase||r.mixImage||!r.b.opacity))
+   else commitPreview(r.bounds,false,!!(r.clone||r.erase||r.mixImage||r.second||!r.b.opacity))
    feedback();cursor.hidden=true;controls()
  }
  function setPaper(){
@@ -7314,7 +7356,7 @@ function createPaintPad(){
    if(b.mix){
      const under=make(w,h),underCtx=under.getContext('2d',{willReadFrequently:true})
      underCtx.fillStyle='#9caeb9';underCtx.fillRect(w*.46,0,w*.08,h)
-     r=prepareMix(b,assets,fgColor,size,underCtx.getImageData(0,0,w,h))
+     r=prepareMix(b,assets,fgColor,size,underCtx.getImageData(0,0,w,h),true,random)
      r.background=under;r.output=output;r.random=random
    }else r=prepareInk(b,assets,fgColor,output,size,random)
    addSecondary(r,assets)
@@ -7322,6 +7364,7 @@ function createPaintPad(){
    for(let i=0;i<=count;i++){
      const t=i/count,x=margin+(w-margin*2)*t,y=h*(.5-.18*Math.sin((t*2-.12)*Math.PI))
      const p=Math.max(.015,Math.sin(t*Math.PI)**.85)
+     r.tilt=.15+.45*t;r.speed=50+450*t
      plot(r,x/scale,y/scale,calibrated?response(profile.points,p):p)
    }
    if(r.mixImage)mergeMixed(r,g,0,0,w,h,r.background)

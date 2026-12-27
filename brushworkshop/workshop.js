@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id)
 const clamp=(n,min=0,max=1)=>Math.min(max,Math.max(min,n))
 const groups=[
- ['tip','笔尖形状','stamp'],['pressure','压感曲线','dynamics'],['stroke','笔触间隔','contour'],
+ ['tip','笔尖形状','stamp'],['pressure','笔刷动态','dynamics'],['stroke','笔触间隔','contour'],
  ['size','笔径与抗锯齿','pressSize'],['ink','墨水与浓度','bucket'],['texture','纸张纹理','net'],
  ['mix','混色与水彩边缘','blend'],['spray','喷散','spray'],['color','颜色变化','wsColor'],
  ['correction','修正与起收笔','nodePath'],['dual','双重笔刷','wsDual']
@@ -10,13 +10,15 @@ const groups=[
 const channels={BrushSizeEffector:'笔刷尺寸',BrushOpacityEffector:'不透明度',BrushFlowEffector:'笔刷浓度',
  BrushThicknessEffector:'厚度',BrushIntervalEffector:'间隔',TextureDensityEffector:'纹理浓度',
  BrushSpraySizeEffector:'粒子尺寸',BrushSprayDensityEffector:'粒子密度',BrushMixColorEffector:'颜料量',
- BrushMixAlphaEffector:'颜料浓度',BrushBlurEffector:'模糊',DualSizeEffector:'第二笔径',DualFlowEffector:'第二浓度'}
+ BrushMixAlphaEffector:'颜料浓度',BrushBlurEffector:'模糊',DualSizeEffector:'第二笔径',DualFlowEffector:'第二浓度',
+ DualThicknessEffector:'第二厚度',DualIntervalEffector:'第二间隔',DualTextureDensityEffector:'第二纹理浓度',
+ DualSpraySizeEffector:'第二粒子尺寸',DualSprayDensityEffector:'第二粒子密度'}
 const order=['重复','往返','保留末尾','随机','仅一次','随机一次']
 const interval=['指定间隔','宽','普通','窄']
 const flips=['无','始终','随机','往返时']
 const angleModes={0:'固定方向',64:'沿笔画方向',128:'随机方向',192:'沿笔画并随机'}
 const tabs=[
- ['shape','brush','笔刷与笔尖'],['stroke','contour','笔触与喷散'],['pressure','dynamics','压感曲线'],
+ ['shape','brush','笔刷与笔尖'],['stroke','contour','笔触与喷散'],['pressure','dynamics','笔刷动态'],
  ['mix','blend','墨水与混色'],['texture','net','纸张纹理'],['color','wsColor','颜色变化'],
  ['dual','wsDual','双重笔刷'],['correction','nodePath','修正与起收笔']
 ]
@@ -102,7 +104,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
   wsPalette:'M3 5h18v14H3ZM8 5v14m8-14v14'
  })
  const panel=$('paintPanel')
- let active=false,loading=false,waiting=0,serial=0,recipe,info,side='hybrid',tab='shape',pressureKey='BrushSizeEffector'
+ let active=false,loading=false,waiting=0,serial=0,recipe,info,side='hybrid',tab='shape',pressureKey='BrushSizeEffector',dynamicSource='pressure'
  let projects=[],options=[],filter='',dirty=false,currentVersion='',tipData='',original='',tipMode='alpha'
  let pendingImport='base',undo=[],redo=[],prepared=false,pendingFrame=0,stroke=null,brushDiameter=30,eraseTip=false
  let drag=null,sel=0,oldFocus='',feedback='',feedbackKind='',latch=0
@@ -162,11 +164,14 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      <div id="wsInspector">
        <div id="wsMaterials"></div><div id="wsFields"></div>
        <div id="wsPressure" hidden>
-        <div class="wsLine"><select id="wsEffect" aria-label="压感通道">${Object.entries(channels).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select>${tool('dynamics','启用或关闭此通道的笔压','activeFX')}</div>
+        <div class="wsLine"><select id="wsEffect" aria-label="动态参数">${Object.entries(channels).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select><select id="wsInputSource" aria-label="输入来源"><option value="pressure">笔压</option><option value="tilt">倾斜</option><option value="velocity">速度</option><option value="random">随机</option></select>${tool('dynamics','启用或关闭此通道的笔压','activeFX')}</div>
+        <div id="wsGraph">
         <canvas id="wsCurve" width="560" height="400" tabindex="0" role="application" aria-label="编辑笔压曲线，单击添加，拖动调整，方向键微调，Delete 删除"></canvas>
-        <div class="wsAxes"><span>笔压输入</span><output id="wsPosition"></output></div>
+        <div class="wsAxes"><span id="wsAxis">笔压输入</span><output id="wsPosition"></output></div>
         <div class="wsModes tools">${tool('wsLine','线性','curveLine')}${tool('wsSoft','轻压敏感','curveSoft')}${tool('wsFirm','重压敏感','curveFirm')}${tool('wsSigmoid','柔和起收','curveS')}<span class="grow"></span>${tool('trash','删除选中控制点','delPoint')}</div>
-        <div class="wsLine"><span>最小值</span><input id="wsFloor" type="range" aria-label="压感最小值" min="0" max="100"><output id="wsFloorValue"></output></div>
+        </div>
+        <div class="wsLine"><span id="wsFloorLabel">最小值</span><input id="wsFloor" type="range" aria-label="压感最小值" min="0" max="100"><output id="wsFloorValue"></output></div>
+        <div id="wsSpeedRow" class="wsLine" hidden><span>速度基准</span><input id="wsVelocity" type="range" aria-label="速度基准" min="100" max="1000"><output id="wsVelocityValue"></output></div>
        </div>
        <div id="wsHint"></div>
      </div>
@@ -212,7 +217,10 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    $('wsFields').onchange=fieldCommit
    $('wsFields').onfocusin=e=>{if(e.target.dataset.field)e.target.dataset.before=e.target.value}
    $('wsFields').onpointerdown=e=>{if(e.target.dataset.field)e.target.dataset.before=e.target.value}
-   $('wsEffect').onchange=e=>{pressureKey=e.target.value;sel=0;curveView()}
+   $('wsEffect').onchange=e=>{pressureKey=e.target.value;latch=0;sel=0;curveView()}
+   $('wsInputSource').onchange=e=>{dynamicSource=e.target.value;latch=0;sel=0;curveView()}
+   $('wsVelocity').oninput=e=>updateCurve({speed:Number(e.target.value)},'velocity')
+   $('wsVelocity').onchange=()=>{latch=0}
    $('wsDiameter').oninput=e=>{brushDiameter=Number(e.target.value);$('wsDiameterValue').value=brushDiameter}
    $('wsChannel').onchange=e=>{tipMode=e.target.value;processOriginal().catch(error)}
    $('wsFloor').oninput=e=>{updateCurve({floor:Number(e.target.value)},'floor')}
@@ -453,12 +461,22 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    latch=0
  }
  function curve(){
-   const base=info?.curves[pressureKey]||{enabled:false,floor:0,points:linear}
-   return {...base,...recipe.curves[pressureKey]}
+   if(dynamicSource==='pressure'){
+     const base=info?.curves[pressureKey]||{enabled:false,floor:0,points:linear}
+     return {...base,...recipe.curves[pressureKey]}
+   }
+   const source=info?.inputs?.[pressureKey]?.[dynamicSource]
+   return {enabled:false,floor:0,points:linear,...source,...recipe.inputs?.[pressureKey]?.[dynamicSource]}
  }
  function updateCurve(change,key=''){
    if(!key||latch!==key)remember(recipe,key)
-   recipe.curves[pressureKey]={...recipe.curves[pressureKey],...change}
+   if(dynamicSource==='pressure'){
+     recipe.curves[pressureKey]={enabled:curve().enabled,...recipe.curves[pressureKey],...change}
+   }else{
+     const fields=recipe.inputs??={}
+     const edits=fields[pressureKey]??={}
+     edits[dynamicSource]={enabled:curve().enabled,...edits[dynamicSource],...change}
+   }
    curveView();schedule()
  }
  function curveView(){
@@ -466,8 +484,23 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    const fx=curve(),c=$('wsCurve'),g=c.getContext('2d'),w=c.width,h=c.height,pad=18
    const xy=([x,y])=>[pad+x*(w-2*pad),h-pad-y*(h-2*pad)]
    sel=clamp(sel,0,fx.points.length-1)
+   const random=dynamicSource==='random',speed=dynamicSource==='velocity'
+   const field=$('wsInputSource'),name=field.selectedOptions[0].textContent
+   const label=dynamicSource==='tilt'?'影响度':'最小值'
+   $('wsFloorLabel').textContent=label
+   $('wsFloor').setAttribute('aria-label',name+label)
+   $('wsAxis').textContent=name+'输入'
+   $('wsCurve').setAttribute('aria-label','编辑'+name+'曲线，单击添加，拖动调整，方向键微调，Delete 删除')
+   $('wsSpeedRow').hidden=!speed
+   if(speed){$('wsVelocity').value=fx.speed;$('wsVelocityValue').value=fx.speed}
+   $('wsGraph').hidden=random
+   const switcher=control('activeFX')
+   switcher.dataset.tip=(fx.enabled?'关闭':'启用')+name+'对'+channels[pressureKey]+'的影响'
+   switcher.setAttribute('aria-label',switcher.dataset.tip)
    $('wsEffect').value=pressureKey;$('wsFloor').value=fx.floor;$('wsFloorValue').value=fx.floor+'%'
-   on(control('activeFX'),fx.enabled);control('delPoint').disabled=sel===0||sel===fx.points.length-1
+   on(switcher,fx.enabled)
+   if(random)return
+   control('delPoint').disabled=sel===0||sel===fx.points.length-1
    $('wsPosition').value=fx.points[sel].map(n=>Math.round(n*100)+'%').join('  /  ')
    g.clearRect(0,0,w,h);g.lineWidth=2;g.strokeStyle='#3c3f45'
    for(let n=0;n<=4;n++){
@@ -506,7 +539,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      let nearest=0,dist=Infinity
      pts.forEach(([a,b],i)=>{const d=Math.hypot(a-x,b-y);if(d<dist){nearest=i;dist=d}})
      drag=e.pointerId;latch=0
-     if(dist<.065||pts.some(([a])=>Math.abs(a-x)<.002)||pts.length>=256){
+     if(dist<.065||pts.some(([a])=>Math.abs(a-x)<.002)||pts.length>=16){
        sel=dist<.065?nearest:pts.findIndex(([a])=>Math.abs(a-x)<.002);if(sel<0)sel=nearest
        curveView()
      }else{
@@ -791,7 +824,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      recipe.initial=false;rebuild=true
    }else if(id==='initial'){
      recipe.initial=!recipe.initial
-     recipe.values={};recipe.curves={};delete recipe.rotationMode
+     recipe.values={};recipe.curves={};recipe.inputs={};delete recipe.rotationMode
    }else if(['groups','dual','tips'].includes(id)){
      recipe.combine=id
      // A+B and A×B both start from A's primary tip, independent of the
@@ -807,10 +840,13 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      if(unlocked.length&&recipe.groups.slice().sort().join()===before)
        chooseGene(unlocked[0],!recipe.groups.includes(unlocked[0]))
    }else if(id==='restore'){
-     Object.assign(recipe,{groups:[],combine:'groups',values:{},curves:{},initial:false,noTexture:false,tip:'source'})
+     Object.assign(recipe,{groups:[],combine:'groups',values:{},curves:{},inputs:{},initial:false,noTexture:false,tip:'source'})
      delete recipe.rotationMode;delete recipe.registered
    }else if(id==='resetSection'){
-     if(tab==='pressure')delete recipe.curves[pressureKey]
+     if(tab==='pressure'){
+       if(dynamicSource==='pressure')delete recipe.curves[pressureKey]
+       else if(recipe.inputs?.[pressureKey])delete recipe.inputs[pressureKey][dynamicSource]
+     }
      else if(info){
        for(const spec of controls(tab,info))if(Array.isArray(spec))delete recipe.values[spec[0]]
        if(tab==='shape')delete recipe.rotationMode

@@ -27,7 +27,7 @@ MAX_ASSETS = 256
 MAX_TOOLS = 128
 DRAWING_OPS = {(10, 10), (11, 11)}
 MATERIAL_FILES = ('catalog.zip', 'info.zip', 'thumbnail/thumbnail.png', 'icedata/layerData.xml')
-LAYER = re.compile(r'data/material(?:_\d+)?\.layer')
+# Archives may contain only these exact members under the referenced subfolder.
 UUID_TEXT = re.compile(r'[0-9a-fA-F-]{36}')
 CATALOG = re.compile(r'\.:(?:(?:Install2?:)?Paint[0-9]+|\d{2}:\d{2}):[0-9a-f-]{36}(?::[0-9a-f-]{36})?', re.I)
 
@@ -124,7 +124,17 @@ def _check_path(path):
 
 def archive_thumbnail(row):
     """Inspect the plain tar directory without extracting files or expanding zip data."""
-    expected = _check_path(row['OriginalPath'])
+    path = row['OriginalPath']
+    layer = _check_path(path)
+    ident = row.get('MaterialUuid') or ''
+    prefix = ident + '/' if ident else ''
+    if ident and (not UUID_TEXT.fullmatch(ident) or path.rsplit(':', 2)[0] !=
+                  (row.get('CatalogPath') or '') + ':' + ident):
+        raise ValueError('子素材编号与目录不匹配')
+    if len(path.split(':')) == 7 and not ident:
+        raise ValueError('缺少子素材编号')
+    expected = prefix + layer
+    allowed = {*MATERIAL_FILES[:2], expected, *(prefix + k for k in MATERIAL_FILES[2:])}
     data = row.get('FileData')
     if not isinstance(data, bytes) or len(data) > MAX_FILE or len(data) < 1024:
         raise ValueError('素材包大小无效')
@@ -144,11 +154,11 @@ def archive_thumbnail(row):
         name = item.name
         if (item.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or item.linkname
                 or name in items or len(items) >= 32
-                or not (name in MATERIAL_FILES or LAYER.fullmatch(name))
+                or name not in allowed
                 or not 0 < item.size <= len(data) - offset):
             raise ValueError('素材包包含不支持的项目')
         items.add(name)
-        if name == 'thumbnail/thumbnail.png':
+        if name == prefix + 'thumbnail/thumbnail.png':
             thumb = data[offset:offset + item.size]
         offset += (item.size + 511) // 512 * 512
     if expected not in items or not thumb or offset > len(data):
@@ -165,10 +175,18 @@ def material_row(ref, root, dirs):
     if not base.is_relative_to(root) or any(
             p.is_symlink() or p.is_junction() for p in (base, *base.parents) if p.is_relative_to(root)):
         raise ValueError('素材目录无效')
+    installed = 'paint' in src.lower()
+    folder = ref[4] or ('' if installed else src.rsplit(':', 2)[0])
+    suffix = src.rsplit(':', 2)[0][len(folder) + 1:] if folder else ''
+    if suffix and (not UUID_TEXT.fullmatch(suffix) or base.name != suffix):
+        raise ValueError('子素材所在目录无效')
+    # In a catalog containing several materials, the two metadata files
+    # belong to the parent. Native image entries keep the child's UUID.
+    catalog = base.parent if suffix else base
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w:', format=tarfile.USTAR_FORMAT) as tar:
         for name in (*MATERIAL_FILES[:2], layer, *MATERIAL_FILES[2:]):
-            path = base / name
+            path = (catalog if name in MATERIAL_FILES[:2] else base) / name
             if path.parent.is_symlink() or path.parent.is_junction() or path.is_symlink() or path.is_junction():
                 raise ValueError('素材文件指向其他目录')
             if not path.is_file():
@@ -178,12 +196,9 @@ def material_row(ref, root, dirs):
             if not 0 < path.stat().st_size <= MAX_FILE - buf.tell():
                 raise ValueError('素材包超出大小限制')
             raw = safeio.read_stable(path)
-            entry = tarfile.TarInfo(name)
+            entry = tarfile.TarInfo(path.relative_to(catalog).as_posix())
             entry.size = len(raw)
             tar.addfile(entry, io.BytesIO(raw))
-    installed = 'paint' in src.lower()
-    folder = ref[4] or ('' if installed else src.rsplit(':', 2)[0])
-    suffix = src.rsplit(':', 2)[0][len(folder) + 1:] if folder else ''
     row = dict(InstallFolder=int(installed), OriginalPath=src, OldMaterial=0, FileData=buf.getvalue(),
                CatalogPath=folder, MaterialUuid=suffix if UUID_TEXT.fullmatch(suffix) else '')
     archive_thumbnail(row)
@@ -312,6 +327,9 @@ def _read(db):
             raise ValueError('文件没有可绘制的笔刷参数')
         used = {}
         for v in (current, initial):
+            for key, value in v.items():
+                if key.endswith('Effector') and isinstance(value, bytes):
+                    stroke.effector_parts(value)
             for ref in referenced(v):
                 if ref[0] in materials:
                     used[ref[0]] = materials[ref[0]]

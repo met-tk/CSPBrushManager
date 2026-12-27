@@ -451,6 +451,50 @@ def decode_curve(blob):
     return points
 
 
+def effector_parts(blob):
+    """Validate the three length-prefixed curves in CSP 4.x/5.x effectors.
+
+    The legacy 44-byte header predates the speed graph. The fourth input,
+    random, is a scalar and has no graph payload.
+    """
+    if not isinstance(blob, bytes) or len(blob) < 44 or u(blob, 0) not in (44, 48):
+        raise ValueError('无法识别动态参数头')
+    offset = u(blob, 0)
+    curves = []
+    for field in (32, 36, 44):
+        length = u(blob, field) if field < u(blob, 0) else 0
+        if length > len(blob) - offset or length > 12 + 16 * _MAX_CURVE_POINTS:
+            raise ValueError('动态曲线长度无效')
+        points = decode_curve(blob[offset:offset + length]) if length else None
+        if length and not points:
+            raise ValueError('动态曲线控制点无效')
+        curves.append(points)
+        offset += length
+    if offset != len(blob):
+        raise ValueError('动态参数含未识别的数据')
+    return curves
+
+
+def input_dynamics(blob):
+    """Companion to pressure_curve for tilt, velocity and random inputs."""
+    active = flags(blob)
+    if not active & 0xe0:
+        return None
+    try:
+        _, tilt, velocity = effector_parts(blob)
+    except ValueError:
+        return None
+    dynamics = {}
+    if active & 32:
+        dynamics['tilt'] = dict(amount=min(100, u(blob, 16)) / 100, points=tilt or [[0., 1.], [1., 0.]])
+    if active & 64:
+        dynamics['velocity'] = dict(minimum=min(100, u(blob, 20)) / 100,
+                                    speed=max(1, min(10000, u(blob, 40))),
+                                    points=velocity or [[0., 1.], [1., 0.]])
+    if active & 128:
+        dynamics['random'] = min(100, u(blob, 24)) / 100
+    return dynamics
+
 def pressure_curve(blob):
     """Return the enabled pressure channel as [input, multiplier] pairs.
 
@@ -610,6 +654,17 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
         mixAmount=curve('MixColor', mix), mixDensity=curve('MixAlpha', mix),
         mixBlur=curve('Blur', mix),
     )
+    dynamics = {}
+    for label, suffix, enabled in (
+            ('size', 'Size', True), ('opacity', 'Opacity', not secondary), ('flow', 'Flow', True),
+            ('thickness', 'Thickness', True), ('spacing', 'Interval', not mode and not ribbon),
+            ('texture', 'Density', bool(textures)), ('spraySize', 'SpraySize', spray),
+            ('sprayDensity', 'SprayDensity', spray), ('mixAmount', 'MixColor', mix),
+            ('mixDensity', 'MixAlpha', mix), ('mixBlur', 'Blur', mix)):
+        if enabled:
+            key = (texture if label == 'texture' else prefix) + suffix + 'Effector'
+            if extra := input_dynamics(v.get(key)):
+                dynamics[label] = extra
     return dict(
         size=size(prefix + 'Size', 1), opacity=1 if secondary else number('Opacity', 100) / 100,
         antiAlias=int(number('DualAntiAlias' if secondary else 'AntiAlias', 1, 0, 3)),
@@ -642,7 +697,7 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
         mixBlur=blur, mixBlurAuto=mix and bool(tip('BlurLinkSize')),
         mixPerceptual=int(tip('ColorMixingMode', 0, 0, 1)) == 1,
         mixLinearity=int(tip('LMSLinearity', 0, 0, 4)),
-        pressure=pressure,
+        pressure=pressure, dynamics=dynamics,
     )
 
 

@@ -178,6 +178,22 @@ def run(page, folder, url, local):
         page.keyboard.press('ArrowRight')
         settle()
         shot('pressure')
+        for source in ['tilt','velocity','random']:
+            page.locator('#wsInputSource').select_option(source)
+            if source == 'random':
+                expect(page.locator('#wsCurve')).to_be_hidden()
+                click('activeFX')
+            else:
+                click('curveFirm')
+            if source == 'velocity':
+                page.locator('#wsVelocity').focus()
+                page.keyboard.press('ArrowRight')
+                shot('velocity')
+            page.locator('#wsFloor').focus()
+            page.keyboard.press('End')
+            expect(button('activeFX')).to_have_attribute('aria-pressed', 'true')
+            settle()
+        page.locator('#wsInputSource').select_option('pressure')
         click('dual')
         expect(page.locator('#ws-DualSize')).to_have_value('37')
         click('tab-shape')
@@ -197,6 +213,9 @@ def run(page, folder, url, local):
         with contextlib.closing(sqlite3.connect(':memory:')) as db:
             db.deserialize(path.read_bytes())
             assert db.execute('SELECT BrushSize,UseDualBrush FROM Variant LIMIT 1').fetchone() == (69,1)
+            channel = db.execute('SELECT BrushSizeEffector FROM Variant LIMIT 1').fetchone()[0]
+            assert int.from_bytes(channel[8:12], 'big') & 240 == 240
+            assert int.from_bytes(channel[44:48], 'big') > 0
             assert db.execute('SELECT count(*) FROM MaterialFile').fetchone()[0] == 2
         # A dirty rectangle for a mixed dual tip is in sheet coordinates.
         # A misplaced patch must never erase the upper-left or undo a selection.

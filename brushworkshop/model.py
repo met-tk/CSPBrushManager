@@ -48,7 +48,9 @@ NAMES = frozenset(GROUPS.values())
 EFFECTS = ('BrushSizeEffector', 'BrushOpacityEffector', 'BrushFlowEffector',
            'BrushThicknessEffector', 'BrushIntervalEffector', 'TextureDensityEffector',
            'BrushSpraySizeEffector', 'BrushSprayDensityEffector', 'BrushMixColorEffector',
-           'BrushMixAlphaEffector', 'BrushBlurEffector', 'DualSizeEffector', 'DualFlowEffector')
+           'BrushMixAlphaEffector', 'BrushBlurEffector', 'DualSizeEffector', 'DualFlowEffector',
+           'DualThicknessEffector', 'DualIntervalEffector', 'DualTextureDensityEffector',
+           'DualSpraySizeEffector', 'DualSprayDensityEffector')
 LINE = [[0., 0.], [1., 1.]]
 # Only user-editable scalar fields. Never bind arbitrary JSON keys into SQLite.
 LIMITS = {
@@ -90,6 +92,76 @@ def _numeric(value, low, high, integer=False):
     return int(value) if integer else value
 
 
+DYNAMIC_SOURCES = ('tilt', 'velocity', 'random')
+INVERTED = [[0., 1.], [1., 0.]]
+
+
+def dynamic_info(blob):
+    """Raw controls for the editor, independent of the live input device."""
+    parts = stroke.effector_parts(blob) if blob else [None] * 3
+    flags = stroke.flags(blob)
+    result = {}
+    for i, key in enumerate(DYNAMIC_SOURCES, 1):
+        value = stroke.u(blob, 12 + 4 * i) if blob else (100 if i == 1 else 0)
+        channel = dict(enabled=bool(flags & (16 << i)), floor=min(100, value))
+        if i < 3:
+            channel['points'] = parts[i] or INVERTED
+        if key == 'velocity':
+            channel['speed'] = stroke.u(blob, 40) if blob else 500
+        result[key] = channel
+    return result
+
+
+def _graph(points):
+    if not isinstance(points, list) or not 2 <= len(points) <= 16:
+        raise ValueError('动态曲线需要 2 至 16 个控制点')
+    parts = [struct.pack('>III', 12, len(points), 16)]
+    for pair in points:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise ValueError('动态曲线点无效')
+        parts.append(struct.pack('>dd', *(_numeric(k, 0, 1) for k in pair)))
+    data = b''.join(parts)
+    if not stroke.decode_curve(data):
+        raise ValueError('曲线须覆盖 0 至 100%，横坐标须递增')
+    return data
+
+
+def dynamic_edit(old, key, edit):
+    """Only upgrade the legacy header when a velocity graph is actually set."""
+    if key not in DYNAMIC_SOURCES or not isinstance(edit, dict) or type(edit.get('enabled')) is not bool:
+        raise ValueError('动态输入无效')
+    if not set(edit) <= {'enabled', 'floor', 'speed', 'points'}:
+        raise ValueError('无法识别动态输入参数')
+    if not old:
+        old = struct.pack('>12I', 48, 240, 0, 0, 100, 0, 0, 0, 0, 0, 500, 0)
+    stroke.effector_parts(old)
+    n = stroke.u(old, 0)
+    header = bytearray(old[:n])
+    payload = old[n:]
+    index = DYNAMIC_SOURCES.index(key) + 1
+    bit = 16 << index
+    flags = stroke.flags(old)
+    struct.pack_into('>I', header, 8, flags | bit if edit['enabled'] else flags & ~bit)
+    if 'floor' in edit:
+        struct.pack_into('>I', header, 12 + 4 * index, _numeric(edit['floor'], 0, 100, True))
+    if 'speed' in edit:
+        if key != 'velocity':
+            raise ValueError('仅速度通道支持速度设置')
+        struct.pack_into('>I', header, 40, _numeric(edit['speed'], 100, 1000, True))
+    if 'points' in edit:
+        if key == 'random':
+            raise ValueError('随机变化不使用曲线')
+        data = _graph(edit['points'])
+        if key == 'velocity' and n == 44:
+            header.extend(b'\0' * 4)
+            struct.pack_into('>I', header, 0, 48)
+        pos = 36 if key == 'tilt' else 44
+        start = stroke.u(header, 32) + (stroke.u(header, 36) if key == 'velocity' else 0)
+        end = start + stroke.u(header, pos)
+        struct.pack_into('>I', header, pos, len(data))
+        payload = payload[:start] + data + payload[end:]
+    return bytes(header) + payload
+
 def pressure_info(blob):
     if not blob or len(blob) < 44:
         return dict(enabled=False, floor=0, points=LINE)
@@ -117,17 +189,7 @@ def pressure_edit(old, edit):
         struct.pack_into('>I', header, 12, _numeric(edit['floor'], 0, 100, True))
     data = old[start:start + length]
     if 'points' in edit:
-        points = edit['points']
-        if not isinstance(points, list) or not 2 <= len(points) <= 256:
-            raise ValueError('压感曲线点数无效')
-        parts = [struct.pack('>III', 12, len(points), 16)]
-        for pair in points:
-            if not isinstance(pair, list) or len(pair) != 2:
-                raise ValueError('压感曲线点无效')
-            parts.append(struct.pack('>dd', *(_numeric(k, 0, 1) for k in pair)))
-        data = b''.join(parts)
-        if not stroke.decode_curve(data):
-            raise ValueError('曲线须覆盖 0 至 100%，横坐标须递增')
+        data = _graph(edit['points'])
         struct.pack_into('>I', header, 32, len(data))
     return bytes(header) + data + old[start + length:]
 
@@ -216,6 +278,14 @@ def compose(a, b, recipe):
         if key not in EFFECTS:
             raise ValueError('不支持的压感通道')
         v[key] = pressure_edit(v.get(key), edit)
+    inputs = recipe.get('inputs', {})
+    if not isinstance(inputs, dict):
+        raise ValueError('动态设置无效')
+    for channel, edits in inputs.items():
+        if channel not in EFFECTS or not isinstance(edits, dict):
+            raise ValueError('不支持的动态通道')
+        for key, edit in edits.items():
+            v[channel] = dynamic_edit(v.get(channel), key, edit)
     return v
 
 
@@ -225,4 +295,5 @@ def panel(v):
     values.setdefault('BrushUseWaterColor2', v.get('BrushUseWaterColor') or 0)
     angle = 'BrushRotationEffectorInSpray' if v.get('BrushUseSpray') else 'BrushRotationEffector'
     return dict(values=values, rotationMode=(v.get(angle) or 0) & 192,
-                curves={k: pressure_info(v.get(k)) for k in EFFECTS})
+                curves={k: pressure_info(v.get(k)) for k in EFFECTS},
+                inputs={k: dynamic_info(v.get(k)) for k in EFFECTS})

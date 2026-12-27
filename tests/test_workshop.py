@@ -149,6 +149,61 @@ class Interchange(unittest.TestCase):
             with self.assertRaises(ValueError):
                 model.pressure_edit(None, dict(enabled=True, points=points))
 
+    def test_tilt_velocity_and_random_preserve_independent_channels(self):
+        orig = model.blank()
+        key = 'BrushSizeEffector'
+        raw = orig.current[key]
+        legacy = struct.pack('>I', 44) + raw[4:44] + raw[48:]
+        orig.current[key] = legacy
+        edits = {
+            'tilt': dict(enabled=True, floor=95, points=[[0, 1], [.4, .88], [1, .4]]),
+            'velocity': dict(enabled=True, floor=23, speed=310, points=[[0, 1], [.6, .4], [1, 0]]),
+            'random': dict(enabled=True, floor=62),
+        }
+        v = model.compose(orig, None, dict(inputs={key: edits}))
+        self.assertEqual(stroke.u(v[key], 0), 48)
+        self.assertEqual(stroke.flags(v[key]), 240)
+        self.assertEqual(model.panel(v)['inputs'][key], edits)
+        self.assertEqual(model.pressure_info(v[key]), model.pressure_info(legacy))
+        x = sut.read(sut.write('动态', orig.node, v, v, []))
+        self.assertEqual(model.dynamic_info(x.current[key]), edits)
+        self.assertEqual(stroke.input_dynamics(v[key])['velocity']['speed'], 310)
+        self.assertEqual(stroke.input_dynamics(v[key])['random'], .62)
+        self.assertEqual(stroke.u(orig.current[key], 0), 44)
+        for invalid in (dict(enabled=True, speed=0), dict(enabled=True, floor=150),
+                        dict(enabled=True, points=[[.4, 0], [1, 1]])):
+            with self.assertRaises(ValueError):
+                model.dynamic_edit(legacy, 'velocity', invalid)
+        with self.assertRaises(ValueError):
+            model.dynamic_edit(legacy, 'random', edits['tilt'])
+        for malformed in (raw[:14], raw + b'.', raw[:32] + b'\xff' * 4 + raw[36:]):
+            with self.assertRaises(ValueError):
+                sut.write('invalid', orig.node, dict(v, BrushSizeEffector=malformed), v, [])
+
+    def test_native_nested_material_paths_and_related_catalog_metadata(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=ROOT)))
+        catalog_id, sub = 'b' * 36, 'c' * 36
+        catalog = root / '14' / '26' / catalog_id
+        folder = catalog / sub
+        ref = ('.:14:26:' + catalog_id + ':' + sub + ':data:material_0.layer', 2, '子素材', 1,
+               '.:14:26:' + catalog_id, struct.pack('>I', 72) + sub.encode('utf-16le'))
+        for filename, raw in (('catalog.zip', b'catalog'), ('info.zip', b'info'),
+                              (sub + '/data/material_0.layer', b'opaque'),
+                              (sub + '/thumbnail/thumbnail.png', png_data()),
+                              (sub + '/icedata/layerData.xml', b'<data/>')):
+            target = catalog / filename
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(raw)
+        row = sut.material_row(ref, root, {})
+        self.assertEqual(row['MaterialUuid'], sub)
+        with tarfile.open(fileobj=io.BytesIO(row['FileData']), mode='r:') as tar:
+            self.assertEqual(tar.getnames(), ['catalog.zip','info.zip',sub + '/data/material_0.layer',
+                                              sub + '/thumbnail/thumbnail.png',sub + '/icedata/layerData.xml'])
+        with self.assertRaises(ValueError):
+            sut.archive_thumbnail(dict(row, MaterialUuid='d' * 36))
+        with self.assertRaises(ValueError):
+            sut.archive_thumbnail(dict(row, MaterialUuid=''))
+
     def test_group_inheritance_does_not_modify_donors(self):
         a = sut.read(fixture('a', BrushSize=13., BrushRotation=16., Opacity=70))
         b = sut.read(fixture('b', BrushSize=80., BrushRotation=77., Opacity=40,
