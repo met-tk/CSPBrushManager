@@ -11,6 +11,11 @@ ASSETS={'':'text/html; charset=utf-8','app.js':'text/javascript; charset=utf-8',
         'app.css':'text/css; charset=utf-8','mark.svg':'image/svg+xml'}
 PICTURE=re.compile(r'img/([a-f0-9]{24})/([a-f0-9]{32})(?:/([0-3])/(\d{1,4}))?')
 
+# On Windows a customised dynamic port range can include ports that
+# WebView2 and Chromium refuse even on loopback (Fetch: port blocking).
+BROWSER_BLOCKED_PORTS=frozenset((1719,1720,1723,2049,3659,4045,4190,5060,5061,6000,
+                                 6566,6665,6666,6667,6668,6669,6679,6697,10080))
+
 class LocalHTTP(ThreadingHTTPServer):
     request_queue_size=32
     allow_reuse_address=False
@@ -20,7 +25,13 @@ class LocalHTTP(ThreadingHTTPServer):
         self.updates=UpdateManager(lib.home,marker)
         self.prefix='/'+secrets.token_urlsafe(32)+'/'
         self.draw=threading.Semaphore(2)
-        super().__init__(('127.0.0.1',0),Handler)
+        for _ in range(12):
+            super().__init__(('127.0.0.1',0),Handler)
+            if self.server_port>=1024 and self.server_port not in BROWSER_BLOCKED_PORTS:
+                break
+            self.server_close()
+        else:
+            raise OSError('无法分配浏览器可用的本地端口')
         self.host='127.0.0.1:'+str(self.server_port)
         self.url='http://'+self.host+self.prefix
         if marker:self.updates.start()

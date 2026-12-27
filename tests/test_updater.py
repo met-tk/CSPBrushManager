@@ -172,6 +172,25 @@ class PortableUpdate(unittest.TestCase):
         self.assertTrue((jobs / "stage-00000003/other").exists())
         self.assertTrue((jobs / "stage-abcdefgh/new").exists())
 
+    def test_loopback_server_retries_webview_blocked_ports(self):
+        from library import Library
+        from server import LocalHTTP, ThreadingHTTPServer
+        assigned = iter([6665, 6666, 10080, 51320])
+        attempts = []
+        original = ThreadingHTTPServer.server_bind
+
+        def bind(service):
+            original(service)
+            service.server_port = next(assigned)
+            attempts.append(service.socket)
+
+        with patch.object(ThreadingHTTPServer, "server_bind", bind):
+            with LocalHTTP(Library(home=self.root / "data")) as service:
+                self.assertEqual(service.host, "127.0.0.1:51320")
+                self.assertTrue(all(s.fileno() == -1 for s in attempts[:-1]))
+                self.assertGreaterEqual(attempts[-1].fileno(), 0)
+        self.assertTrue(all(s.fileno() == -1 for s in attempts))
+
     def test_snapshot_or_restore_pending_blocks_installation(self):
         from library import Library
         from server import LocalHTTP
