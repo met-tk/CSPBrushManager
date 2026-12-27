@@ -68,6 +68,34 @@ def memory(data):
 
 
 class Interchange(unittest.TestCase):
+    def test_native_audit_checks_material_order_and_velocity_curve_after_csp_upgrade(self):
+        from workshop_native_compare import compare
+
+        src = model.blank()
+        key = 'BrushSizeEffector'
+        old = src.current[key]
+        new = model.dynamic_edit(old, 'velocity', dict(
+            enabled=True, floor=8, speed=320, points=[[0, 1], [1, 0]]))
+        legacy = struct.pack('>I', 44) + new[4:44] + new[48:-44]
+        a, row_a = asset('a')
+        b, row_b = asset('b')
+        row_b['FileData'] = row_b['FileData'].replace(b'test-only', b'secondary')
+
+        def group(refs, blob):
+            v = dict(src.current, BrushSizeEffector=blob, BrushUsePatternImage=1,
+                     BrushPatternImageArray=sut.encode_refs(refs))
+            return sut.read_collection(sut.write('验证', src.node, v, v, [row_a, row_b]))
+
+        before = group([a, b, a], legacy)
+        counts, diff = compare(before, group([a, b, a], new), initial=True)
+        self.assertFalse(diff)
+        self.assertEqual(counts['legacy_headers'], 2)
+        self.assertEqual(counts['current_references'], 3)
+        changed = model.dynamic_edit(new, 'velocity', dict(
+            enabled=True, floor=8, speed=320, points=[[0, 1], [1, .3]]))
+        _, diff = compare(before, group([b, a, a], changed))
+        self.assertEqual(dict(diff), {'current.BrushPatternImageArray': 1, 'current.' + key: 1})
+
     def test_taper_matches_native_control_ids_and_preserves_short_lists(self):
         source = model.blank()
         original = source.current['BrushInOutTarget']
