@@ -10,6 +10,7 @@ import hashlib
 import os
 from pathlib import Path
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -542,6 +543,9 @@ def run(page, folder, url, local):
         expect(page.locator('#wsStatus')).to_contain_text('.abr')
         abr_file, = exports.glob('*/*.abr')
         assert abr_file.read_bytes().startswith(b'\0\6\0\1' + b'8BIMsamp')
+        assert struct.unpack_from('>4iHB', abr_file.read_bytes(), 67) == (0,0,19,23,8,0)
+        png_file, = exports.glob('*/*.png')
+        assert struct.unpack_from('>II', png_file.read_bytes(), 16) == (23,19)
         original_tip = pixels(page, '#wsTipCanvas')
         load_file('import-base', abr_file)
         expect(page.locator('#wsStatus')).to_contain_text('ABR 基础参数')
@@ -714,6 +718,34 @@ def run(page, folder, url, local):
                 db.deserialize(metric.read_bytes())
                 assert db.execute('SELECT BrushSize, BrushSizeUnit, BrushUseRevision FROM Variant '
                                   'LIMIT 1').fetchone() == (5.1,2,1)
+            click('new')
+            click('tip')
+            # Pasting into the editor preserves transparent margins until an explicit crop.
+            page.locator('#wsTipCanvas').evaluate("""async (canvas, bytes) => {
+                const transfer = new DataTransfer()
+                transfer.items.add(new File([new Uint8Array(bytes)],'tip.png',{type:'image/png'}))
+                canvas.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}))
+            }""", list((folder / 'tip.png').read_bytes()))
+            expect(button('trim')).to_be_enabled()
+            settle()
+            before_trim = pixels(page, '#wsTipCanvas')
+            click('trim')
+            settle()
+            assert pixels(page, '#wsTipCanvas') != before_trim
+            click('undo')
+            settle()
+            assert pixels(page, '#wsTipCanvas') == before_trim
+            click('redo')
+            settle()
+            page.locator('#wsName').fill('裁切笔尖')
+            click('png')
+            expect(page.locator('#wsStatus')).to_contain_text('裁切笔尖.png')
+            cropped, = exports.glob('*/裁切笔尖.png')
+            assert struct.unpack_from('>II', cropped.read_bytes(), 16) == (18,13)
+            click('export')
+            expect(page.locator('#wsStatus')).to_contain_text('裁切笔尖.abr')
+            sampled, = exports.glob('*/裁切笔尖.abr')
+            assert struct.unpack_from('>4iHB', sampled.read_bytes(), 67) == (0,0,13,18,8,0)
         click('close')
         assert hashlib.sha256((folder / 'sample.todb').read_bytes()).hexdigest() == before
         assert not (folder / 'data/draft.json').exists()

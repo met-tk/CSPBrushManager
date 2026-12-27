@@ -142,6 +142,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
   wsCurrent:'M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12 21 3m0 0v6m0-6h-6',
   wsNew:'M13 3H5v18h14V9Zm0 0v6h6m-7 3v6m-3-3h6',
   wsHand:'M4 4h16v16H4zM9 9h6v6H9zM4 9h5m6 6h5M9 4v5m6 6v5',
+  wsCrop:'M6 3v13a2 2 0 0 0 2 2h13M3 6h13a2 2 0 0 1 2 2v13M9 15l6-6m-4 0h4v4',
   wsTip:'M3 18c0-5 1-8 5-8l9-8 5 5-8 9c0 4-4 6-11 5Zm5-8 6 6M4 17l3 3',
   wsEraser:'M2 14 13 3l8 8-10 10H9Zm5-5 8 8M9 21h13',
   wsPrevious:'m15 6-6 6 6 6',
@@ -195,7 +196,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      <div id="wsMaker" hidden>
       <div id="wsTipTools" class="tools">
        ${tool('pencil','绘制笔尖','draw')}${tool('wsEraser','擦除笔尖','erase')}${tool('wsPng','从图片或 ABR 取出笔尖','image')}
-       ${tool('wsHand','从画板或当前选区提取笔尖','capture')}${tool('trash','清空笔尖草图','clear','danger')}
+       ${tool('wsHand','从画板或当前选区提取笔尖','capture')}${tool('wsCrop','裁去笔尖的透明边缘','trim')}${tool('trash','清空笔尖草图','clear','danger')}
       </div>
       <canvas id="wsTipCanvas" width="512" height="512" aria-label="手绘笔尖，支持数位笔" tabindex="0"></canvas>
       <div class="wsLine"><span>画笔</span><input type="range" id="wsDiameter" aria-label="绘制笔尖的画笔尺寸" min="2" max="240" value="30"><output id="wsDiameterValue">30</output></div>
@@ -295,11 +296,17 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    $('wsVelocity').oninput=e=>updateCurve({speed:Number(e.target.value)},'velocity')
    $('wsVelocity').onchange=()=>{latch=0}
    $('wsDiameter').oninput=e=>{brushDiameter=Number(e.target.value);$('wsDiameterValue').value=brushDiameter}
-   $('wsChannel').onchange=e=>{tipMode=e.target.value;processOriginal().catch(error)}
+   $('wsChannel').onchange=e=>processOriginal(e.target.value).catch(error)
    $('wsFloor').oninput=e=>{updateCurve({floor:Number(e.target.value)},'floor')}
    $('wsFloor').onchange=()=>{latch=0}
    setupCurve();setupTips();setupSequence()
    panel.addEventListener('dragover',e=>{if(active&&e.dataTransfer.types.includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy'}})
+   panel.addEventListener('paste',e=>{
+     if(!active||side!=='tip'||e.target.closest('input,textarea,select,[contenteditable]'))return
+     const image=Array.from(e.clipboardData?.files||[]).find(f=>f.type.startsWith('image/'))
+     if(!image)return
+     e.preventDefault();fromFile(image).catch(error)
+   })
    panel.addEventListener('drop',e=>{
      if(!active||!e.dataTransfer.files.length)return
      e.preventDefault();e.stopPropagation()
@@ -359,7 +366,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    on(control('tip'),side==='tip')
    for(const id of ['groups','tips','dual'])on(control(id),recipe.combine===id)
    for(const id of ['tips','dual','shuffle','compare','swap'])control(id).disabled=!recipe.partner
-   for(const id of ['png','useTip'])control(id).disabled=!tipData
+   for(const id of ['png','useTip','trim'])control(id).disabled=!tipData
    on(control('round'),recipe.tip==='round')
    on(control('useTip'),custom)
    on(control('sourceTip'),recipe.tip==='source'&&!recipe.registered)
@@ -916,25 +923,49 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    try{await fromBitmap(bitmap,false)}finally{bitmap.close()}
  }
  async function fromBitmap(bitmap,fromPad){
-   if(bitmap.width*bitmap.height>32_000_000)throw Error('原图过大，请先裁剪笔尖')
-   const source=document.createElement('canvas'),s=Math.min(512/bitmap.width,512/bitmap.height)
-   source.width=512;source.height=512
-   const g=source.getContext('2d',{willReadFrequently:true}),w=bitmap.width*s,h=bitmap.height*s
-   g.imageSmoothingQuality='high';g.drawImage(bitmap,(512-w)/2,(512-h)/2,w,h)
-   const region=g.getImageData(Math.floor((512-w)/2),Math.floor((512-h)/2),Math.max(1,Math.floor(w)),Math.max(1,Math.floor(h)))
+   if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>32_000_000)throw Error('图片为空或过大，请先裁剪笔尖')
+   // Keep image bounds through PNG and ABR. The square pad is a view, not the sampled tip.
+   const source=document.createElement('canvas'),s=Math.min(1,1024/Math.max(bitmap.width,bitmap.height))
+   source.width=Math.max(1,Math.round(bitmap.width*s));source.height=Math.max(1,Math.round(bitmap.height*s))
+   const g=source.getContext('2d',{willReadFrequently:true})
+   g.imageSmoothingQuality='high';g.drawImage(bitmap,0,0,source.width,source.height)
+   const region=g.getImageData(0,0,source.width,source.height)
    let alpha=false
    for(let i=3;i<region.data.length;i+=4)if(region.data[i]<240){alpha=true;break}
-   remember();original=source.toDataURL();tipMode=fromPad||alpha?'alpha':'dark'
-   $('wsChannel').value=tipMode;side='tip';actions()
-   await processOriginal(false)
+   remember();original=source.toDataURL();side='tip'
+   await processOriginal(fromPad||alpha?'alpha':'dark',false)
  }
- async function processOriginal(keep=true){
+ async function tipSurface(data){
+   const img=new Image();img.src=data;await img.decode()
+   const c=document.createElement('canvas')
+   c.width=img.naturalWidth;c.height=img.naturalHeight
+   const g=c.getContext('2d',{willReadFrequently:true})
+   g.drawImage(img,0,0)
+   return {c,g}
+ }
+ async function trimTip(){
+   const data=tipData,{c,g}=await tipSurface(data)
+   if(!active||data!==tipData)return
+   const {width:w,height:h}=c,pixels=g.getImageData(0,0,w,h).data
+   let left=w,right=-1,top=h,bottom=-1
+   for(let y=0,i=3;y<h;y++)for(let x=0;x<w;x++,i+=4){
+     if(!pixels[i])continue
+     left=Math.min(x,left);right=Math.max(x,right);top=Math.min(y,top);bottom=y
+   }
+   if(right<left||left===0&&top===0&&right===w-1&&bottom===h-1)return
+   const out=document.createElement('canvas')
+   out.width=right-left+1;out.height=bottom-top+1
+   out.getContext('2d').drawImage(c,-left,-top)
+   remember();original='';tipMode='alpha';$('wsChannel').value=tipMode
+   setTip(out.toDataURL());await paintTip(tipData);refresh()
+ }
+ async function processOriginal(mode,keep=true){
    if(!original&&!tipData){$('wsChannel').value=tipMode='alpha';return}
    if(keep)remember()
-   original=original||tipData
-   const img=new Image();img.src=original;await img.decode()
-   const c=$('wsTipCanvas'),g=c.getContext('2d',{willReadFrequently:true})
-   g.clearRect(0,0,c.width,c.height);drawSource(g,img)
+   const data=original=original||tipData
+   $('wsChannel').value=tipMode=mode
+   const {c,g}=await tipSurface(data)
+   if(!active||original!==data||tipMode!==mode)return
    const image=g.getImageData(0,0,c.width,c.height),d=image.data
    let max=0
    for(let i=0;i<d.length;i+=4){
@@ -943,7 +974,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      max=Math.max(max,d[i+3]);d[i]=d[i+1]=d[i+2]=0
    }
    g.putImageData(image,0,0)
-   setTip(max?c.toDataURL():'');actions();await update()
+   setTip(max?c.toDataURL():'');await paintTip(tipData);actions();await update()
    if(!max)throw Error('当前提取结果为空，请切换提取方式')
  }
  function sampleList(){
@@ -1237,6 +1268,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }
    if(id==='image'){$('wsBitmap').click();return}
    if(id==='capture')return fromBitmap(pad.workshopCapture(),true)
+   if(id==='trim')return trimTip()
    if(id==='activeFX')return updateCurve({enabled:!curve().enabled})
    if(id==='delPoint')return delPoint()
    if(id.startsWith('curve')){
