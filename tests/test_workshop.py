@@ -1,0 +1,255 @@
+"""Synthetic presets only. Run without a CSP installation or the user's brushes."""
+import base64
+import copy
+import io
+from pathlib import Path
+import sqlite3
+import struct
+import sys
+import tarfile
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from PIL import Image
+import stroke
+from brushworkshop import Workshop, abr, model, sut
+
+
+def png_data():
+    tip = Image.new('RGBA', (23, 19))
+    tip.paste((0, 0, 0, 255), (3, 2, 7, 15))
+    tip.paste((0, 0, 0, 96), (7, 11, 21, 15))
+    return stroke.png(tip)
+
+
+def asset(code='a', extra=None):
+    directory = '.:14:26:' + code * 36
+    path = directory + ':data:material_0.layer'
+    ref = (path, 2, '笔尖 ' + code, 1, directory, b'\0' * 4)
+    stream = io.BytesIO()
+    contents = [('thumbnail/thumbnail.png', png_data()), ('data/material_0.layer', b'test-only')]
+    if extra is not None:
+        contents.append((extra, b'test-only'))
+    with tarfile.open(fileobj=stream, mode='w:') as tar:
+        for key, data in contents:
+            entry = tarfile.TarInfo(key)
+            entry.size = len(data)
+            tar.addfile(entry, io.BytesIO(data))
+    return ref, dict(OriginalPath=path, InstallFolder=0, OldMaterial=0,
+                     CatalogPath=directory, MaterialUuid='', FileData=stream.getvalue())
+
+
+def fixture(key='a', **values):
+    base = model.blank()
+    layers = []
+    if key:
+        ref, material = asset(key)
+        base.current.update(BrushUsePatternImage=1, BrushPatternImageArray=sut.encode_refs([ref]))
+        layers.append(material)
+    base.current.update(values)
+    return sut.write('测试 ' + str(key), base.node, base.current, base.initial, layers)
+
+
+def memory(data):
+    db = sqlite3.connect(':memory:')
+    db.deserialize(data)
+    return db
+
+
+class Interchange(unittest.TestCase):
+    def test_roundtrip_with_assets_and_separate_initial_settings(self):
+        data = fixture(BrushSize=83, BrushFlow=59, BrushRotation=-90)
+        x = sut.read(data)
+        self.assertEqual(x.name, '测试 a')
+        self.assertEqual(x.current['BrushSize'], 83)
+        self.assertEqual(x.initial['BrushSize'], 32)
+        self.assertEqual(x.current['BrushRotation'], -90)
+        self.assertEqual(x.current['BrushFlow'], 59)
+        ref, row = asset()
+        self.assertEqual(sut.refs(x.current['BrushPatternImageArray']), [ref])
+        self.assertEqual(x.materials[ref[0]][0]['FileData'], row['FileData'])
+        self.assertEqual(x.node['NodeNextUuid'], b'\0')
+        self.assertNotEqual(x.node['NodeUuid'], sut.read(fixture()).node['NodeUuid'])
+        self.assertEqual(x.node['NodeInstalledState'], 0)
+        self.assertEqual(x.node['NodeShortCutKey'], 0)
+
+    def test_only_whitelisted_single_brush_tables(self):
+        for sql in ("CREATE VIEW v AS SELECT 1", "CREATE TABLE Credentials(x)",
+                    "UPDATE Node SET NodeInputOp=30", "UPDATE Node SET NodeFirstChildUuid=x'02'",
+                    "UPDATE Variant SET BrushSize='invalid'", "DROP TABLE MaterialFile",
+                    "UPDATE MaterialFile SET CatalogPath='../../temp'", "DELETE FROM Node",
+                    "UPDATE Variant SET BrushSize=1e100", "UPDATE Node SET NodeVariantID=999",
+                    "CREATE TRIGGER t AFTER UPDATE ON Node BEGIN SELECT 1; END"):
+            with self.subTest(sql=sql):
+                db = memory(fixture())
+                db.execute(sql)
+                db.commit()
+                with self.assertRaises(ValueError):
+                    sut.read(db.serialize())
+                db.close()
+        for malformed in (b'', b'not a brush', fixture()[:8192], b'SQLite format 3\0' + b'x' * 800):
+            with self.assertRaises(ValueError):
+                sut.read(malformed)
+
+    def test_material_package_never_extracts(self):
+        for value in ('../outside', 'catalog.xml', 'C:/bad', 'data/material_0.layer'):
+            with self.assertRaises(ValueError):
+                sut.archive_thumbnail(asset(extra=value)[1])
+        ref, row = asset()
+        with self.assertRaises(ValueError):
+            sut.refs(sut.encode_refs([('..:outside', *ref[1:])]))
+        with self.assertRaises(ValueError):
+            sut.archive_thumbnail(dict(row, FileData=row['FileData'][:512]))
+
+    def test_native_effectors_preserve_other_channels(self):
+        tail = struct.pack('>3I4d', 12, 2, 16, 0, 1, 1, 0)
+        for n in (44, 48):
+            fields = [n, 0x1f0, 0xb0, 30, 90, 0, 50, 0, 0, len(tail), 175, 0]
+            raw = struct.pack('>' + str(n // 4) + 'I', *fields[:n // 4]) + tail
+            edit = dict(enabled=True, floor=18, points=[[0, 0], [.4, .77], [1, 1]])
+            updated = model.pressure_edit(raw, edit)
+            self.assertEqual(model.pressure_info(updated), edit)
+            self.assertEqual(updated[-len(tail):], tail)
+            self.assertEqual(stroke.flags(updated), 0xb0)
+            self.assertAlmostEqual(stroke.pressure_curve(updated)[1][1], .18 + .82 * .77)
+            self.assertFalse(stroke.pressure_curve(model.pressure_edit(updated, dict(enabled=False))))
+        for points in ([], [[1, 0], [0, 1]], [[0, 0], [1, 2]], [[0, 0], [0, 1], [1, 1]]):
+            with self.assertRaises(ValueError):
+                model.pressure_edit(None, dict(enabled=True, points=points))
+
+    def test_group_inheritance_does_not_modify_donors(self):
+        a = sut.read(fixture('a', BrushSize=13., BrushRotation=16., Opacity=70))
+        b = sut.read(fixture('b', BrushSize=80., BrushRotation=77., Opacity=40,
+                             BrushMixAlpha=61, BrushPatternOrderType2=3,
+                             BrushUseWaterColor2=1, BrushInterval=111., BrushUseSpray=1))
+        before = copy.deepcopy((a, b))
+        v = model.compose(a, b, dict(groups=['size', 'tip', 'mix'], values={'BrushThickness': 45}))
+        self.assertEqual((v['BrushRotation'], v['BrushSize'], v['BrushMixAlpha']), (77, 80, 61))
+        self.assertEqual((v['Opacity'], v['BrushThickness'], v['BrushInterval']), (70, 45, 10))
+        self.assertEqual(next(sut.referenced(v))[2], '笔尖 b')
+        v = model.compose(a, b, dict(combine='dual'))
+        self.assertEqual(v['DualPatternOrderType'], 3)
+        self.assertEqual((v['DualSize'], v['DualRotation']), (80, 77))
+        self.assertEqual(v['DualUseSpray'], 1)
+        self.assertEqual(v['DualPatternImageArray'], b.current['BrushPatternImageArray'])
+        v = model.compose(a, b, dict(combine='tips'))
+        self.assertEqual([ref[2] for ref in sut.referenced(v)], ['笔尖 a', '笔尖 b'])
+        self.assertEqual((a, b), before)
+
+    def test_malformed_controls_cannot_override_private_fields(self):
+        for edits in (dict(groups=['NodeName']), dict(combine='dual'), dict(tip='url'),
+                      dict(values={'Opacity': None}), dict(values={'BrushSize': float('nan')}),
+                      dict(values={'BrushPatternImageArray': 'oops'}), dict(rotationMode=35),
+                      dict(curves={'NodeIcon': {}}), dict(values={'BrushSizeUnit': 1})):
+            with self.assertRaises(ValueError):
+                model.compose(model.blank(), None, edits)
+
+    def test_sampled_abr_v6_has_original_coverage_and_link(self):
+        tip = sut.png_mask(png_data())
+        data = abr.write('积云', tip, model.blank().current)
+        self.assertEqual(data[:12], b'\0\6\0\1' + b'8BIMsamp')
+        self.assertEqual(data[20], 36)
+        key = data[21:57].decode('ascii')
+        self.assertIn(key.encode('utf-16be'), data)
+        self.assertIn('积云'.encode('utf-16be'), data)
+        self.assertIn(b'8BIMdesc', data)
+        self.assertIn(tip.tobytes(), data)
+        self.assertEqual(struct.unpack_from('>4iHB', data, 67), (0, 0, 19, 23, 8, 0))
+
+
+class RecipeStore(unittest.TestCase):
+    def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory(dir=ROOT))
+        self.lib = SimpleNamespace(home=Path(root), params={}, dir_cache=None)
+        self.work = Workshop(self.lib, self.lib.home / 'no-material-root')
+        self.one = self.work.import_sut(fixture('a', BrushSize=81))['id']
+        self.two = self.work.import_sut(fixture('b', BrushSize=38))['id']
+        self.r = dict(base=self.one, partner=self.two, name='新笔刷', combine='dual')
+
+    def test_immutable_versions_and_complete_sut_export(self):
+        first = self.work.save(self.r, None)
+        self.r['values'] = {'Opacity': 61}
+        other = self.work.save(self.r, None)
+        self.assertNotEqual(first['id'], other['id'])
+        self.assertEqual(len(self.work.projects()), 2)
+        reopened = Workshop(self.lib, Path('.')).open(first['id'])
+        self.assertNotIn('values', reopened['recipe'])
+        preview = self.work.preview(self.r)
+        self.assertEqual((preview['brush']['size'], preview['brush']['secondary']['size']), (81, 38))
+        self.assertEqual(preview['brush']['opacity'], .61)
+        self.assertEqual(preview['missing'], 0)
+        self.assertNotIn('FileData', str(preview))
+        self.assertNotIn('.:14:26', str(preview))
+        original = self.work.export(self.r, 'sut')
+        fresh = self.work.export(self.r, 'sut')
+        self.assertNotEqual(original['folder'], fresh['folder'])
+        x = sut.read(self.work.last_export.read_bytes())
+        self.assertEqual(len(x.materials), 2)
+        self.assertEqual(x.name, '新笔刷')
+        self.assertEqual(x.current['UseDualBrush'], 1)
+        self.assertEqual(x.initial['Opacity'], 61)
+
+    def test_custom_tip_requires_csp_registration_for_sut(self):
+        uri = 'data:image/png;base64,' + base64.b64encode(png_data()).decode()
+        r = dict(self.r, combine='groups', tip='custom')
+        saved = self.work.save(r, uri)
+        self.assertEqual(self.work.open(saved['id'])['png'], uri)
+        self.assertEqual(self.work.preview(r)['assets'][0], ['custom'])
+        with self.assertRaises(ValueError):
+            self.work.export(r, 'sut', uri)
+        self.work.export(r, 'png', uri)
+        self.assertEqual(sut.png_mask(self.work.last_export.read_bytes()).tobytes(),
+                         sut.png_mask(png_data()).tobytes())
+        self.work.export(r, 'abr', uri)
+        self.assertIn(b'8BIMsamp', self.work.last_export.read_bytes())
+
+    def test_register_tip_keeps_hand_edited_parameters(self):
+        r = dict(base='round', name='接回笔尖', tip='source', registered=self.one,
+                 values={'BrushSize': 99, 'BrushMixColor': 45, 'BrushRotation': 18.5})
+        self.assertEqual(self.work.preview(r)['labels'][0], ['笔尖 a'])
+        self.work.export(r, 'sut')
+        x = sut.read(self.work.last_export.read_bytes())
+        self.assertEqual(len(x.materials), 1)
+        self.assertEqual(x.current['BrushSize'], 99)
+        self.assertEqual(x.current['BrushRotation'], 18.5)
+        self.assertEqual(x.current['BrushMixColor'], 45)
+        with self.assertRaises(ValueError):
+            self.work.preview(dict(r, registered='round'))
+
+    def test_no_client_supplied_paths_or_modified_sources(self):
+        for uid in ('..', 'C:/not-a-file', 'sut-' + '0' * 63 + '/'):
+            with self.assertRaises(ValueError):
+                self.work.source(uid)
+            with self.assertRaises(ValueError):
+                self.work.open(uid)
+        home = self.lib.home
+        self.work.export(dict(self.r, name='../NUL\\outside'), 'sut')
+        self.assertTrue(self.work.last_export.resolve().is_relative_to(home))
+        (self.work.home / 'sources' / (self.one + '.sut')).write_bytes(fixture('c'))
+        with self.assertRaises(ValueError):
+            Workshop(self.lib, home).source(self.one)
+
+    def test_snapshot_does_not_depend_on_live_donor_after_save(self):
+        db = memory(fixture(None, BrushSize=78.))
+        uid = db.execute('SELECT hex(NodeUuid) FROM Node').fetchone()[0].lower()
+        self.lib.data = db.serialize()
+        db.close()
+        self.lib.params[uid] = {}
+        self.lib.key = 'first'
+        recipe = dict(base=uid, name='副本')
+        with patch('safeio.running', return_value=False):
+            saved = self.work.save(recipe, None)
+        self.lib.params.clear()
+        self.lib.key = 'second'
+        fresh = Workshop(self.lib, self.lib.home)
+        result = fresh.preview(fresh.open(saved['id'])['recipe'])
+        self.assertEqual(result['values']['BrushSize'], 78)
+
+
+if __name__ == '__main__':
+    unittest.main()

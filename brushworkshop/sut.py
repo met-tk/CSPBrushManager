@@ -1,0 +1,349 @@
+"""Read a single CSP drawing sub tool, or write a new portable copy.
+
+The live .todb is never opened for writing. Imported SQL is never used as an
+export template. Material layers and metadata travel as opaque native files.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import io
+import math
+from pathlib import Path
+import re
+import sqlite3
+import struct
+import tarfile
+import uuid
+
+from PIL import Image
+import safeio
+import stroke
+from .schema import TABLES
+
+
+MIB = 1024 * 1024
+MAX_FILE = 64 * MIB
+MAX_ASSETS = 256
+DRAWING_OPS = {(10, 10), (11, 11)}
+MATERIAL_FILES = ('catalog.zip', 'info.zip', 'thumbnail/thumbnail.png', 'icedata/layerData.xml')
+LAYER = re.compile(r'data/material(?:_\d+)?\.layer')
+UUID_TEXT = re.compile(r'[0-9a-fA-F-]{36}')
+CATALOG = re.compile(r'\.:(?:(?:Install2?:)?Paint[0-9]+|\d{2}:\d{2}):[0-9a-f-]{36}(?::[0-9a-f-]{36})?', re.I)
+
+
+@dataclass
+class Source:
+    node: dict
+    current: dict
+    initial: dict
+    materials: dict = field(default_factory=dict)
+    version: int = 145
+    local: bool = False
+
+    @property
+    def name(self):
+        return self.node['NodeName']
+
+    def variant(self, initial=False):
+        if not initial:
+            return self.current
+        return {**self.current, **self.initial}
+
+
+def clean_name(name):
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 96:
+        raise ValueError('请输入 1 至 96 个字符的笔刷名')
+    if any(ord(c) < 32 or 0xd800 <= ord(c) <= 0xdfff for c in name):
+        raise ValueError('笔刷名包含无效字符')
+    return name.strip()
+
+
+def refs(blob):
+    try:
+        result = stroke.readrefs(blob)
+        if len(result) > MAX_ASSETS:
+            raise ValueError('笔尖数量过多')
+        for ref in result:
+            stroke.resolve(ref, Path('.'), {})
+            if len(ref[2]) > 1024 or (ref[4] and not CATALOG.fullmatch(ref[4])):
+                raise ValueError('笔尖素材信息无效')
+        return result
+    except (struct.error, IndexError, TypeError, UnicodeError) as exc:
+        raise ValueError('无法读取笔尖或纹理引用') from exc
+
+
+def encode_refs(records):
+    def string(s):
+        data = s.encode('utf-16le')
+        return struct.pack('>I', len(data)) + data
+
+    parts = [struct.pack('>II', 8, len(records))]
+    for path, kind, title, x, folder, tail in records:
+        item = (string(path) + struct.pack('>I', kind) + string(title)
+                + struct.pack('>I', x) + string(folder) + tail)
+        parts.extend([struct.pack('>I', len(item) + 4), item])
+    return b''.join(parts)
+
+
+def referenced(variant, *, active_only=False):
+    for slot, key in enumerate(stroke.cols):
+        if not active_only or stroke.active(variant, slot):
+            yield from refs(variant.get(key))
+
+
+def _read_png(data):
+    if not data or len(data) > 16 * MIB:
+        raise ValueError('笔尖预览图过大或为空')
+    with Image.open(io.BytesIO(data), formats=['PNG']) as im:
+        if im.width * im.height > 4_000_000 or im.n_frames != 1:
+            raise ValueError('笔尖图像尺寸超限')
+        return im.convert('RGBA')
+
+
+def png_mask(data):
+    """A sampled ABR carries 8-bit coverage, independent of the drawing colour."""
+    try:
+        im = _read_png(data)
+        if max(im.size) > 2048:
+            raise ValueError('自绘笔尖最大为 2048 px')
+        mask = im.getchannel('A')
+        if not mask.getbbox():
+            raise ValueError('请先画一个笔尖')
+        return mask
+    except (OSError, Image.DecompressionBombError, SyntaxError) as exc:
+        raise ValueError('无法读取笔尖 PNG') from exc
+
+
+def _check_path(path):
+    if not isinstance(path, str) or len(path) > 256:
+        raise ValueError('素材引用无效')
+    stroke.resolve((path,), Path('.'), {})
+    return 'data/' + path.rsplit(':', 1)[-1]
+
+
+def archive_thumbnail(row):
+    """Inspect the plain tar directory without extracting files or expanding zip data."""
+    expected = _check_path(row['OriginalPath'])
+    data = row.get('FileData')
+    if not isinstance(data, bytes) or len(data) > MAX_FILE or len(data) < 1024:
+        raise ValueError('素材包大小无效')
+    # CSP writes plain tar regular files. Inspect each raw header explicitly
+    # so extended headers, sparse files and links cannot redirect paths.
+    offset = 0
+    items = set()
+    thumb = None
+    while offset + 512 <= len(data):
+        block = data[offset:offset + 512]
+        if not block.strip(b'\0'):
+            if data[offset:].strip(b'\0'):
+                raise ValueError('素材包尾部无效')
+            break
+        item = tarfile.TarInfo.frombuf(block, 'utf-8', 'strict')
+        offset += 512
+        name = item.name
+        if (item.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or item.linkname
+                or name in items or len(items) >= 32
+                or not (name in MATERIAL_FILES or LAYER.fullmatch(name))
+                or not 0 < item.size <= len(data) - offset):
+            raise ValueError('素材包包含不支持的项目')
+        items.add(name)
+        if name == 'thumbnail/thumbnail.png':
+            thumb = data[offset:offset + item.size]
+        offset += (item.size + 511) // 512 * 512
+    if expected not in items or not thumb or offset > len(data):
+        raise ValueError('素材缺少原生图层或缩略图')
+    # Re-encode previews. No archive-supplied metadata is served by the UI.
+    return stroke.png(_read_png(thumb))
+
+
+def material_row(ref, root, dirs):
+    """Resolve only an installed reference, never an uploaded/or client-supplied path."""
+    src = ref[0]
+    layer = _check_path(src)
+    base = stroke.resolve(ref, root, dirs).parent.parent
+    if not base.is_relative_to(root) or any(
+            p.is_symlink() or p.is_junction() for p in (base, *base.parents) if p.is_relative_to(root)):
+        raise ValueError('素材目录无效')
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:', format=tarfile.USTAR_FORMAT) as tar:
+        for name in (*MATERIAL_FILES[:2], layer, *MATERIAL_FILES[2:]):
+            path = base / name
+            if path.parent.is_symlink() or path.parent.is_junction() or path.is_symlink() or path.is_junction():
+                raise ValueError('素材文件指向其他目录')
+            if not path.is_file():
+                if name in (layer, 'thumbnail/thumbnail.png'):
+                    raise ValueError('缺少笔尖或纹理的原生素材，请从 CSP 导出对应的 .sut')
+                continue
+            if not 0 < path.stat().st_size <= MAX_FILE - buf.tell():
+                raise ValueError('素材包超出大小限制')
+            raw = safeio.read_stable(path)
+            entry = tarfile.TarInfo(name)
+            entry.size = len(raw)
+            tar.addfile(entry, io.BytesIO(raw))
+    installed = 'paint' in src.lower()
+    folder = ref[4] or ('' if installed else src.rsplit(':', 2)[0])
+    suffix = src.rsplit(':', 2)[0][len(folder) + 1:] if folder else ''
+    row = dict(InstallFolder=int(installed), OriginalPath=src, OldMaterial=0, FileData=buf.getvalue(),
+               CatalogPath=folder, MaterialUuid=suffix if UUID_TEXT.fullmatch(suffix) else '')
+    archive_thumbnail(row)
+    return row
+
+
+def _rows(db, table, limit):
+    columns = TABLES[table]
+    info = db.execute(f'PRAGMA table_xinfo("{table}")').fetchall()
+    if not info or len(info) > 640 or any(col['hidden'] for col in info):
+        raise ValueError('工具表结构无效')
+    present = {r['name'] for r in info}
+    names = [k for k in columns if k in present]
+    if not names:
+        raise ValueError('无法识别工具表')
+    # All names and limits are program constants, never supplied by the file.
+    sql = 'SELECT ' + ','.join(names) + f' FROM "{table}" LIMIT ?'
+    size = 0
+    for i, row in enumerate(db.execute(sql, (limit + 1,))):
+        if i >= limit:
+            raise ValueError('仅支持单个子工具，工具组请在 CSP 中拆分导出')
+        result = {}
+        for key in names:
+            value = row[key]
+            if value is None:
+                continue
+            affinity = columns[key]
+            if affinity in ('BLOB', ''):
+                if not isinstance(value, bytes) or (key != 'FileData' and len(value) > 2 * MIB):
+                    raise ValueError('工具二进制参数无效')
+                size += len(value)
+                if size > MAX_FILE:
+                    raise ValueError('笔刷数据超出限制')
+            elif affinity == 'TEXT':
+                if not isinstance(value, str) or len(value) > 4096:
+                    raise ValueError('工具名称或路径无效')
+            elif not isinstance(value, (int, float)) or not math.isfinite(value) or abs(value) > 2**53:
+                raise ValueError('笔刷数值无效')
+            elif affinity == 'INTEGER' and type(value) is not int:
+                raise ValueError('笔刷整数参数无效')
+            result[key] = value
+        yield result
+
+
+def _read(db):
+    tables = set()
+    for kind, name, sql in db.execute('SELECT type,name,sql FROM sqlite_schema LIMIT 12'):
+        if name == 'sqlite_sequence' and kind == 'table':
+            continue
+        if (kind != 'table' or name not in TABLES or not sql
+                or not re.match(r'CREATE\s+TABLE\s+', sql, re.I)):
+            raise ValueError('只支持 CSP 单笔刷文件')
+        tables.add(name)
+    if not {'Node', 'Manager', 'Variant'} <= tables:
+        raise ValueError('文件缺少 CSP 工具表')
+    manager, = _rows(db, 'Manager', 1)
+    node, = _rows(db, 'Node', 1)
+    if ((node.get('NodeInputOp'), node.get('NodeOutputOp')) not in DRAWING_OPS
+            or manager.get('ToolType', 0) != 0):
+        raise ValueError('请选择钢笔或画笔类子工具')
+    if (len(node.get('NodeUuid', b'')) != 16 or manager.get('RootUuid') != node['NodeUuid']
+            or node.get('NodeFirstChildUuid', b'\0') != b'\0'):
+        raise ValueError('仅支持单笔刷 .sut 文件')
+    node['NodeName'] = clean_name(node.get('NodeName'))
+    variants = {}
+    for row in _rows(db, 'Variant', 2):
+        vid = row['VariantID']
+        if vid in variants:
+            raise ValueError('工具参数编号重复')
+        variants[vid] = row
+    current = variants[node['NodeVariantID']]
+    initial = variants.get(node.get('NodeInitVariantID'), {})
+    if not 0 < current.get('BrushSize', 0) <= 10000:
+        raise ValueError('文件没有可绘制的笔刷参数')
+    materials = {}
+    if 'MaterialFile' in tables:
+        for row in _rows(db, 'MaterialFile', MAX_ASSETS):
+            path = row['OriginalPath']
+            if (path in materials or (row.get('CatalogPath') and not CATALOG.fullmatch(row['CatalogPath']))
+                    or (row.get('MaterialUuid') and not UUID_TEXT.fullmatch(row['MaterialUuid']))):
+                raise ValueError('重复或无效的素材标识')
+            materials[path] = (row, archive_thumbnail(row))
+    for v in (current, initial):
+        for ref in referenced(v):
+            if ref[0] not in materials and 'paint' not in ref[0].lower():
+                raise ValueError('文件缺少笔尖或纹理素材，请从 CSP 重新导出')
+    return Source(node, current, initial, materials, manager.get('Version', 145))
+
+
+def read(data):
+    if (not isinstance(data, bytes) or not 512 <= len(data) <= MAX_FILE
+            or not data.startswith(b'SQLite format 3\0') or data[18:20] != b'\1\1'):
+        raise ValueError('请选择完整的 .sut 笔刷，最大 64 MiB')
+    db = sqlite3.connect(':memory:')
+    try:
+        db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_FILE)
+        db.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 65536)
+        db.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 640)
+        db.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
+        db.deserialize(data)
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA temp_store=MEMORY')
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute('PRAGMA query_only=ON')
+        db.execute('PRAGMA cell_size_check=ON')
+        steps = iter(range(2000))
+        db.set_progress_handler(lambda: next(steps, None) is None, 1000)
+        if db.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
+            raise ValueError('笔刷文件完整性检查失败')
+        return _read(db)
+    except (sqlite3.Error, KeyError, TypeError, OSError, tarfile.TarError, SyntaxError,
+            Image.DecompressionBombError, OverflowError) as exc:
+        raise ValueError('无法读取该 .sut 的结构或素材') from exc
+    finally:
+        db.close()
+
+
+def _write_table(db, name, rows):
+    columns = TABLES[name]
+    sql = ', '.join(f'{key} {affinity} DEFAULT NULL' for key, affinity in columns.items())
+    db.execute(f'CREATE TABLE {name}(_PW_ID INTEGER PRIMARY KEY AUTOINCREMENT, {sql})')
+    placeholders = ','.join('?' for _ in columns)
+    db.executemany(f'INSERT INTO {name} ({",".join(columns)}) VALUES ({placeholders})',
+                   ([row.get(field) for field in columns] for row in rows))
+
+
+def write(name, node, current, initial, materials, version=145):
+    """Fresh identities and no installed shortcut, hierarchy or account metadata."""
+    name = clean_name(name)
+    uid = uuid.uuid4().bytes
+    op = node.get('NodeInputOp')
+    if (op, node.get('NodeOutputOp')) not in DRAWING_OPS:
+        raise ValueError('仅支持绘制笔刷')
+    manager = dict(ToolType=0, Version=version, RootUuid=uid, CurrentNodeUuid=b'\0',
+                   MaxVariantID=2, CommonVariantID=0, ObjectNodeUuid=b'\0',
+                   SavedCount=1, PressureGraphInitialized=0, UsePressureFile=1)
+    new = dict(NodeName=name, NodeUuid=uid, NodeShortCutKey=0, NodeLock=0,
+               NodeInputOp=op, NodeOutputOp=op, NodeRangeOp=node.get('NodeRangeOp', 0),
+               NodeIcon=node.get('NodeIcon', 112), NodeIconColor=node.get('NodeIconColor', 0),
+               NodeHidden=0, NodeInstalledState=0, NodeInstalledVersion=0,
+               NodeHideByGrade=0, NodeDefaultIdentifier=0, NodeMaterialIDExists=0,
+               NodeMaterialContentID=0, NodeMaterialUuid='', NodeNextUuid=b'\0',
+               NodeFirstChildUuid=b'\0', NodeSelectedUuid=b'\0',
+               NodeVariantID=1, NodeInitVariantID=2, NodeCustomIcon=node.get('NodeCustomIcon'))
+    rows = [dict(current, VariantID=1), dict(initial, VariantID=2)]
+    if sum(len(row['FileData']) for row in materials) > MAX_FILE - MIB:
+        raise ValueError('笔刷素材总量超过 63 MiB')
+    db = sqlite3.connect(':memory:')
+    try:
+        db.execute('PRAGMA page_size=4096')
+        _write_table(db, 'Manager', [manager])
+        _write_table(db, 'Node', [new])
+        _write_table(db, 'Variant', rows)
+        if materials:
+            _write_table(db, 'MaterialFile', materials)
+        db.commit()
+        data = db.serialize()
+    finally:
+        db.close()
+    # Read back through exactly the same bounded path as an external file.
+    restored = read(data)
+    if restored.name != name or restored.current.get('BrushSize') != current.get('BrushSize'):
+        raise ValueError('导出校验失败')
+    return data

@@ -2,7 +2,8 @@
 import json, secrets, sys, re, threading, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
-from library import Library, ROOT
+from library import Library, ROOT, MATERIAL
+import brushworkshop
 from safeio import encode
 from updater import Manager as UpdateManager, distribution
 
@@ -15,6 +16,7 @@ class LocalHTTP(ThreadingHTTPServer):
     allow_reuse_address=False
     def __init__(self,lib,marker=None):
         self.lib=lib
+        self.workshop=brushworkshop.Workshop(lib,MATERIAL)
         self.updates=UpdateManager(lib.home,marker)
         self.prefix='/'+secrets.token_urlsafe(32)+'/'
         self.draw=threading.Semaphore(2)
@@ -36,6 +38,12 @@ class LocalHTTP(ThreadingHTTPServer):
                 if self.lib.snapshots.busy() or (self.lib.home/'restore-pending.json').exists():
                     raise ValueError('请先完成备份、校验或恢复')
                 return self.updates.command(body)
+            if cmd.startswith('workshop_'):
+                if self.lib.snapshots.restoring():
+                    raise ValueError('正在恢复笔刷配置，请稍后再试')
+                if body.get('rev',self.lib.revision)!=self.lib.revision:
+                    raise ValueError('工具库刚发生变化，请刷新后重试')
+                return self.workshop.command(body)
             return self.lib.command(body)
 
 class Handler(BaseHTTPRequestHandler):
@@ -65,6 +73,16 @@ class Handler(BaseHTTPRequestHandler):
         resource=self.route()
         if resource in ASSETS:
             return self.reply((ROOT/'ui'/(resource or 'index.html')).read_bytes(),ASSETS[resource])
+        if resource in brushworkshop.ASSETS:
+            return self.reply((brushworkshop.ROOT/resource).read_bytes(),brushworkshop.ASSETS[resource])
+        preview=re.fullmatch(r'workshop-image/([a-f0-9]{32})',resource or '')
+        if preview:
+            try:
+                with self.server.lib.lock:
+                    png=self.server.workshop.image(preview[1])
+                return self.reply(png,'image/png')
+            except KeyError:
+                return self.reply(code=404)
         m=PICTURE.fullmatch(resource or '')
         if m:
             try:
@@ -77,11 +95,24 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(code=404)
 
     def do_POST(self):
-        if (self.route()!='api' or self.headers.get('Origin')!='http://'+self.server.host
-            or self.headers.get('Content-Type')!='application/json' or self.headers.get('X-Brush')!='1'):
+        route=self.route()
+        mime={'api':'application/json','workshop-import':'application/octet-stream'}.get(route)
+        if (not mime or self.headers.get('Origin')!='http://'+self.server.host
+            or self.headers.get('Content-Type')!=mime or self.headers.get('X-Brush')!='1'
+            or self.headers.get('Transfer-Encoding')):
             return self.reply(code=403)
         try:
             size=int(self.headers.get('Content-Length','0'))
+            if route=='workshop-import':
+                if not 0<size<=brushworkshop.sut.MAX_FILE:raise ValueError('单个 .sut 最大为 64 MiB')
+                with self.server.draw:
+                    data=self.rfile.read(size)
+                    if len(data)!=size:raise ValueError('文件传输不完整')
+                    with self.server.lib.lock:
+                        if self.server.updates.phase=='installing' or self.server.lib.snapshots.restoring():
+                            raise ValueError('正在更新或恢复，请稍后再试')
+                        result=self.server.workshop.import_sut(data)
+                return self.reply(encode(result))
             if not 0<size<=4200000:raise ValueError('请求大小无效')
             body=json.loads(self.rfile.read(size))
             result=self.server.command(body)

@@ -1,0 +1,365 @@
+"""Local brush workshop. No writes to the CSP profile or tool database."""
+from __future__ import annotations
+
+import base64
+from collections import OrderedDict
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+
+import safeio
+import stroke
+
+from . import abr, model, sut
+from .schema import TABLES
+
+
+ROOT = Path(__file__).resolve().parent
+ASSETS = {'workshop.js': 'text/javascript; charset=utf-8', 'workshop.css': 'text/css; charset=utf-8'}
+FILE_ID = re.compile('sut-[a-f0-9]{64}')
+LOCAL_ID = re.compile('[a-f0-9]{32}')
+PROJECT_ID = re.compile(r'\d{8}-\d{6}-\d{6}-[0-9a-f]{8}')
+FIELDS = {'name', 'base', 'partner', 'initial', 'tip', 'combine', 'groups', 'rotationMode',
+          'noTexture', 'values', 'curves', 'locks', 'registered'}
+
+
+def _reference_name(name):
+    # CSP uses the stem, even when NodeName differs. Each export therefore
+    # gets its own directory instead of appending a revision to the tool name.
+    stem = re.sub(r'[\x00-\x1f<>:"/\\|?*]', '_', name).rstrip(' .') or 'Brush'
+    if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]', stem.split('.')[0], re.I):
+        stem = '_' + stem
+    return stem
+
+
+def _require_dir(folder):
+    if folder.is_symlink() or folder.is_junction() or (folder.exists() and not folder.is_dir()):
+        raise ValueError('工坊目录不可用或指向其他位置')
+
+
+def _asset_key(data):
+    return 'sut-' + safeio.sha(data)
+
+
+def _source_png(src):
+    if not isinstance(src, str) or not src.startswith('data:image/png;base64,') or len(src) > 3_600_000:
+        raise ValueError('请先完成自绘笔尖')
+    data = base64.b64decode(src.split(',', 1)[1], validate=True)
+    return sut.png_mask(data)
+
+
+class Workshop:
+    def __init__(self, lib, material_root):
+        self.lib = lib
+        self.material_root = Path(material_root)
+        self.home = lib.home / 'brush-workshop'
+        self._cache = OrderedDict()
+        self._cache_bytes = 0
+        self._local = OrderedDict()
+        self._images = OrderedDict()
+        self._image_bytes = 0
+        self.last_export = None
+        self._revision = None
+
+    def _dir(self, area, create=False):
+        path = self.home / area
+        for p in (self.lib.home, self.home, path):
+            _require_dir(p)
+        if create:
+            path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def _put(self, data, source):
+        key = _asset_key(data)
+        if key not in self._cache:
+            size = len(data) + sum(len(x[1]) for x in source.materials.values())
+            self._cache[key] = (source, size)
+            self._cache_bytes += size
+            while len(self._cache) > 2 and (len(self._cache) > 24 or self._cache_bytes > 128 * sut.MIB):
+                self._cache_bytes -= self._cache.popitem(last=False)[1][1]
+        self._cache.move_to_end(key)
+        return key
+
+    def _store_source(self, data, source):
+        key = self._put(data, source)
+        path = self._dir('sources', True) / (key + '.sut')
+        if path.exists():
+            if self._read(path) != data:
+                raise ValueError('本地素材快照已变化')
+        else:
+            safeio.atomic(path, data)
+        return key
+
+    def _read(self, path, limit=sut.MAX_FILE):
+        safeio.guard(path)
+        if path.stat().st_size > limit:
+            raise ValueError('本地工坊文件过大')
+        return safeio.read_stable(path)
+
+    def import_sut(self, data):
+        source = sut.read(data)
+        key = self._store_source(data, source)
+        return dict(id=key, name=source.name, tips=len(sut.refs(source.current.get(stroke.cols[0]))))
+
+    def source(self, uid):
+        if uid == 'round':
+            return model.blank()
+        if not isinstance(uid, str):
+            raise ValueError('请选择笔刷')
+        if FILE_ID.fullmatch(uid):
+            if uid in self._cache:
+                self._cache.move_to_end(uid)
+                return self._cache[uid][0]
+            data = self._read(self._dir('sources') / (uid + '.sut'))
+            if _asset_key(data) != uid:
+                raise ValueError('笔刷快照不完整或已变化')
+            source = sut.read(data)
+            self._put(data, source)
+            return source
+        if not LOCAL_ID.fullmatch(uid) or uid not in self.lib.params:
+            raise ValueError('找不到来源笔刷，请重新选择')
+        if self._revision != self.lib.key:
+            self._local.clear()
+            self._revision = self.lib.key
+        if uid in self._local:
+            self._local.move_to_end(uid)
+            return self._local[uid]
+        from library import memory
+        with memory(self.lib.data) as db:
+            def row(table, field, value):
+                r = db.execute(f'SELECT * FROM {table} WHERE {field}=?', (value,)).fetchone()
+                return {k: v for k, v in dict(r or {}).items() if k in TABLES[table] and v is not None}
+
+            n = row('Node', 'NodeUuid', bytes.fromhex(uid))
+            if (n.get('NodeInputOp'), n.get('NodeOutputOp')) not in sut.DRAWING_OPS:
+                raise ValueError('请选择钢笔或画笔类子工具')
+            v = row('Variant', 'VariantID', n.get('NodeVariantID'))
+            init = row('Variant', 'VariantID', n.get('NodeInitVariantID'))
+            if not v.get('BrushSize'):
+                raise ValueError('缺少来源笔刷参数')
+            source = sut.Source(n, v, init, local=True)
+        self._local[uid] = source
+        if len(self._local) > 24:
+            self._local.popitem(last=False)
+        return source
+
+    def _catalog(self):
+        return self.lib.dir_cache[1] if self.lib.dir_cache else {}
+
+    def _material(self, source, ref, export):
+        item = source.materials.get(ref[0])
+        if item:
+            return item[0] if export else item[1]
+        if not source.local:
+            raise ValueError('该 .sut 未附带完整的原生素材')
+        if export:
+            return sut.material_row(ref, self.material_root, self._catalog())
+        path = stroke.resolve(ref, self.material_root, self._catalog())
+        return stroke.png(stroke.Image.fromarray(stroke.readref(path)))
+
+    def _picture(self, source, ref):
+        embedded = source.materials.get(ref[0])
+        digest = safeio.sha(embedded[1]) if embedded else self.lib.preview_key
+        key = safeio.sha((digest + ':' + ref[0]).encode())[:32]
+        if key not in self._images:
+            image = self._material(source, ref, False)
+            self._images[key] = image
+            self._image_bytes += len(image)
+            while len(self._images) > 512 or self._image_bytes > 80 * sut.MIB:
+                self._image_bytes -= len(self._images.popitem(last=False)[1])
+        self._images.move_to_end(key)
+        return 'workshop-image/' + key
+
+    def image(self, key):
+        return self._images[key]
+
+    def _recipe(self, recipe):
+        if (not isinstance(recipe, dict) or not set(recipe) <= FIELDS or len(safeio.encode(recipe)) > 128 * 1024
+                or not isinstance(recipe.get('locks', []), list)
+                or any(not isinstance(g, str) or g not in model.NAMES for g in recipe.get('locks', []))):
+            raise ValueError('笔刷配方无效')
+        a = self.source(recipe.get('base'))
+        b = self.source(recipe['partner']) if recipe.get('partner') else None
+        v = model.compose(a, b, recipe)
+        imported = recipe.get('registered')
+        if imported:
+            if (not isinstance(imported, str) or not FILE_ID.fullmatch(imported)
+                    or recipe.get('tip') != 'source' or recipe.get('combine') == 'tips'):
+                raise ValueError('接回笔尖须使用已注册的 .sut 文件')
+            donor = self.source(imported)
+            blob = donor.current.get('BrushPatternImageArray')
+            if not donor.current.get('BrushUsePatternImage') or not sut.refs(blob):
+                raise ValueError('这个 .sut 没有已注册的图像笔尖')
+            v.update(BrushUsePatternImage=1, BrushPatternImageArray=blob,
+                     BrushPatternNameVersion=donor.current.get('BrushPatternNameVersion', 1))
+        return a, b, v
+
+    @staticmethod
+    def _owners(a, b, registered=None):
+        owners = {}
+        for source in (a, b, registered):
+            if not source:
+                continue
+            for var in (source.current, source.initial):
+                for ref in sut.referenced(var):
+                    key = ref[0]
+                    if key in owners and owners[key] is not source:
+                        # Same registered asset may be present in both sources.
+                        old = owners[key].materials.get(key)
+                        new = source.materials.get(key)
+                        if old and new and old[0]['FileData'] != new[0]['FileData'] and old[1] != new[1]:
+                            raise ValueError('两支笔刷的素材标识冲突')
+                        if old:
+                            continue
+                    owners[key] = source
+        return owners
+
+    def preview(self, recipe):
+        a, b, v = self._recipe(recipe)
+        registered = self.source(recipe['registered']) if recipe.get('registered') else None
+        owners = self._owners(a, b, registered)
+        assets, names, missed = [], [], 0
+        for slot, col in enumerate(stroke.cols):
+            urls, labels = [], []
+            if slot == 0 and recipe.get('tip') == 'custom':
+                urls.append('custom')
+                labels.append('自绘笔尖')
+            elif stroke.active(v, slot):
+                for ref in sut.refs(v.get(col)):
+                    try:
+                        if len(urls) >= 64:
+                            missed += 1
+                            continue
+                        urls.append(self._picture(owners[ref[0]], ref))
+                        labels.append(ref[2])
+                    except (ValueError, KeyError, OSError, SyntaxError):
+                        missed += 1
+            assets.append(urls)
+            names.append(labels)
+        item = dict(v=v, active=assets, NodeInputOp=a.node['NodeInputOp'])
+        settings = stroke.paint_settings({'workshop': item}, 'workshop')
+        return dict(brush=settings, assets=assets, labels=names, missing=missed,
+                    baseName=a.name, partnerName=b.name if b else '',
+                    hasInitial=bool(a.initial.get('BrushSize')), **model.panel(v))
+
+    def _package(self, name, a, b, v, initial, registered=None):
+        owners = self._owners(a, b, registered)
+        materials = {}
+        total = 0
+        for variant in (v, initial):
+            for ref in sut.referenced(variant):
+                if ref[0] in materials:
+                    continue
+                if ref[0] not in owners:
+                    raise ValueError('找不到笔尖来源')
+                row = self._material(owners[ref[0]], ref, True)
+                total += len(row['FileData'])
+                if total > sut.MAX_FILE - sut.MIB or len(materials) >= sut.MAX_ASSETS:
+                    raise ValueError('笔尖或纹理总量超限，请减少素材数量')
+                materials[ref[0]] = row
+        return sut.write(name, a.node, v, initial, list(materials.values()), max(a.version, b.version if b else 0))
+
+    def export(self, recipe, kind, png=None):
+        name = sut.clean_name(recipe.get('name') if isinstance(recipe, dict) else None)
+        a, b, v = self._recipe(recipe)
+        custom = recipe.get('tip') == 'custom'
+        if kind == 'sut':
+            if custom:
+                raise ValueError('先将自绘笔尖作为 ABR 载入 CSP，再导出 .sut 并接回笔尖')
+            registered = self.source(recipe['registered']) if recipe.get('registered') else None
+            data = self._package(name, a, b, v, v, registered)
+        elif kind in ('abr', 'png') and custom:
+            mask = _source_png(png)
+            if kind == 'abr':
+                data = abr.write(name, mask, v)
+            else:
+                image = stroke.Image.new('RGBA', mask.size, (0, 0, 0, 0))
+                image.putalpha(mask)
+                data = stroke.png(image)
+        else:
+            raise ValueError('该笔尖不支持所选格式')
+        folder = self._dir('exports', True) / safeio.stamp_name()
+        folder.mkdir()
+        path = folder / (_reference_name(name) + '.' + kind)
+        safeio.atomic(path, data)
+        self.last_export = path
+        return dict(file=path.name, folder=str(folder), size=len(data), sha256=safeio.sha(data))
+
+    def reveal(self):
+        path = self.last_export
+        if not path or not path.is_relative_to(self._dir('exports')):
+            raise ValueError('请先导出笔刷')
+        _require_dir(path.parent)
+        safeio.guard(path)
+        explorer = Path(os.environ['WINDIR']) / 'explorer.exe'
+        subprocess.Popen([str(explorer), '/select,', str(path)], close_fds=True)
+        return dict(file=path.name)
+
+    def save(self, recipe, png):
+        a, b, _ = self._recipe(recipe)
+        snapshot = dict(recipe, name=sut.clean_name(recipe.get('name')))
+        if recipe.get('tip') == 'custom':
+            _source_png(png)
+        else:
+            png = None
+        # A saved recipe must reopen even if a live brush is moved or removed.
+        for field, source in (('base', a), ('partner', b)):
+            if source and source.local:
+                data = self._package(source.name, source, None, source.current, source.initial)
+                snapshot[field] = self._store_source(data, sut.read(data))
+        key = safeio.stamp_name() + '-' + secrets.token_hex(4)
+        record = dict(schema=1, recipe=snapshot, png=png)
+        safeio.atomic(self._dir('projects', True) / (key + '.json'), safeio.encode(record))
+        return dict(id=key, name=snapshot['name'], projects=self.projects())
+
+    def projects(self):
+        folder = self._dir('projects')
+        result = []
+        if folder.is_dir():
+            for path in sorted(folder.glob('*.json'), reverse=True):
+                if not PROJECT_ID.fullmatch(path.stem):
+                    continue
+                try:
+                    item = json.loads(self._read(path, 4 * sut.MIB))
+                    name = sut.clean_name(item['recipe']['name'])
+                    when = datetime.strptime(path.stem[:15], '%Y%m%d-%H%M%S')
+                    result.append(dict(id=path.stem, name=name, date=when.strftime('%m-%d %H:%M:%S')))
+                except (ValueError, OSError, KeyError, TypeError):
+                    continue
+                if len(result) == 200:
+                    break
+        return result
+
+    def open(self, key):
+        if not isinstance(key, str) or not PROJECT_ID.fullmatch(key):
+            raise ValueError('笔刷配方编号无效')
+        record = json.loads(self._read(self._dir('projects') / (key + '.json'), 4 * sut.MIB))
+        if not isinstance(record, dict) or record.get('schema') != 1:
+            raise ValueError('无法识别这个配方版本')
+        recipe = record.get('recipe')
+        a, b, _ = self._recipe(recipe)
+        sut.clean_name(recipe.get('name'))
+        if recipe.get('tip') == 'custom':
+            _source_png(record.get('png'))
+        return dict(recipe=recipe, png=record.get('png'), baseName=a.name, partnerName=b.name if b else '')
+
+    def command(self, body):
+        cmd = body['cmd']
+        recipe = body.get('recipe')
+        if cmd == 'workshop_list':
+            return dict(projects=self.projects())
+        if cmd == 'workshop_preview':
+            return self.preview(recipe)
+        if cmd == 'workshop_save':
+            return self.save(recipe, body.get('png'))
+        if cmd == 'workshop_open':
+            return self.open(body.get('id'))
+        if cmd == 'workshop_export':
+            return self.export(recipe, body.get('format'), body.get('png'))
+        if cmd == 'workshop_reveal':
+            return self.reveal()
+        raise ValueError('未知的工坊操作')
