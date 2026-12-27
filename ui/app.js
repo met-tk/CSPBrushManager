@@ -4892,11 +4892,18 @@ function createPaintPad(){
    // Grayscale materials accept the drawing color. Keep genuine RGB tips intact.
    if(slot%2===0&&colored>weight*.0025){c.colored=true;return c}
    const opaque=alpha>244&&high-low>60&&sum*4/d.length>127
+   // Contrast uses reciprocal scaling above zero and a linear range below.
+   // CSP adjusts lightness before reversing the material density.
+   const contrast=(channel?.textureContrast||0)/100,brightness=(channel?.textureBrightness||0)/200
+   const slope=contrast<0?1+contrast:1/Math.max(1/255,1-contrast)
    for(let i=0;i<d.length;i+=4){
      const tone=(d[i]+d[i+1]+d[i+2])/765
      if(slot%2===1){
-       const value=clamp((tone-.5)*Math.pow(2,(channel?.textureContrast||0)/75)+.5+(channel?.textureBrightness||0)*.005)
-       d[i+3]*=reverse?1-value:value
+       // Most CSP paper thumbnails encode a black pattern in the alpha
+       // channel. White and transparent areas both have zero pigment.
+       const pigment=(1-tone)*d[i+3]/255
+       const adjusted=clamp((pigment-.5)*slope+.5-brightness)
+       d[i+3]=255*(reverse?1-adjusted:adjusted)
      }
      else if(opaque)d[i+3]*=1-tone
      d[i]=d[i+1]=d[i+2]=255
@@ -5646,11 +5653,50 @@ function createPaintPad(){
  }
  // The workshop strip and the live pad use the same coverage, distance
  // resampling and pressure functions. Each channel keeps its own dab cursor.
- function texturePattern(ctx,b,a){
-   if(!a.texture)return null
-   const p=ctx.createPattern(a.texture,'repeat')
-   p.setTransform(new DOMMatrix().rotate(b.textureRotation||0).scale(clamp(b.textureScale,.05,8)*scale))
-   return p
+ // Texture and tip are two independent density fields. These formulae
+ // follow same-position, same-pixel samples from the CSP 5.1 texture modes.
+ function textureCoverage(mode,a,grain,strength){
+   if(!a)return 0
+   const t=1-strength*(1-grain)
+   switch(mode){
+     case 0:return clamp(a*(.5+t))
+     case 1:return a*t
+     case 2:return Math.max(0,a+t-1)
+     case 3:return Math.min(a,t)
+     case 4:return clamp(a*(1+strength)+t-1)
+     case 5:return dualCoverage(7,a,t)
+     case 6:return dualCoverage(8,a,t)
+     case 7:return dualCoverage(9,a,t)
+     case 8:return dualCoverage(11,a,t)
+     case 9:return clamp(10*a*strength-grain)
+     default:return a*t
+   }
+ }
+ function textureField(b,a){
+   const angle=-(b.textureRotation||0)*Math.PI/180
+   const scaleBy=1/(clamp(b.textureScale||1,.01,100)*scale)
+   return {texAlpha:a.texAlpha,texCos:Math.cos(angle),texSin:Math.sin(angle),texInv:scaleBy}
+ }
+ function grainAt(r,x,y){
+   const t=r.texAlpha
+   const u=Math.floor((x*r.texCos-y*r.texSin)*r.texInv)%t.w
+   const v=Math.floor((x*r.texSin+y*r.texCos)*r.texInv)%t.h
+   const grain=t.data[(v<0?v+t.h:v)*t.w+(u<0?u+t.w:u)]/255
+   return r.b.textureEmphasis?clamp((grain-.52)*9+.5):grain
+ }
+ function texturedDab(mode,tip,flow,grain,strength){
+   // With "Apply by each plot", Height works on the image mask before
+   // the brush density is applied. Subtract and Outline include the flow.
+   return mode===9?textureCoverage(mode,tip,grain,strength)*flow:
+     textureCoverage(mode,tip*flow,grain,strength)
+ }
+ function grainPatch(r,g,x,y,w,h,strength,flow=1){
+   const im=g.getImageData(0,0,w,h),d=im.data
+   for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+     const k=(j*w+i)*4+3
+     if(d[k])d[k]=255*texturedDab(r.b.textureMode,d[k]/255,flow,grainAt(r,i+x,j+y),strength)
+   }
+   g.putImageData(im,0,0)
  }
  function varyInk(color,values,random){
    if(!values?.some(Boolean))return color
@@ -5663,8 +5709,8 @@ function createPaintPad(){
  function prepareInk(b,a,color,output,size,random=Math.random,allowColor=true){
    color=varyInk(color,b.jitter?.stroke,random)
    const tips=a.tips.length?a.tips.map(t=>allowColor&&t.colored?t:tint(t,color)):[tint(solidTip(b,color),color)]
-   const pattern=texturePattern(output,b,a)
-   return {b,tips,colored:tips.some(t=>t.colored),color,index:0,pattern,size,output,random,p:1}
+   const pattern=!!a.texAlpha
+   return {b,tips,...textureField(b,a),colored:tips.some(t=>t.colored),color,index:0,pattern,size,output,random,p:1}
  }
  function addSecondary(r,a,preview=false){
    if(!r.b.dual||!r.b.secondary||!a.secondary||r.drag||r.clone||r.warp)return
@@ -5674,7 +5720,7 @@ function createPaintPad(){
    const size=clamp(b.size*factor,.1,studio?10000:1000)
    r.second=prepareInk(b,a.secondary,r.color||fgColor,surface.getContext('2d'),size,r.random,r.b.dualColor)
    r.second.mirrors=r.mirrors
-   if(r.mixImage)r.coverage=new Uint8ClampedArray(r.mixImage.width*r.mixImage.height)
+   if(r.mixImage)r.coverage??=new Uint8ClampedArray(r.mixImage.width*r.mixImage.height)
  }
  // Coverage, not RGB. Verified with pairs of crossed elliptical stamps
  // at 100/100, 60/35 and intermediate flow settings in CSP 5.1.
@@ -5697,16 +5743,12 @@ function createPaintPad(){
  }
  function materialSurface(r,x,y,w,h,target){
    const surface=r.output?.canvas||marks
-   if(!r.pattern&&!r.clone&&!r.second)return {surface,sx:x,sy:y}
+   if((!r.pattern||r.b.texturePerDab)&&!r.clone&&!r.second)return {surface,sx:x,sy:y}
    if(target.width<w)target.width=w
    if(target.height<h)target.height=h
    const g=target.getContext('2d',{willReadFrequently:true})
    g.save();g.clearRect(0,0,w,h);g.drawImage(surface,x,y,w,h,0,0,w,h)
-   if(r.pattern){
-     g.globalCompositeOperation='destination-out';g.fillStyle=r.pattern
-     g.globalAlpha=clamp(r.b.textureDensity*(r.textureResponse??1))
-     g.translate(-x,-y);g.fillRect(x,y,w,h);g.translate(x,y)
-   }
+   if(r.pattern&&!r.b.texturePerDab)grainPatch(r,g,x,y,w,h,clamp(r.b.textureDensity*(r.textureResponse??1)))
    if(r.second){
      const other=materialSurface(r.second,x,y,w,h,r.second.mask??=make())
      const mode=r.b.dualMode
@@ -5740,6 +5782,7 @@ function createPaintPad(){
    for(let j=0;j<h;j++)for(let i=0;i<w;i++){
      const dst=(j*w+i)*4,src=((y+j)*r.mixImage.width+x+i)*4
      const cover=r.coverage[src>>2]/255,goal=dualCoverage(r.b.dualMode,cover,m[dst+3]/255)
+     if(r.finalizing&&r.b.waterEdge)r.coverage[src>>2]=255*goal
      const amount=cover>0?Math.min(1,goal/cover):0
      const a=out.data[dst+3]*(1-amount),b=pixels[src+3]*amount
      if(a+b>0)for(let c=0;c<3;c++)out.data[dst+c]=(a*out.data[dst+c]+b*pixels[src+c])/(a+b)
@@ -5762,11 +5805,58 @@ function createPaintPad(){
    const mix={amount:native?b.mixAmount:.62,density:native?b.mixDensity:.8,
      stretch:native?b.mixStretch:.62,blur:native?b.mixBlur:0,
      perceptual:native?b.mixPerceptual:true,linearity:native?b.mixLinearity:1}
-   const rad=(b.textureRotation||0)*Math.PI/180,f=clamp(b.textureScale||1,.05,8)*scale
+
    return {b,random,mix,mixImage:image,fgRgb:hexToRgb(color),carry:{init:false,r:0,g:0,b:0,a:0},
+     coverage:b.waterEdge?new Uint8ClampedArray(image.width*image.height):null,
      rawTips:a.tips.length?a.tips:null,whiteTip:tint(solidTip(b,'#ffffff'),'#ffffff'),
-     texAlpha:a.texAlpha,texCos:Math.cos(-rad),texSin:Math.sin(-rad),texInv:1/Math.max(.05,f),
+     ...textureField(b,a),
      index:0,size,color,p:1}
+ }
+ // Watercolor edge is measured from the stroke, never from the outline of
+ // older paint on the sheet. Use a two-pass chamfer distance in device pixels.
+ function watercolorEdge(r,ctx,x,y,w,h,source){
+   const edge=r.b.waterEdge
+   if(!edge||r.erase||r.clone||r.drag||r.warp||!edge.radius||!edge.opacity&&!edge.darkness)return
+   const radius=Math.min(edge.radius*scale,Math.max(w,h))
+   const image=source?source.surface.getContext('2d').getImageData(source.sx,source.sy,w,h):
+     ctx.getImageData(x,y,w,h)
+   const d=image.data,dist=new Float32Array(w*h),diag=Math.SQRT2
+   if(!source&&!r.coverage)return
+   const visible=clamp(r.b.opacity*(r.mix?.density??1))
+   if(!visible)return
+   for(let j=0,k=0;j<h;j++)for(let i=0;i<w;i++,k++){
+     if(!source)d[k*4+3]=r.coverage[(y+j)*r.mixImage.width+x+i]
+     if(d[k*4+3]<2)continue
+     dist[k]=Math.min(i?dist[k-1]+1:1,j?dist[k-w]+1:1,
+       i&&j?dist[k-w-1]+diag:diag,i<w-1&&j?dist[k-w+1]+diag:diag)
+   }
+   for(let j=h-1,k=w*h-1;j>=0;j--)for(let i=w-1;i>=0;i--,k--){
+     const off=k*4,a=d[off+3]/255
+     if(!dist[k]){d[off+3]=0;continue}
+     const depth=dist[k]=Math.min(dist[k],i<w-1?dist[k+1]+1:1,j<h-1?dist[k+w]+1:1,
+       i&&j<h-1?dist[k+w-1]+diag:diag,i<w-1&&j<h-1?dist[k+w+1]+diag:diag)
+     const overlap=clamp(radius+1-depth,0,radius)
+     if(!overlap){d[off+3]=0;continue}
+     const tone=clamp(edge.darkness*overlap)
+     const target=clamp(a*(1+edge.opacity*overlap))*visible
+     const extra=(target-a*visible)/Math.max(1/255,1-a*visible)
+     for(let c=off;c<off+3;c++)d[c]*=1-tone
+     d[off+3]=255*Math.max(extra,tone*a*visible)
+   }
+   const layer=r.edgeLayer??=make(w,h)
+   if(layer.width<w)layer.width=w
+   if(layer.height<h)layer.height=h
+   layer.getContext('2d').putImageData(image,0,0)
+   ctx.save();ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over'
+   ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip()
+   if(edge.after&&edge.blur)ctx.filter='blur('+clamp(edge.blur*scale/3,.1,32)+'px)'
+   ctx.drawImage(layer,0,0,w,h,x,y,w,h);ctx.restore()
+ }
+ function endEffects(r){
+   if(!r.b?.waterEdge||!r.bounds||r.erase||r.warp||r.drag||r.clone)return
+   const [x,y,x1,y1]=r.bounds,pad=Math.ceil(scale*Math.min(96,r.b.waterEdge.blur||0))
+   r.bounds=[Math.max(0,x-pad),Math.max(0,y-pad),Math.min(canvas.width,x1+pad),Math.min(canvas.height,y1+pad)]
+   r.dirty=r.bounds.slice();r.finalizing=true
  }
  function present(){
    if(frame)cancelAnimationFrame(frame)
@@ -5780,6 +5870,7 @@ function createPaintPad(){
    r.dirty=null
    if(r.mixImage){
      mergeMixed(r,onScreen,x,y,w,h,sheet)
+     if(r.finalizing)watercolorEdge(r,onScreen,x,y,w,h)
      clippedRegion(x,y,w,h)
      return
    }
@@ -5794,6 +5885,7 @@ function createPaintPad(){
    onScreen.globalCompositeOperation=r.erase?'destination-out':'source-over'
    onScreen.globalAlpha=clamp(r.b.opacity)
    onScreen.drawImage(surface,sx,sy,w,h,x,y,w,h);onScreen.restore()
+   if(r.finalizing)watercolorEdge(r,onScreen,x,y,w,h,{surface,sx,sy})
    clippedRegion(x,y,w,h)
  }
  function tipAt(r){
@@ -5849,7 +5941,7 @@ function createPaintPad(){
    const span=b.spray?spraySpan(r,fx):width
    const spacing=Math.max(b.spray?1:.6,span*Math.max(b.spacing,.06)*fx('spacing'))
    const density=clamp(b.flow*fx('flow')*fx('opacity'))
-   const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),0,12):1
+   const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),1,12):1
    if(span<.2||density<=0)return spacing
    const mixAmount=clamp(r.mix.amount*fx('mixAmount'),0,1)
    const mixDensity=clamp(r.mix.density*fx('mixDensity'),0,1)
@@ -5867,7 +5959,7 @@ function createPaintPad(){
    if(!pureSmudge&&!r.mixError&&alpha*opacity*mixDensity<.04&&mixDensity>0)
      r.mixError=new Int8Array(buf.length)
    const error=r.mixError
-   const tex=r.texAlpha,texCos=r.texCos,texSin=r.texSin,texInv=r.texInv
+   const tex=r.texAlpha
    const texStrength=tex?clamp(b.textureDensity*fx('texture'),0,1):0
 
    for(let i=0;i<amount;i++){
@@ -5989,17 +6081,13 @@ function createPaintPad(){
            tipA=maskData[mRow+px*4+3]/255
            if(tipA<=.004)continue
          }
-         if(tex&&texStrength>0){
-           const sx=x0+px
-           const tx=(((sx*texCos-sy*texSin)*texInv)%tex.w+tex.w)%tex.w
-           const ty=(((sx*texSin+sy*texCos)*texInv)%tex.h+tex.h)%tex.h
-           const ta=tex.data[(ty|0)*tex.w+(tx|0)]/255
-           tipA*=1-ta*texStrength
-           if(tipA<=.004)continue
-         }
-         const m=clamp(tipA*alpha*opacity,0,1)
+         const deposited=!tex?tipA*alpha:b.texturePerDab?
+           texturedDab(b.textureMode,tipA,alpha,grainAt(r,x0+px,sy),texStrength):
+           textureCoverage(b.textureMode,tipA*alpha,grainAt(r,x0+px,sy),texStrength)
+         if(deposited<=0)continue
+         const m=clamp(deposited*opacity,0,1)
          const di=rowOff+px*4,dstA=buf[di+3]/255
-         if(r.coverage){const i=di>>2;r.coverage[i]+=(255-r.coverage[i])*clamp(tipA*alpha)}
+         if(r.coverage){const i=di>>2;r.coverage[i]+=(255-r.coverage[i])*clamp(deposited)}
          if(blurOnly){
            if(!hasGround&&dstA<=.002)continue
            const wBlur=clamp(m*.38,0,.6)
@@ -6074,7 +6162,7 @@ function createPaintPad(){
    const span=b.spray?spraySpan(r,fx):width
    const spacing=Math.max(b.spray?1:.4,span*b.spacing*fx('spacing'))
    const density=clamp(b.flow*fx('flow')*fx('opacity'))
-   const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),0,24):1
+   const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),1,24):1
    if(span<.01||density<=0)return spacing
    const alpha=b.adjustFlow===false?density:1-Math.pow(1-density,clamp(2*spacing/Math.max(.01,span),.07,1))
    for(let i=0;i<amount;i++){
@@ -6092,13 +6180,34 @@ function createPaintPad(){
      const x0=Math.max(0,Math.floor(dx-radius)),y0=Math.max(0,Math.floor(dy-radius))
      const x1=Math.min(output.canvas.width,Math.ceil(dx+radius)),y1=Math.min(output.canvas.height,Math.ceil(dy+radius))
      if(x1<=x0||y1<=y0)continue
-     output.save();output.translate(dx,dy)
-     tipTransform(output,r,angle)
-     if(r.flip)output.scale(1,-1)
-     output.globalAlpha=alpha
+     const patch=!!(r.pattern&&b.texturePerDab||b.darken)
+     const bw=x1-x0,bh=y1-y0
+     let g=output
+     if(patch){
+       if(stamp.width<bw)stamp.width=bw
+       if(stamp.height<bh)stamp.height=bh
+       g=stampCtx;g.clearRect(0,0,bw,bh)
+     }
+     g.save();g.translate(dx-(patch?x0:0),dy-(patch?y0:0))
+     tipTransform(g,r,angle)
+     if(r.flip)g.scale(1,-1)
+     const paperFirst=r.pattern&&b.texturePerDab&&b.textureMode===9
+     g.globalAlpha=paperFirst?1:alpha
      const mark=b.jitter?.tip&&!tip.colored&&!r.erase?tint(tip,tipVariation(r,fx),
        r.tintBuffer??=make(tip.width,tip.height)):tip
-     output.drawImage(mark,-w/2,-h/2,w,h);output.restore()
+     g.drawImage(mark,-w/2,-h/2,w,h);g.restore()
+     if(patch){
+       if(r.pattern&&b.texturePerDab)grainPatch(r,g,x0,y0,bw,bh,clamp(b.textureDensity*r.textureResponse),paperFirst?alpha:1)
+       if(b.darken){
+         const incoming=g.getImageData(0,0,bw,bh).data
+         const under=output.getImageData(x0,y0,bw,bh),dst=under.data
+         for(let j=3;j<dst.length;j+=4)if(incoming[j]){
+           for(let k=j-3;k<j;k++)dst[k]=dst[j]?Math.min(dst[k],incoming[k]):incoming[k]
+           dst[j]=Math.max(dst[j],incoming[j])
+         }
+         output.putImageData(under,x0,y0)
+       }else output.drawImage(stamp,0,0,bw,bh,x0,y0,bw,bh)
+     }
      r.dirty=bounds(r.dirty,x0,y0,x1,y1)
      r.bounds=bounds(r.bounds,x0,y0,x1,y1)
    }
@@ -7016,6 +7125,7 @@ function createPaintPad(){
      }
    }
    if(r.trail)replayStroke(r,sheet)
+   endEffects(r)
    present();record=null
    if(canvas.hasPointerCapture(r.id))canvas.releasePointerCapture(r.id)
    if(r.drag&&!r.confirmed&&r.bounds&&(r.b.toolType==='curve'||r.b.geometry?.rotateAfter||r.gradient?.shape===2)){
@@ -7512,10 +7622,15 @@ function createPaintPad(){
      r.tilt=.15+.45*t;r.speed=50+450*t
      plot(r,x/scale,y/scale,calibrated?response(profile.points,p):p)
    }
-   if(r.mixImage)mergeMixed(r,g,0,0,w,h,r.background)
+   r.finalizing=true
+   if(r.mixImage){
+     mergeMixed(r,g,0,0,w,h,r.background)
+     watercolorEdge(r,g,0,0,w,h)
+   }
    else{
      const result=materialSurface(r,0,0,w,h,make(w,h))
      g.globalAlpha=clamp(b.opacity);g.drawImage(result.surface,0,0,w,h,0,0,w,h)
+     watercolorEdge(r,g,0,0,w,h,result)
    }
  }
  function workshopCapture(){

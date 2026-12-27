@@ -1244,6 +1244,36 @@ def imprint(par,rng):
         else:patch+=(1-patch)*q
     return out
 
+def texture_tone(grain, brightness=0, contrast=0, reverse=False, emphasize=False):
+    """Transform the paper before compositing, in CSP's operation order."""
+    c = contrast / 100
+    slope = 1 + c if c < 0 else 1 / max(1/255, 1 - c)
+    value = np.clip((grain - .5) * slope + .5 - brightness / 200, 0, 1)
+    if reverse:
+        value = 1 - value
+    # Approximate the narrow transition in the native density threshold.
+    return np.clip((value - .52) * 9 + .5, 0, 1) if emphasize else value
+
+
+def texture_coverage(mode, a, grain, strength):
+    """The texture field represents pigment coverage, including transparency."""
+    t = 1 - strength * (1 - grain)
+    if mode == 0:
+        out = a * (.5 + t)
+    elif mode == 2:
+        out = a + t - 1
+    elif mode == 3:
+        out = np.minimum(a, t)
+    elif mode == 4:
+        out = a * (1 + strength) + t - 1
+    elif mode in (5, 6, 7, 8):
+        out = dual_coverage({5: 7, 6: 8, 7: 9, 8: 11}[mode], a, t)
+    elif mode == 9:
+        out = 10 * a * strength - grain
+    else:
+        out = a * t
+    return np.where(a > 0, np.clip(out, 0, 1), 0)
+
 def applytex(a,par,rng):
     v,p,g,rs,tex,width,flow,thick,cap,original=par
     if not tex:return a
@@ -1258,15 +1288,10 @@ def applytex(a,par,rng):
     sx=(gx*ra-gy*rb)/max(3,t.shape[1]*scale)
     sy=(gy*ra+gx*rb)/max(3,t.shape[0]*scale)
     v0=lookup(t,sx%1,sy%1)
-    if tx('ReverseDensity',0):v0=1-v0
-    v0=np.clip((v0-.5)*np.exp2(tx('Contrast',0)/75)+.5-tx('Brightness',0)*.005,0,1)
-    rho=np.interp(ax,X,eff(tx('DensityEffector',0),T,rng))*tx('Density',100)*.0085
-    mode=tx('CompositeMode',0)
-    if mode==2:b=np.maximum(a+v0-1,0)
-    elif mode==4:b=np.minimum(a,v0)
-    elif mode==3:b=a*(.25+.75*v0)
-    else:b=a*v0
-    return np.maximum(0,a+(b-a)*rho)
+    v0 = texture_tone(v0, tx('Brightness', 0), tx('Contrast', 0),
+                      tx('ReverseDensity', 0), tx('StressDensity', 0))
+    rho = np.interp(ax, X, eff(tx('DensityEffector', 0), T, rng)) * tx('Density', 100) * .01
+    return texture_coverage(tx('CompositeMode', 0), a, v0, np.clip(rho, 0, 1))
 def channel(x,dual,rng):
     par=baseparams(x,dual,rng)
     v,p,g,rs,tex,width,flow,thick,cap,original=par

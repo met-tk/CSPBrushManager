@@ -126,10 +126,11 @@ def check_crossed_tips(page):
             const recipe={base:'round',name:'交叉印记',values:{
                 BrushSize:120,BrushThickness:45,BrushVerticalThicknes:1,BrushFlow:60,
                 BrushAdjustFlowByInterval:0,UseDualBrush:1,DualSize:120,DualFlow:35,
+                DualVerticalThicknes:0,DualAdjustFlowByInterval:0,
                 DualThickness:45,DualHardness:100,DualBrushCompositeMode:mode},
                 curves:{BrushSizeEffector:{enabled:false},DualSizeEffector:{enabled:false}}}
             const data=await api('workshop_preview',{recipe})
-            Object.assign(data.brush.secondary,{vertical:false,adjustFlow:false})
+            if(data.brush.secondary.vertical||data.brush.secondary.adjustFlow)throw Error('Secondary flags')
             await paintPad.workshopBrush(data,recipe.name)
         }""",mode)
         box = canvas.bounding_box()
@@ -174,6 +175,52 @@ def check_taper_stamps(page):
     assert all(abs(a-b)<.022 for a,b in zip(expected,measured)), measured
     page.locator('[data-act=paintUndo]').click()
     assert pixels(page, '#paintCanvas') == baseline
+
+
+def check_paper_and_watercolor(page):
+    canvas = page.locator('#paintCanvas')
+    baseline = pixels(page, '#paintCanvas')
+    # Reference values measured at the same coordinate of a 37.5% paper.
+    expected = [.600, .299, .099, .501, .581, .601, 1., .201, .702, 1.]
+    for mode in [*range(10), 11, 19, -1, -2]:
+        page.evaluate("""async mode=>{
+            const texture=mode>=0
+            const recipe={base:'round',name:'纸张与水彩',values:{
+                BrushSize:130,BrushFlow:mode===19?10:60,BrushHardness:100,BrushAdjustFlowByInterval:0,
+                TextureDensity:mode===19?28:80,TextureCompositeMode:texture?mode%10:0,TextureForPlot:+(mode>=10),
+                BrushUseWaterEdge:+!texture,BrushWaterEdgeRadius:10,BrushWaterEdgeAlphaPower:95,
+                BrushWaterEdgeValuePower:0,BrushWaterEdgeBlur:0,BrushWaterEdgeAfterDrag:1,
+                BrushUseWaterColor2:+(mode===-2),BrushMixAlpha:100,BrushMixColor:100},
+                curves:{BrushSizeEffector:{enabled:false}}}
+            const data=await api('workshop_preview',{recipe})
+            if(texture){
+                const paper=document.createElement('canvas')
+                paper.width=paper.height=8
+                const g=paper.getContext('2d')
+                g.fillStyle='rgba(0,0,0,.375)';g.fillRect(0,0,8,8)
+                data.assets[1]=[paper.toDataURL()]
+                data.brush.texture=true
+                data.brush.texturePerDab=mode>=10
+            }
+            await paintPad.workshopBrush(data,recipe.name)
+        }""",mode)
+        box = canvas.bounding_box()
+        x, y = round(box['width'] * .48), round(box['height'] * .48)
+        page.mouse.click(box['x'] + x, box['y'] + y)
+        samples = canvas.evaluate("""(c,[x,y])=>{
+            const {width,height}=c.getBoundingClientRect(),g=c.getContext('2d')
+            return [0,48,60,74].map(dx=>g.getImageData((x+dx)*c.width/width,y*c.height/height,1,1).data[3]/255)
+        }""",[x,y])
+        if mode >= 0:
+            target = .098 if mode==19 else expected[mode%10]
+            assert abs(samples[0]-target) < .018, (mode,samples,target)
+        elif mode == -1:
+            assert abs(samples[0]-.6)<.02 and abs(samples[1]-.6)<.02 and samples[2]>.96, samples
+        else:
+            assert 0 < samples[0] < samples[2], samples
+        assert samples[3] == 0, samples
+        page.locator('[data-act=paintUndo]').click()
+        assert pixels(page, '#paintCanvas') == baseline
 
 
 def run(page, folder, url, local):
@@ -221,6 +268,7 @@ def run(page, folder, url, local):
         if not local:
             check_crossed_tips(page)
             check_taper_stamps(page)
+            check_paper_and_watercolor(page)
             expect(page.locator('#ws-BrushSize')).to_have_value('19')
             click('initial')
             expect(page.locator('#ws-BrushSize')).to_have_value('52')

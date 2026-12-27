@@ -22,8 +22,12 @@ import stroke
 from brushworkshop import Workshop, abr, model, sut
 
 
-def png_data():
+def png_data(code="a"):
     tip = Image.new('RGBA', (23, 19))
+    if code == 'b':
+        tip.paste((0, 0, 0, 255), (2, 2, 21, 6))
+        tip.paste((0, 0, 0, 130), (10, 8, 14, 18))
+        return stroke.png(tip)
     tip.paste((0, 0, 0, 255), (3, 2, 7, 15))
     tip.paste((0, 0, 0, 96), (7, 11, 21, 15))
     return stroke.png(tip)
@@ -34,7 +38,7 @@ def asset(code='a', extra=None):
     path = directory + ':data:material_0.layer'
     ref = (path, 2, '笔尖 ' + code, 1, directory, b'\0' * 4)
     stream = io.BytesIO()
-    contents = [('thumbnail/thumbnail.png', png_data()), ('data/material_0.layer', b'test-only')]
+    contents = [('thumbnail/thumbnail.png', png_data(code)), ('data/material_0.layer', b'test-only')]
     if extra is not None:
         contents.append((extra, b'test-only'))
     with tarfile.open(fileobj=stream, mode='w:') as tar:
@@ -103,6 +107,27 @@ class Interchange(unittest.TestCase):
                     model.compose(model.blank(), None, dict(values={name: hi + 1}))
         for name in model.EFFECTS:
             self.assertEqual(TABLES['Variant'][name], 'BLOB')
+
+    def test_native_paper_controls_before_density_reversal(self):
+        # Black ink on paper at 30% intrinsic coverage.
+        for settings, coverage in [({}, .30), (dict(brightness=50), .05),
+                                   (dict(brightness=-66), .63), (dict(contrast=50), .10),
+                                   (dict(contrast=-50), .40), (dict(reverse=True), .70),
+                                   (dict(reverse=True, brightness=100), 1.),
+                                   (dict(reverse=True, brightness=100, contrast=8, emphasize=True), 1.)]:
+            self.assertAlmostEqual(stroke.texture_tone(.30, **settings), coverage, delta=2/255)
+        self.assertAlmostEqual(stroke.texture_coverage(9, .10, .20, .28), .08, delta=2/255)
+
+    def test_native_paper_samples_at_different_densities(self):
+        # Same texture coordinate in 10 tools, flow 60%, texture density 80%.
+        # The material is 37.5% pigment at this point, so t=.5 after scaling.
+        expected = [.600, .299, .099, .501, .581, .601, 1., .201, .702, 1.]
+        for mode, value in enumerate(expected):
+            with self.subTest(mode=mode):
+                self.assertAlmostEqual(stroke.texture_coverage(mode, .6, .375, .8), value, delta=2/255)
+                self.assertEqual(stroke.texture_coverage(mode, 0, .375, .8), 0)
+        self.assertAlmostEqual(stroke.texture_coverage(9, .1, .4, 1), .6, delta=2/255)
+        self.assertAlmostEqual(stroke.texture_coverage(4, .5, .2, .3), .41, delta=2/255)
 
     def test_dual_coverage_matches_native_crossed_ellipse_samples(self):
         # CSP 5.1, primary 60% density, secondary 35%, 100% opacity.
