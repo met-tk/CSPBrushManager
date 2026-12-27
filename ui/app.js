@@ -2889,6 +2889,7 @@ function createPaintPad(){
  let calibrated=true,forceSize=false,erase=false,transparentInk=false,eyedropMode=false
  let mixOverride=null,dark=false,visibleInk=false,device='',hoveringPad=false
  let fgColor='#252932',bgColor='#f5f3ed',hsv=rgbToHsv(37,41,50)
+ let editingSub=false
  let view={x:0,y:0,zoom:1,angle:0},spaceDown=false,altDown=false,ctrlDown=false,hudTimer=0
  let clonePoint=null,cloneOffset=null,clonePick=false,lastPen=null,curveDraft=null
  let navOverride='',liquifyMode=0,reverseGradient=false,gradShape=0,gradRepeat=0
@@ -3540,7 +3541,7 @@ function createPaintPad(){
    if(t==='vectorDraw'){
      r.style.paint=1
      r.style.size=drawingSize(r.b)
-     if(r.b.jitter||r.b.secondary?.jitter||assets.tips.some(t=>t.colored||t.duotone))
+     if(r.b.jitter?.tip||r.b.jitter?.stroke||assets.tips.some(t=>t.colored||t.duotone))
        r.style.ink=vectorInk(r.b,assets,bgColor,r.seed)
      else if(assets.tips.length)r.style.tips=assets.tips.map(t=>tint(t,r.style.line))
      if(r.b.snap!==false){r.trace=strokeGuide(r.start);r.mirrors=symmetryForStroke()}
@@ -4476,6 +4477,12 @@ function createPaintPad(){
  function renderSwatchIcon(){
    const btnEl=control('Swatch')
    if(!btnEl)return
+   for(const [name,hex] of [['MainInk',fgColor],['SubInk',bgColor]]){
+     const swatch=popControl(name)
+     if(!swatch)continue
+     swatch.querySelector('rect').setAttribute('fill',hex)
+     pressed(swatch,editingSub===(name==='SubInk'))
+   }
    const fg=transparentInk?'url(#padTransCheck)':fgColor
    btnEl.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+
     '<defs><pattern id="padTransCheck" width="4" height="4" patternUnits="userSpaceOnUse">'+
@@ -4490,9 +4497,24 @@ function createPaintPad(){
    if(!/^#[a-f0-9]{6}$/i.test(hex))return
    fgColor=hex.toLowerCase()
    $('paintColor').value=fgColor
-   if(!keepHsv)hsv=rgbToHsv(...hexToRgb(fgColor))
-   if(hexInput&&document.activeElement!==hexInput)hexInput.value=fgColor.toUpperCase()
+   syncPicker(keepHsv)
+   studio?.onColorChange?.()
+ }
+ function syncPicker(keepHsv=false){
+   const color=editingSub?bgColor:fgColor
+   if(!keepHsv)hsv=rgbToHsv(...hexToRgb(color))
+   if(document.activeElement!==hexInput)hexInput.value=color.toUpperCase()
    renderSwatchIcon();drawPicker()
+ }
+ function editSwatch(sub){
+   editingSub=sub
+   hexInput.setAttribute('aria-label',sub?'副色色值':'主色色值')
+   syncPicker()
+ }
+ function setPickerColor(hex,keepHsv=false){
+   if(!editingSub)return setFg(hex,keepHsv)
+   bgColor=hex.toLowerCase()
+   syncPicker(keepHsv)
    studio?.onColorChange?.()
  }
  function swapColors(){
@@ -5969,6 +5991,27 @@ function createPaintPad(){
    }
    g.putImageData(im,0,0)
  }
+ // Perceptual sub-color blending is separate from the fast canvas mixer.
+ // Use a weighted geometric mean in LMS, with a small toe so a trace of
+ // pure black cannot zero every channel. The five transfer exponents are
+ // an approximation calibrated against CSP 5.1, not its proprietary model.
+ function blendSwatches(b,main,sub,t){
+   if(t<=0||main===sub)return main
+   if(t>=1)return sub
+   const a=hexToRgb(main),z=hexToRgb(sub)
+   if(!b.mixPerceptual)return rgbToHex(...mixRgb(...a,...z,t,false))
+   const power=1+.3*clamp(b.mixLinearity??0,0,4)
+   const lms=rgb=>{
+     const [r,g,b]=rgb.map(c=>(c/255)**power)
+     return [.31399022*r+.63951294*g+.04649755*b,
+       .15537241*r+.75789446*g+.08670142*b,.01775239*r+.10944209*g+.87256922*b]
+   }
+   const left=lms(a),right=lms(z),toe=.003
+   const [l,m,s]=left.map((v,i)=>(v+toe)**(1-t)*(right[i]+toe)**t-toe)
+   const encode=x=>255*clamp(x)**(1/power)
+   return rgbToHex(encode(5.47221206*l-4.6419601*m+.16963708*s),
+     encode(-1.1252419*l+2.29317094*m-.1678952*s),encode(.02980165*l-.19318073*m+1.16364789*s))
+ }
  // A stroke has one palette. Each imprint derives its colors from that
  // palette, never from the previous imprint or a newly selected swatch.
  function shiftPalette(b,pair,values){
@@ -5980,8 +6023,7 @@ function createPaintPad(){
    }
    let main=target===2?pair.color:change(pair.color)
    const sub=target===1?pair.sub:change(pair.sub)
-   if(blend)main=rgbToHex(...mixRgb(...hexToRgb(main),...hexToRgb(sub),
-     clamp(blend/100),b.mixPerceptual,b.mixLinearity))
+   if(blend)main=blendSwatches(b,main,sub,clamp(blend/100))
    return {color:main,sub}
  }
  function strokePalette(b,color,sub,random){
@@ -6120,8 +6162,9 @@ function createPaintPad(){
      stretch:native?b.mixStretch:.62,blur:native?b.mixBlur:0,
      perceptual:native?b.mixPerceptual:true,linearity:native?b.mixLinearity:1}
 
-   const nativeMix=native&&(b.mixMode===2||mix.amount>.001||mix.density>.001)
-   return {b,random,mix,nativeMix,mixImage:image,fgRgb:hexToRgb(pair.color),carry:{init:false,r:0,g:0,b:0,a:0},
+   const running=native&&b.mixMode===1&&b.toolType!=='smudge'
+   const nativeMix=native&&(running||b.mixMode===2||mix.amount>.001||mix.density>.001)
+   return {b,random,mix,nativeMix,running,mixImage:image,fgRgb:hexToRgb(pair.color),carry:{init:false,r:0,g:0,b:0,a:0},
      smear:nativeMix&&b.mixMode===2?new Uint8ClampedArray(image.data.length):null,
      coverage:b.waterEdge?new Uint8ClampedArray(image.width*image.height):null,
      rawTips:a.tips.length?a.tips:null,
@@ -6198,11 +6241,13 @@ function createPaintPad(){
    if(r?.region){previewRegion(r);return}
    if(r?.drag?.changed){r.drag.changed=false;renderDrag(r)}
    if(!r?.dirty)return
-   const [x,y,x1,y1]=r.dirty,w=x1-x,h=y1-y
+   const showEdge=r.b?.waterEdge&&(r.finalizing||!r.b.waterEdge.after)
+   // Rebuild from the stroke coverage to avoid borders at dirty tile seams.
+   const [x,y,x1,y1]=showEdge&&r.bounds?r.bounds:r.dirty,w=x1-x,h=y1-y
    r.dirty=null
    if(r.mixImage){
      mergeMixed(r,onScreen,x,y,w,h,sheet)
-     if(r.finalizing)watercolorEdge(r,onScreen,x,y,w,h)
+     if(showEdge)watercolorEdge(r,onScreen,x,y,w,h)
      clippedRegion(x,y,w,h)
      return
    }
@@ -6213,7 +6258,7 @@ function createPaintPad(){
    }
    const source=materialSurface(r,x,y,w,h,mask)
    compositeStroke(onScreen,r,x,y,w,h,source,sheet)
-   if(r.finalizing)watercolorEdge(r,onScreen,x,y,w,h,source)
+   if(showEdge)watercolorEdge(r,onScreen,x,y,w,h,source)
    clippedRegion(x,y,w,h)
  }
  function tipAt(r){
@@ -6236,14 +6281,17 @@ function createPaintPad(){
    }
    return tips[i%n]
  }
+ function brushAngle(b,r,angle){
+   const offset=b.rotation+(b.rotationRandom?((r.random||Math.random)()*2-1)*b.rotationRandom:0)
+   const orient=b.towardCenter?(r.sprayAngle??0)+Math.PI:
+     b.stylusDirection&&r.azimuth!=null?r.azimuth:b.stylusRotation&&r.twist!=null?r.twist:b.followDirection?angle:0
+   return offset*Math.PI/180+orient
+ }
  function tipTransform(g,r,angle){
    const b=r.b,n=(r.rawTips||r.tips)?.length||1
    const reverse=b.patternOrder===1&&n>1&&(r.index-1)%(2*n-2)>=n
    const flip=k=>k===1||k===2&&(r.random||Math.random)()<.5||k===3&&reverse?-1:1
-   const rotation=b.rotation+(b.rotationRandom||0)*((r.random||Math.random)()*2-1)
-   const orient=b.spray&&b.towardCenter?(r.sprayAngle??0)+Math.PI:
-     b.stylusDirection&&r.azimuth!=null?r.azimuth:b.stylusRotation&&r.twist!=null?r.twist:b.followDirection?angle:0
-   g.rotate(rotation*Math.PI/180+orient)
+   g.rotate(brushAngle(b,r,angle)+(r.sprayTurn||0))
    if(b.flipX||b.flipY)g.scale(flip(b.flipX),flip(b.flipY))
    g.imageSmoothingEnabled=!b.pixel
  }
@@ -6262,6 +6310,42 @@ function createPaintPad(){
    error[i]=Math.round((exact-next)*254)
    return next
  }
+ // Running color samples each pixel's neighborhood before depositing the dab.
+ // Slide premultiplied column sums across the unmodified source. This avoids a
+ // radius-squared inner loop and disallows RGB leaking out of transparent pixels.
+ function runningGround(r,x0,y0,w,h,radius){
+   const {width,height,data}=r.mixImage
+   const left=Math.max(0,x0-radius),right=Math.min(width,x0+w+radius)
+   const top=Math.max(0,y0-radius),bottom=Math.min(height,y0+h+radius)
+   const count=4*(right-left)
+   if(!(r.blurColumns?.length>=count))r.blurColumns=new Float64Array(count)
+   if(!(r.blurPixels?.length>=w*h*4))r.blurPixels=new Float32Array(w*h*4)
+   const col=r.blurColumns,out=r.blurPixels
+   col.fill(0,0,count)
+   const row=(y,sign)=>{
+     for(let k=0,j=4*(y*width+left);k<count;k+=4,j+=4){
+       const a=sign*data[j+3]
+       col[k]+=data[j]*a;col[k+1]+=data[j+1]*a;col[k+2]+=data[j+2]*a;col[k+3]+=a
+     }
+   }
+   let lo=top,hi=top
+   for(let y=y0,i=0;y<y0+h;y++){
+     while(hi<bottom&&hi<=y+radius)row(hi++,1)
+     while(lo<y-radius)row(lo++,-1)
+     let red=0,green=0,blue=0,alpha=0,start=0,end=0
+     for(let x=x0;x<x0+w;x++,i+=4){
+       while(end<count&&end<4*(x+radius+1-left)){
+         red+=col[end];green+=col[end+1];blue+=col[end+2];alpha+=col[end+3];end+=4
+       }
+       while(start<4*(x-radius-left)){
+         red-=col[start];green-=col[start+1];blue-=col[start+2];alpha-=col[start+3];start+=4
+       }
+       out[i]=alpha?red/alpha:0;out[i+1]=alpha?green/alpha:0;out[i+2]=alpha?blue/alpha:0
+       out[i+3]=4*alpha/((end-start)*(hi-lo)*255)
+     }
+   }
+   return out
+ }
  function dabMix(r,x,y,p,angle,ribbon=null){
    const b=r.b,fx=name=>influence(r,name,p)
    const pressureSize=r.force?p:fx('size')
@@ -6277,7 +6361,7 @@ function createPaintPad(){
    const mixDensity=clamp(r.mix.density*fx('mixDensity'),0,1)
    const mixStretch=clamp(r.mix.stretch,0,1)
    const pureSmudge=!r.nativeMix&&r.mix.amount<=.001&&r.mix.density<=.001
-   const blurOnly=pureSmudge&&b.mixMode===1&&r.mix.blur>0&&b.toolType!=='smudge'
+   const blurRadius=r.running?Math.round((b.mixBlurAuto?width*.15:r.mix.blur*fx('mixBlur'))*scale):0
    const stepRatio=clamp(spacing/Math.max(1,span),.05,1)
    const alpha=ribbon?1:dabFlow(b,density,spacing/Math.max(.01,span))
    const profile=ribbon||r.rawTips?null:roundProfile(b,span)
@@ -6361,11 +6445,15 @@ function createPaintPad(){
      if(sumTip<=.001)continue
      const groundCov=clamp(sumW/sumTip,0,1)
      const hasGround=sumW>.001
-     if(pureSmudge&&!hasGround&&(blurOnly||!r.carry.init))continue
+     if(pureSmudge&&!hasGround&&!r.carry.init)continue
      const gR=hasGround?sumR/sumW:fgR,gG=hasGround?sumG/sumW:fgG,gB=hasGround?sumB/sumW:fgB
 
      // Pass 2: update brush loaded pigment (carry) according to CSP paint amount & color stretch.
      const carry=r.carry
+     const local=r.running&&blurRadius>0&&(mixAmount<1||mixDensity<1)?
+       runningGround(r,x0,y0,bw,bh,blurRadius):null
+     const retained=r.running&&carry.init?mixStretch*(1-mixAmount)*(.8+.2*mixStretch):0
+     const oldR=carry.r,oldG=carry.g,oldB=carry.b
      if(r.nativeMix){
        const type=b.mixMode
        const share=type===0?mixAmount*mixAmount:type===2?mixAmount**2.5:mixAmount
@@ -6417,12 +6505,12 @@ function createPaintPad(){
        }
        carry.a=Math.max(mixDensity,.12)
      }
-     if(pureSmudge&&!blurOnly&&carry.a<.005&&!hasGround)continue
+     if(pureSmudge&&carry.a<.005&&!hasGround)continue
 
      // Pass 3: blend loaded pigment onto pixels in the dab bounding box.
      const baseR=Math.round(carry.r),baseG=Math.round(carry.g),baseB=Math.round(carry.b)
      const pigment=sourceRGB?(hasGround?mixAmount:1):0
-     const gRoundR=Math.round(gR),gRoundG=Math.round(gG),gRoundB=Math.round(gB)
+     const running=r.running
      for(let py=0;py<bh;py++){
        const sy=y0+py,rowOff=(sy*cw+x0)*4,mRow=py*bw*4
        const oy=sy+.5-dy
@@ -6443,9 +6531,25 @@ function createPaintPad(){
          const di=rowOff+px*4,dstA=buf[di+3]/255
          if(r.coverage){const i=di>>2;r.coverage[i]+=(255-r.coverage[i])*clamp(deposited)}
          const sample=mRow+px*4
-         const cr=pigment?clamp(baseR+(maskData[sample]-fgR)*pigment,0,255):baseR
-         const cg=pigment?clamp(baseG+(maskData[sample+1]-fgG)*pigment,0,255):baseG
-         const cb=pigment?clamp(baseB+(maskData[sample+2]-fgB)*pigment,0,255):baseB
+         let cr=pigment?clamp(baseR+(maskData[sample]-fgR)*pigment,0,255):baseR
+         let cg=pigment?clamp(baseG+(maskData[sample+1]-fgG)*pigment,0,255):baseG
+         let cb=pigment?clamp(baseB+(maskData[sample+2]-fgB)*pigment,0,255):baseB
+         let coverage=groundCov
+         if(running){
+           coverage=local?local[sample+3]:dstA
+           const weight=(1-mixAmount)*coverage
+           const pick=weight/Math.max(.000001,mixAmount+weight)
+           const under=local||buf,k=local?sample:di
+           cr=sourceRGB?maskData[sample]:fgR;cg=sourceRGB?maskData[sample+1]:fgG;cb=sourceRGB?maskData[sample+2]:fgB
+           if(pick&&r.mix.perceptual){
+             ;[cr,cg,cb]=mixRgb(cr,cg,cb,under[k],under[k+1],under[k+2],pick,true,r.mix.linearity)
+           }else if(pick){
+             cr+=(under[k]-cr)*pick;cg+=(under[k+1]-cg)*pick;cb+=(under[k+2]-cb)*pick
+           }
+           if(retained){
+             cr+=(oldR-cr)*retained;cg+=(oldG-cg)*retained;cb+=(oldB-cb)*retained
+           }
+         }
          if(r.smear){
            const layer=r.smear,coverage=deposited*carry.a,previous=layer[di+3]*(1-coverage)/255
            const result=previous+coverage
@@ -6457,7 +6561,7 @@ function createPaintPad(){
          }else if(r.nativeMix){
            // Color mixing weights the two pigments before applying stroke
            // opacity. Density controls alpha separately from the RGB ratio.
-           const load=b.mixMode===1?mixDensity+(1-mixDensity)*(.5*groundCov+.5*dstA):carry.a
+           const load=running?mixDensity+(1-mixDensity)*(.5*coverage+.5*dstA):carry.a
            const add=deposited*load
            const next=pigmentByte(error,di+3,255*(dstA*(1-deposited)+add))
            if(!next){buf[di+3]=0;continue}
@@ -6473,14 +6577,6 @@ function createPaintPad(){
              buf[di+2]=pigmentByte(error,di+2,buf[di+2]+(cb-buf[di+2])*tint)
            }
            buf[di+3]=next
-         }else if(blurOnly){
-           if(!hasGround&&dstA<=.002)continue
-           const wBlur=clamp(m*.38,0,.6)
-           const outA=dstA+(groundCov-dstA)*wBlur
-           if(outA>.002){
-             const [mr,mg,mb]=dstA>.002?mixRgb(buf[di],buf[di+1],buf[di+2],gRoundR,gRoundG,gRoundB,wBlur,r.mix.perceptual,r.mix.linearity):[gRoundR,gRoundG,gRoundB]
-             buf[di]=mr;buf[di+1]=mg;buf[di+2]=mb;buf[di+3]=Math.round(outA*255)
-           }
          }else if(pureSmudge){
            const pull=clamp(m*carry.a*(.38+.54*mixStretch),0,1)
            if(pull<=.002)continue
@@ -6537,6 +6633,7 @@ function createPaintPad(){
    return spacing
  }
  function singleDab(r,x,y,p,angle){
+   if(r.b.sprayDirection)r.sprayTurn=brushAngle(r.b.sprayDirection,r,angle)
    if(r.mixImage)return dabMix(r,x,y,p,angle)
    const output=r.output||ink
    const b=r.b,fx=name=>influence(r,name,p)
@@ -7872,9 +7969,10 @@ function createPaintPad(){
        case 'paintDropGrid':recordGuides(rules,null);snapGrid=false;optionBox.hidePopover();break
        case 'paintPaper':dark=!dark;setPaper();break
        case 'paintSwatch':if(!('popover' in HTMLElement.prototype))toggleColorPop();break
+       case 'paintMainInk':case 'paintSubInk':editSwatch(act==='paintSubInk');return
        case 'paintPreset':
          if(el?.dataset.color){
-           transparentInk=false;erase=false;eyedropMode=false;setFg(el.dataset.color)
+           transparentInk=false;erase=false;eyedropMode=false;setPickerColor(el.dataset.color)
            if(pop.matches?.(':popover-open'))pop.hidePopover()
          }
          break
@@ -8060,7 +8158,8 @@ function createPaintPad(){
  control('Swatch').dataset.key='点击选色 / 右键 X'
  if('popover' in HTMLElement.prototype)control('Swatch').setAttribute('popovertarget','paintColorPop')
  pop.addEventListener('toggle',e=>{
-   if(e.newState==='open'){drawPicker();positionPopover();hexInput.value=fgColor.toUpperCase()}
+   if(e.newState==='open'){editSwatch(false);positionPopover()}
+   else editingSub=false
  })
  control('Pick').dataset.key='I / 按住 Alt'
  control('Mix').dataset.key='Shift + M'
@@ -8071,7 +8170,11 @@ function createPaintPad(){
   '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="'+c+'" stroke="#17181b" stroke-width="1.5"/>'+
   '<circle cx="12" cy="12" r="9" fill="none" stroke="#ffffff40" stroke-width="1"/></svg></button>'
  ).join('')
- $('paintPopTools').innerHTML=btn('swap','互换主副色','paintSwap')+btn('trans','切换透明色擦除','paintTrans')
+ const inkButtons=[['MainInk','编辑主色'],['SubInk','编辑副色']].map(([name,label])=>
+   '<button type="button" aria-label="'+label+'" data-tip="'+label+'" data-act="paint'+name+'">'+
+   '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="2" width="16" height="16" rx="3" stroke="#ffffff60"/></svg></button>'
+ ).join('')
+ $('paintPopTools').innerHTML=inkButtons+btn('swap','互换主副色','paintSwap')+btn('trans','切换透明色擦除','paintTrans')
  popControl('Swap').dataset.key='X'
  popControl('Trans').dataset.key='C'
  drawHueBar();setFg(fgColor)
@@ -8091,12 +8194,12 @@ function createPaintPad(){
    box.onpointermove=e=>{if(pid===e.pointerId)update(e)}
    box.onpointerup=box.onpointercancel=box.onlostpointercapture=e=>{if(pid===e.pointerId)pid=null}
  }
- bindDrag($('paintSvBox'),(s,y)=>{hsv[1]=s;hsv[2]=1-y;setFg(rgbToHex(...hsvToRgb(...hsv)),true)})
- bindDrag($('paintHueBox'),x=>{hsv[0]=x*360;setFg(rgbToHex(...hsvToRgb(...hsv)),true)})
+ bindDrag($('paintSvBox'),(s,y)=>{hsv[1]=s;hsv[2]=1-y;setPickerColor(rgbToHex(...hsvToRgb(...hsv)),true)})
+ bindDrag($('paintHueBox'),x=>{hsv[0]=x*360;setPickerColor(rgbToHex(...hsvToRgb(...hsv)),true)})
  hexInput.addEventListener('input',()=>{
    let v=hexInput.value.trim()
    if(v&&!v.startsWith('#'))v='#'+v
-   if(/^#[a-f0-9]{6}$/i.test(v)){transparentInk=false;erase=false;eyedropMode=false;setFg(v);display()}
+   if(/^#[a-f0-9]{6}$/i.test(v)){transparentInk=false;erase=false;eyedropMode=false;setPickerColor(v);display()}
  })
  $('paintSize').oninput=e=>editSize(Number(e.target.value))
  $('paintSize').onchange=e=>studio?.onSize?.(Number(e.target.value),true)
@@ -8213,10 +8316,21 @@ function createPaintPad(){
    const w=Math.max(1,Math.round(dest.clientWidth*scale)),h=Math.max(1,Math.round(dest.clientHeight*scale))
    if(w<5||h<5)return
    dest.width=w;dest.height=h
+   const several=w>=174*scale&&b.jitter?.stroke?.some(Boolean)
+   if(dest.id==='wsStrip')dest.setAttribute('aria-label',several?'三次独立落笔的颜色预览':'轻压到重压的模拟笔触预览')
    const g=dest.getContext('2d',{willReadFrequently:true})
+   if(!several)return workshopSample(g,b,images,w,h,98317)
+   // Reuse seeds across A/B and parameter edits, with a fresh palette per stroke.
+   for(const [i,seed] of [98317,32603,84531].entries()){
+     const x=Math.round(i*w/3),width=Math.round((i+1)*w/3)-x
+     const part=make(width,h)
+     workshopSample(part.getContext('2d',{willReadFrequently:true}),b,images,width,h,seed)
+     g.drawImage(part,x,0)
+   }
+ }
+ function workshopSample(g,b,images,w,h,seed){
    const layer=make(w,h),output=layer.getContext('2d',{willReadFrequently:true})
    const size=clamp(b.size,1,Math.min(76,h*.55/scale))
-   let seed=98317
    const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
    let r
    if(b.mix){

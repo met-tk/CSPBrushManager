@@ -155,7 +155,7 @@ def audit_variants(sources):
 
 def generated():
     for settings in (dict(BrushUseWaterColor2=0), dict(CompositeMode=27, BrushUseWaterColor2=0),
-                     dict(BrushWaterColor=1, BrushBlur=0, BrushMixAlpha=0, BrushMixColor=0),
+                     dict(BrushWaterColor=1, BrushBlur=0, BrushBlurLinkSize=1, BrushMixAlpha=0, BrushMixColor=0),
                      dict(BrushWaterColor=1, BrushBlur=5, BrushMixAlpha=0, BrushMixColor=0),
                      dict(BrushWaterColor=0, BrushMixAlpha=0, BrushMixColor=0),
                      dict(BrushWaterColor=1, BrushMixAlpha=60, BrushMixColor=75)):

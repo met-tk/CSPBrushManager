@@ -154,7 +154,10 @@ class ColorDynamics(unittest.TestCase):
                 self.assertEqual(pad['correction']['amount'], 58)
                 self.assertEqual((pad['stabilization'], pad['stickness'], pad['sharpenCorner']), (22, 28, True))
                 self.assertFalse(pad['correctVelocity'])
-                self.assertTrue(pad['mixBlurAuto'])
+                self.assertFalse(pad['mixBlurAuto'])
+        automatic = settings(dict(v, BrushBlur=0, BrushBlurLinkSize=0))
+        self.assertTrue(automatic['mixBlurAuto'])
+        self.assertEqual(automatic['toolType'], 'blur')
         erase = settings(dict(COLOR, CompositeMode=27, BrushUseWaterEdge=1, Stickness=18))
         self.assertEqual((erase['toolType'], erase['jitter'], erase['stickness']), ('eraser', {}, 18))
         self.assertNotIn('waterEdge', erase)
@@ -187,26 +190,29 @@ class ColorDynamics(unittest.TestCase):
     def test_spray_and_tip_rotations_retain_independent_directions(self):
         a = model.blank()
         a.current['BrushRotationEffectorInSpray'] = 515
-        angles = dict(BrushRotationEffector=64, BrushRotationEffectorInSpray=640,
-                      DualRotationEffector=160, DualRotationEffectorInSpray=512)
+        angles = dict(BrushRotationEffector=64, BrushRotationEffectorInSpray=384,
+                      DualRotationEffector=160, DualRotationEffectorInSpray=256)
         values = dict(BrushUseSpray=1, BrushRotation=32, BrushRotationInSpray=79,
                       BrushRotationRandomInSpray=40, UseDualBrush=1, DualUseSpray=1,
                       DualRotationRandomScale=15)
         v = model.compose(a, None, dict(values=values, angles=angles))
         b = settings(v)
         d = b['secondary']
-        self.assertEqual(v['BrushRotationEffectorInSpray'], 643)
-        self.assertEqual((model.panel(v)['rotationMode'], model.panel(v)['dualRotationMode']), (640, 512))
+        self.assertEqual(v['BrushRotationEffectorInSpray'], 387)
+        self.assertEqual((model.panel(v)['rotationMode'], model.panel(v)['dualRotationMode']), (384, 256))
         self.assertTrue(b['wholeSprayDirection'])
         self.assertTrue(b['sprayDirection']['followDirection'])
         self.assertEqual((b['rotationRandom'], b['rotation'], b['sprayDirection']['rotation']), (72, 79, 32))
         self.assertTrue(d['sprayDirection']['stylusRotation'])
         self.assertEqual((d['rotationRandom'], d['sprayDirection']['rotationRandom']), (0, 27))
+        radial = settings(dict(v, BrushRotationEffectorInSpray=641))
+        self.assertTrue(radial['towardCenter'])
+        self.assertIsNone(radial['sprayDirection'])
         values.update(BrushUseSpray=0, DualUseSpray=0)
         off = model.compose(a, None, dict(values=values, angles=angles))
         self.assertEqual((model.panel(off)['rotationMode'], model.panel(off)['dualRotationMode']), (64, 160))
         self.assertIsNone(settings(off)['sprayDirection'])
-        self.assertEqual(off['DualRotationEffectorInSpray'], 513)
+        self.assertEqual(off['DualRotationEffectorInSpray'], 257)
         for invalid in ([], {'BrushRotationEffector': 512}, {'DualRotationEffectorInSpray': 1024},
                         {'VariantID': 128}, {'BrushRotationEffector': False}):
             with self.assertRaises(ValueError):

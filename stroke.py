@@ -173,7 +173,8 @@ def _drawing_type(v):
         return None
     if v.get('BrushMixColor') == v.get('BrushMixAlpha') == 0:
         if v.get('BrushWaterColor') == 1:
-            return 'smudge' if v.get('BrushBlur') == 0 else 'blur'
+            automatic = v.get('BrushBlurLinkSize') == 0
+            return 'smudge' if not automatic and v.get('BrushBlur') == 0 else 'blur'
         return 'blend'
     return 'watercolor'
 
@@ -753,9 +754,9 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
         flow=tip('Flow', 100) / 100, hardness=tip('Hardness', 100) / 100,
         thickness=tip('Thickness', 100, 1, 1000) / 100,
         vertical=bool(tip('VerticalThicknes')),
-        **direction(spray), towardCenter=bool(spray_mask & 256),
-        wholeSprayDirection=bool(spray_mask & 512),
-        sprayDirection=direction(False) if spray_mask & 512 else None,
+        **direction(spray), towardCenter=bool(spray_mask & 512),
+        wholeSprayDirection=bool(spray_mask & 256),
+        sprayDirection=direction(False) if spray_mask & 256 else None,
         spacing=spacing, minPixel=bool(tip('AtLeast1Pixel')),
         patternOrder=int(order) if tips else 0,
         flipX=int(tip('PatternReverseHorizontal', 0, 0, 3)) if tips else 0,
@@ -781,7 +782,7 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
         mix=mix, mixMode=int(tip('WaterColor', 0, 0, 2)),
         mixAmount=tip('MixColor', 70) / 100, mixDensity=tip('MixAlpha', 70) / 100,
         mixStretch=tip('MixColorExtension', 35) / 100,
-        mixBlur=blur, mixBlurAuto=mix and bool(tip('BlurLinkSize')),
+        mixBlur=blur, mixBlurAuto=mix and v.get(prefix + 'BlurLinkSize') == 0,
         mixPerceptual=int(tip('ColorMixingMode', 0, 0, 1)) == 1,
         mixLinearity=int(tip('LMSLinearity', 0, 0, 4)),
         pressure=pressure, dynamics=dynamics,

@@ -400,9 +400,11 @@ def panel(v):
     values.setdefault('BrushUseWaterColor2', v.get('BrushUseWaterColor') or 0)
     values.setdefault('DualBlendPatternByDarken2', v.get('DualBlendPatternByDarken') or 0)
     values.setdefault('BrushChangeColorTarget', 1)
+    values.setdefault('BrushBlurLinkSize', 1)  # Legacy fields only specified a fixed width.
     targets = stroke.taper_fields(v.get('BrushInOutTarget') or brush_defaults()['BrushInOutTarget'])
     return dict(values=values, rotationMode=(v.get(_angle(v, 'Brush')) or 0) & 1008,
                 dualRotationMode=(v.get(_angle(v, 'Dual')) or 0) & 1008,
+                angleModes={k: (v.get(k) or 0) & 1008 for k in sorted(_ANGLES)},
                 taper={name: dict(enabled=enabled, floor=floor)
                        for name, (_, enabled, floor) in targets.items()},
                 curves={k: pressure_info(_effect(v, k)) for k in EFFECTS},

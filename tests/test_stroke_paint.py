@@ -203,7 +203,7 @@ class PaintSettingsTests(unittest.TestCase):
                       BrushRibbon=1, BrushIntervalEffector=channel(), BrushAutoIntervalType=1,
                       BrushPatternOrderType=0, BrushPatternOrderType2=5)
         main = stroke.paint_settings(data, 'A')
-        self.assertEqual((main['mixBlur'], main['mixBlurAuto']), (15, True))
+        self.assertEqual((main['mixBlur'], main['mixBlurAuto']), (15, False))
         self.assertEqual(main['pressure']['mixBlur'], [[0, 0], [1, 1]])
         self.assertEqual((main['ribbon'], main['spraySync'], main['sprayBias']), (False, True, 100))
         self.assertEqual(main['patternOrder'], 5)

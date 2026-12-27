@@ -21,8 +21,8 @@ const flips=['无','始终','随机','往返时']
 const units={0:'像素',2:'毫米'}
 const angles={0:'固定方向',16:'笔杆方向',32:'笔杆旋转',64:'沿笔画方向',128:'随机方向',
  144:'笔杆方向与随机',160:'笔杆旋转与随机',192:'沿笔画并随机'}
-const particleAngles={0:'固定方向',64:'沿笔画方向',128:'随机方向',192:'沿笔画并随机',256:'朝向中心',384:'朝向中心并随机',
- 512:'跟随喷枪方向',640:'喷枪方向与随机'}
+const particleAngles={0:'固定方向',64:'沿笔画方向',128:'随机方向',192:'沿笔画并随机',256:'跟随喷枪方向',384:'喷枪方向与随机',
+ 512:'朝向中心',640:'朝向中心并随机'}
 const textureModes={0:'正常',1:'正片叠底',2:'减去',3:'比较',4:'轮廓',5:'叠加',6:'颜色减淡',
  7:'颜色加深',8:'实色混合',9:'高度'}
 const inkModes={0:'正常',1:'变暗',2:'正片叠底',3:'颜色加深',4:'线性加深',5:'减去',6:'深色',
@@ -34,6 +34,14 @@ const taperLabels={size:'笔刷尺寸',flow:'笔刷浓度',spacing:'间隔',thic
  sprayDensity:'粒子密度',texture:'纹理浓度',mixAmount:'颜料量',mixDensity:'颜料浓度',mixBlur:'模糊',
  hue:'色相',saturation:'饱和度',value:'明度',subColor:'与副色混合'}
 const unitLabel=(v,key)=>v[key+'Unit']===2?'mm':'px'
+function angleRows(p,spray){
+ const mode=p==='Brush'?'rotationMode':'dualRotationMode'
+ const tip=[[p+'Rotation',spray?'喷枪角度':'角度',-360,360,.1,'°'],
+  [spray?p+'RotationEffector':mode,spray?'喷枪方向':'方向',angles],
+  [p+'RotationRandomScale',spray?'喷枪随机强度':'随机强度',0,100,1,'%']]
+ return spray?[...tip,[p+'RotationInSpray','粒子角度',-360,360,.1,'°'],
+  [mode,'粒子方向',particleAngles],[p+'RotationRandomInSpray','粒子随机强度',0,100,1,'%']]:tip
+}
 function sprayRows(v,p){
  return [[p+'UseSpray','启用喷散'],[p+'SpraySize','粒子尺寸',.1,10000,.1,unitLabel(v,p+'SpraySize'),100],
   [p+'SpraySizeUnit','粒子单位',units],[p+'SpraySizeSyncBrushSize','与笔刷尺寸联动'],
@@ -76,9 +84,7 @@ function controls(section,state){
   ['BrushSizeSyncViewScale','按显示倍率调整笔径'],
   '笔尖形状',['BrushHardness','硬度',1,100,1,'%'],['BrushThickness','厚度',1,1000,1,'%',200],
   ['BrushVerticalThicknes','改变垂直方向的厚度'],
-  [spray?'BrushRotationInSpray':'BrushRotation','角度',-360,360,.1,'°'],
-  ['rotationMode','方向',spray?particleAngles:angles],
-  [spray?'BrushRotationRandomInSpray':'BrushRotationRandomScale','随机强度',0,100,1,'%'],
+  ...angleRows('Brush',spray),
   ['BrushPatternReverseHorizontal','水平翻转',flips],['BrushPatternReverseVertical','垂直翻转',flips]]
  case 'stroke':return [
   ['BrushAutoIntervalType','间隔',interval],['BrushInterval','指定间隔',.1,2000,.1,'%',250],
@@ -88,7 +94,7 @@ function controls(section,state){
   '喷散效果',...sprayRows(v,'Brush')]
  case 'mix':return [['BrushUseWaterColor2','混合底色'],['BrushWaterColor','混合方法',['混色','模糊','指尖']],
   ['BrushMixColor','颜料量',0,100,1,'%'],['BrushMixAlpha','颜料浓度',0,100,1,'%'],
-  ['BrushMixColorExtension','颜色延伸',0,100,1,'%'],['BrushBlurLinkSize','模糊与笔径联动'],
+  ['BrushMixColorExtension','颜色延伸',0,100,1,'%'],['BrushBlurLinkSize','模糊范围',['随笔径自动调整','固定值']],
   ['BrushBlur','模糊',0,200,.1,unitLabel(v,'BrushBlur'),50],['BrushBlurUnit','模糊单位',units],['BrushColorMixingMode','感知混色'],
   ['BrushLMSLinearity','亮度校正',0,4,1,''],'水彩边缘',['BrushUseWaterEdge','启用水彩边缘'],
   ['BrushWaterEdgeRadius','范围',.1,20,.1,unitLabel(v,'BrushWaterEdgeRadius')],['BrushWaterEdgeRadiusUnit','范围单位',units],
@@ -106,9 +112,7 @@ function controls(section,state){
   ['DualAntiAlias','抗锯齿',['无','弱','中','强']],['DualFlow','笔刷浓度',0,100,1,'%'],
   ['DualHardness','硬度',1,100,1,'%'],['DualThickness','厚度',1,1000,1,'%',200],
   ['DualVerticalThicknes','改变垂直方向的厚度'],
-  [v.DualUseSpray?'DualRotationInSpray':'DualRotation','角度',-360,360,.1,'°'],
-  ['dualRotationMode','方向',v.DualUseSpray?particleAngles:angles],
-  [v.DualUseSpray?'DualRotationRandomInSpray':'DualRotationRandomScale','随机强度',0,100,1,'%'],
+  ...angleRows('Dual',v.DualUseSpray),
   ['DualPatternReverseHorizontal','水平翻转',flips],['DualPatternReverseVertical','垂直翻转',flips],
   '第二笔触',['DualAutoIntervalType','间隔',interval],['DualInterval','指定间隔',.1,2000,.1,'%',250],
   ['DualPatternOrderType','重复方法',order],['DualAdjustFlowByInterval','根据间隔调整浓度'],
@@ -889,6 +893,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  const pxPerMm=()=> (recipe.previewDpi??254)/25.4
  const currentFields=()=>({...defaults,...info.values,...recipe.values})
  function angleKey(field){
+   if(field==='BrushRotationEffector'||field==='DualRotationEffector')return field
    const prefix=field==='dualRotationMode'?'Dual':'Brush'
    return prefix+'RotationEffector'+(info.values[prefix+'UseSpray']?'InSpray':'')
  }
@@ -936,6 +941,13 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  function unavailable(key){
    const v=info.values
    if(key==='CompositeMode'&&v.BrushUseWaterColor2&&v.BrushWaterColor!==2)return '关闭混合底色或选择指尖后可用'
+   if(key==='BrushLMSLinearity'&&!v.BrushColorMixingMode)return '开启感知混色后可用'
+   if(['BrushBlurLinkSize','BrushBlur','BrushBlurUnit'].includes(key)){
+     if(!v.BrushUseWaterColor2||v.BrushWaterColor!==1)return '开启混合底色并选择模糊后可用'
+     if(key!=='BrushBlurLinkSize'&&v.BrushBlurLinkSize===0)return '选择固定值后可用'
+   }
+   if((key==='BrushWaterEdgeBlur'||key==='BrushWaterEdgeBlurUnit')&&!v.BrushWaterEdgeAfterDrag)
+     return '开启笔画结束后处理才可用'
    if(key==='BrushRibbon'||key==='DualRibbon'){
      const second=key==='DualRibbon'
      if(second?v.DualUseSpray:v.BrushUseSpray)return '关闭喷散后可用'
@@ -959,7 +971,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(tip||stroke){
      if(info.fixedColorTips)hint='彩色图像笔尖保留素材原色。'
      else if(!fields.length)hint='至少调整一项颜色数值后试画。'
-     else if(v.BrushChangeColorTarget===2&&!(tip&&v.BrushSubColor||stroke&&v.BrushStrokeSubColor))
+     else if(v.BrushChangeColorTarget===2&&!info.twoColorTips&&!(tip&&v.BrushSubColor||stroke&&v.BrushStrokeSubColor))
        hint='只改变副色。可提高「与副色混合」来试画。'
      else if(fields.every(([key])=>key.endsWith('HueChange'))){
        const rgb=$('paintColor').value.slice(1).match(/../g).map(n=>parseInt(n,16))
@@ -1004,8 +1016,8 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    $('wsFields').innerHTML=controls(tab,info).map(spec=>{
      if(typeof spec==='string')return `<h4>${spec}</h4>`
      const [key,title,lo,hi,step,unit,sliderMax]=spec
-     const angle=key==='rotationMode'||key==='dualRotationMode'
-     const v=key==='previewDpi'?info.previewDpi:angle?info[key]:info.values[key]??defaults[key]??0
+     const angle=key==='rotationMode'||key==='dualRotationMode'||Object.hasOwn(info.angleModes,key)
+     const v=key==='previewDpi'?info.previewDpi:angle?info.angleModes[angleKey(key)]:info.values[key]??defaults[key]??0
      const changed=angle?recipe.angles?.[angleKey(key)]!=null:key==='previewDpi'?recipe[key]!=null:recipe.values[key]!=null
      const cls='wsParam'+(changed?' adjusted':'')
      const reason=unavailable(key)
@@ -1023,11 +1035,11 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
        fx=tool('dynamics','调整'+title+'动态'+(enabled.length?' · '+enabled.join('、'):''),'color-fx-'+key,
          'wsColorFX'+(enabled.length?' on':''))
      }
-     return `<div class="${cls} wsNumber">
+     return `<div class="${cls} wsNumber" ${reason?'data-tip="'+esc(reason)+'"':''}>
        <label for="ws-${key}">${title}</label>${fx}
-       <input aria-label="${label}" data-field="${key}" id="ws-${key}" type="number" min="${lo}" max="${hi}" step="${step}" value="${number(v)}">
+       <input ${reason?'disabled':''} aria-label="${label}" data-field="${key}" id="ws-${key}" type="number" min="${lo}" max="${hi}" step="${step}" value="${number(v)}">
        <small>${unit}</small>
-       <input aria-label="调整${context}${title}" type="range" data-field="${key}" min="${lo}" max="${Math.max(sliderMax||hi,Math.min(v,hi))}" step="${step}" value="${v}">
+       <input ${reason?'disabled':''} aria-label="调整${context}${title}" type="range" data-field="${key}" min="${lo}" max="${Math.max(sliderMax||hi,Math.min(v,hi))}" step="${step}" value="${v}">
       </div>`
    }).join('')+(tab==='correction'?taperEditor():'')
    if(tab==='color')colorControls()
@@ -1041,7 +1053,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(el.type==='number'&&(el.value===''||!el.validity.valid))return
    if(!Number.isFinite(value))return
    if(latch!=='field-'+key){sizeAnchor=currentFields();remember(recipe,'field-'+key)}
-   if(key==='rotationMode'||key==='dualRotationMode')(recipe.angles??={})[angleKey(key)]=value
+   if(key==='rotationMode'||key==='dualRotationMode'||Object.hasOwn(info.angleModes,key))(recipe.angles??={})[angleKey(key)]=value
    else if(key==='previewDpi')recipe.previewDpi=value
    else if(key==='BrushSize'||key==='DualSize')applySize(key,value,sizeAnchor)
    else if(key.endsWith('Unit')){
