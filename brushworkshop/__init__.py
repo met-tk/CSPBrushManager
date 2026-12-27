@@ -21,6 +21,7 @@ from .schema import TABLES
 ROOT = Path(__file__).resolve().parent
 ASSETS = {'workshop.js': 'text/javascript; charset=utf-8', 'workshop.css': 'text/css; charset=utf-8'}
 FILE_ID = re.compile(r'(sut-[a-f0-9]{64})(?:\.(0|[1-9]\d{0,2}))?')
+TIP_ID = re.compile(r'[a-f0-9]{64}')
 LOCAL_ID = re.compile('[a-f0-9]{32}')
 PROJECT_ID = re.compile(r'\d{8}-\d{6}-\d{6}-[0-9a-f]{8}')
 FIELDS = {'name', 'base', 'partner', 'initial', 'tip', 'combine', 'groups', 'rotationMode',
@@ -62,6 +63,7 @@ class Workshop:
         self._cache_bytes = 0
         self._group = None
         self._abr = None
+        self._projects = {}
         self._local = OrderedDict()
         self._images = OrderedDict()
         self._image_bytes = 0
@@ -224,7 +226,7 @@ class Workshop:
 
     def _picture(self, source, ref):
         embedded = source.materials.get(ref[0])
-        digest = safeio.sha(embedded[1]) if embedded else self.lib.preview_key
+        digest = safeio.sha(embedded[1]) if embedded else getattr(self.lib, 'preview_key', 'offline')
         key = safeio.sha((digest + ':' + ref[0]).encode())[:32]
         if key not in self._images:
             image = self._material(source, ref, False)
@@ -425,51 +427,73 @@ class Workshop:
     def save(self, recipe, png):
         a, b, _ = self._recipe(recipe)
         snapshot = dict(recipe, name=sut.clean_name(recipe.get('name')))
+        tip_key = None
         if recipe.get('tip') == 'custom':
             _source_png(png)
-        else:
-            png = None
+            raw = base64.b64decode(png.split(',', 1)[1], validate=True)
+            tip_key = safeio.sha(raw)
+            self._persist(tip_key + '.png', raw)
         # A saved recipe must reopen even if a live brush is moved or removed.
         for field, source in (('base', a), ('partner', b)):
             if source and source.local:
                 data = self._package(source.name, source, None, source.current, source.initial, snapshot=True)
                 snapshot[field] = self._store_source(data, sut.read(data))
         key = safeio.stamp_name() + '-' + secrets.token_hex(4)
-        record = dict(schema=1, recipe=snapshot, png=png)
+        record = dict(schema=2, recipe=snapshot, tipKey=tip_key)
         safeio.atomic(self._dir('projects', True) / (key + '.json'), safeio.encode(record))
         return dict(id=key, name=snapshot['name'], projects=self.projects())
 
     def projects(self):
         folder = self._dir('projects')
         result = []
+        cache = {}
         if folder.is_dir():
             for path in sorted(folder.glob('*.json'), reverse=True):
                 if not PROJECT_ID.fullmatch(path.stem):
                     continue
                 try:
-                    item = json.loads(self._read(path, 4 * sut.MIB))
-                    name = sut.clean_name(item['recipe']['name'])
-                    when = datetime.strptime(path.stem[:15], '%Y%m%d-%H%M%S')
-                    result.append(dict(id=path.stem, name=name, date=when.strftime('%m-%d %H:%M:%S'),
-                                       ready=item['recipe'].get('tip') != 'custom'))
-                except (ValueError, OSError, KeyError, TypeError):
+                    safeio.guard(path)
+                    stat = path.stat()
+                    token = (path.stem, stat.st_mtime_ns, stat.st_size)
+                    meta = self._projects.get(token)
+                    if meta is None:
+                        item = json.loads(self._read(path, 4 * sut.MIB))
+                        if not isinstance(item, dict) or item.get('schema') not in (1, 2):
+                            continue
+                        name = sut.clean_name(item['recipe']['name'])
+                        when = datetime.strptime(path.stem[:15], '%Y%m%d-%H%M%S')
+                        meta = dict(id=path.stem, name=name, date=when.strftime('%Y-%m-%d %H:%M:%S'),
+                                    ready=item['recipe'].get('tip') != 'custom')
+                    cache[token] = meta
+                    result.append(meta)
+                except (ValueError, OSError, KeyError, TypeError, RecursionError):
                     continue
-                if len(result) == 200:
-                    break
+        self._projects = cache
         return result
 
     def open(self, key):
         if not isinstance(key, str) or not PROJECT_ID.fullmatch(key):
             raise ValueError('笔刷配方编号无效')
         record = json.loads(self._read(self._dir('projects') / (key + '.json'), 4 * sut.MIB))
-        if not isinstance(record, dict) or record.get('schema') != 1:
+        if not isinstance(record, dict) or record.get('schema') not in (1, 2):
             raise ValueError('无法识别这个配方版本')
         recipe = record.get('recipe')
         a, b, _ = self._recipe(recipe)
         sut.clean_name(recipe.get('name'))
+        png = None
         if recipe.get('tip') == 'custom':
-            _source_png(record.get('png'))
-        return dict(recipe=recipe, png=record.get('png'), baseName=a.name, partnerName=b.name if b else '')
+            if record['schema'] == 1:
+                png = record.get('png')
+            else:
+                token = record.get('tipKey')
+                if not isinstance(token, str) or not TIP_ID.fullmatch(token):
+                    raise ValueError('配方中的笔尖编号无效')
+                raw = self._read(self._dir('sources') / (token + '.png'), 3 * sut.MIB)
+                if safeio.sha(raw) != token:
+                    raise ValueError('笔尖快照已变化')
+                png = 'data:image/png;base64,' + base64.b64encode(raw).decode('ascii')
+            _source_png(png)
+        return dict(recipe=recipe, png=png, baseName=a.name, partnerName=b.name if b else '')
 
     def command(self, body):
         cmd = body['cmd']

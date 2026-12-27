@@ -3,6 +3,7 @@ import base64
 import contextlib
 import copy
 import io
+import json
 from pathlib import Path
 import sqlite3
 import struct
@@ -445,6 +446,24 @@ class RecipeStore(unittest.TestCase):
         self.assertEqual(loaded['png'], sample['png'])
         work.export(loaded['recipe'], 'abr', loaded['png'])
         self.assertEqual(abr.read(work.last_export.read_bytes())[0][0]['mask'].tobytes(), tip.tobytes())
+
+    def test_versions_share_one_tip_and_reject_changed_or_invalid_png_snapshot(self):
+        uri = 'data:image/png;base64,' + base64.b64encode(png_data()).decode()
+        recipe = dict(base='round', name='云雾', tip='custom')
+        first = self.work.save(recipe, uri)['id']
+        second = self.work.save(dict(recipe, name='云雾二'), uri)['id']
+        self.assertEqual(self.work.open(second)['png'], uri)
+        png, = list((self.work.home / 'sources').glob('*.png'))
+        path = self.work.home / 'projects' / (first + '.json')
+        self.assertNotIn('base64', path.read_text(encoding='utf-8'))
+        path.write_text(json.dumps(dict(schema=1, recipe=recipe, png=uri)), encoding='utf-8')
+        self.assertEqual(self.work.open(first)['png'], uri)
+        path.write_text(json.dumps(dict(schema=2, recipe=recipe, tipKey='../outside')), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '编号'):
+            self.work.open(first)
+        png.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, '变化'):
+            self.work.open(second)
 
     def test_custom_tip_requires_csp_registration_for_sut(self):
         uri = 'data:image/png;base64,' + base64.b64encode(png_data()).decode()

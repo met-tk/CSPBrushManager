@@ -58,7 +58,7 @@ def serve(folder, local):
     one = abr.write('甲', sut.png_mask(png_data()), dict(model.blank().current, BrushSize=21))
     two = abr.write('乙', sut.png_mask(png_data()), dict(model.blank().current, BrushSize=65))
     (folder / 'pair.abr').write_bytes(one + two[4:])
-    lib = library.Library(path=source, home=folder / 'data', **({} if local else
+    lib = library.Library(path=folder / 'absent.todb' if '--empty' in sys.argv else source, home=folder / 'data', **({} if local else
                           dict(cache=folder / 'no-preview', catalog=folder / 'no-catalog')))
     def forbidden(*args, **kwargs):
         raise AssertionError('The workshop must not install a tool database')
@@ -75,7 +75,7 @@ def serve(folder, local):
 
 
 @contextlib.contextmanager
-def sandbox(local):
+def sandbox(local, empty=False):
     if QA.is_symlink() or QA.is_junction():
         raise RuntimeError('Refusing redirected test folder')
     QA.mkdir(exist_ok=True)
@@ -86,6 +86,8 @@ def sandbox(local):
         try:
             cmd = [ROOT / '.runtime/python.exe', '-B', '-X', 'utf8', Path(__file__).resolve(),
                    '--serve', folder] + (['--local'] if local else [])
+            if empty:
+                cmd.append('--empty')
             with subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   encoding='utf-8') as process:
                 try:
@@ -468,6 +470,24 @@ def main():
         try:
             page = browser.new_page(viewport=dict(width=1350,height=850), device_scale_factor=1)
             run(page, folder, url, local)
+            if not local:
+                with sandbox(False, empty=True) as (empty, missing):
+                    offline = browser.new_page(viewport=dict(width=1250, height=750))
+                    errors = []
+                    offline.on('pageerror', lambda err: errors.append(str(err)))
+                    offline.goto(missing)
+                    offline.locator('#bar [data-act=workshop]').click()
+                    offline.locator('#ws-BrushSize').wait_for()
+                    offline.locator('#wsName').fill('独立圆笔')
+                    offline.locator('[data-act=ws-save]').click()
+                    offline.locator('#wsDirty').get_by_text('已保存').wait_for()
+                    offline.locator('[data-act=ws-export]').click()
+                    offline.locator('#wsStatus').get_by_text('已导出').wait_for()
+                    native, = (empty / 'data/brush-workshop/exports').glob('*/*.sut')
+                    assert native.name == '独立圆笔.sut'
+                    offline.locator('[data-act=ws-close]').click()
+                    assert not errors, errors
+                    offline.close()
         finally:
             browser.close()
     print('PASS workshop: import, hybrid groups, dual tips, pressure, pad, undo, revision snapshots, exports, narrow layouts')

@@ -668,7 +668,7 @@ async function poll(force=false){
    offline=true
    if(!S){
      $('rows').innerHTML='<div class="waiting">'+esc(e.message)+'<br>正在重试…</div>'
-     if(!$('bar').querySelector('[data-act="snapshot"]'))$('bar').innerHTML=btn('archive','备份与恢复笔刷配置','snapshot')+paintPad.trigger()
+     if(!$('bar').querySelector('[data-act="snapshot"]'))$('bar').innerHTML=btn('archive','备份与恢复笔刷配置','snapshot')+btn('workshop','笔刷工坊  Ctrl Shift B','workshop')+paintPad.trigger()
    }
    else renderBar()
    if(force)notifyError(e)
@@ -1380,7 +1380,7 @@ function pickAll(v){
 }
 let workshopModule,workshopPanel
 async function openWorkshop(){
- if(!S||busy||workshopPanel?.active)return
+ if(busy||workshopPanel?.active)return
  try{
    if(!workshopModule){
      workshopModule=import('./workshop.js')
@@ -1389,7 +1389,7 @@ async function openWorkshop(){
    }
    const module=await workshopModule
    workshopPanel??=module.mount({pad:paintPad,api,btn,paths,icon,esc,toast,
-     library:()=>({nodes:S.nodes,current:focusId,selected:[...selected],preview:S.preview})})
+     library:()=>({nodes:S?.nodes||[],current:focusId,selected:[...selected],preview:S?.preview})})
    await workshopPanel.open()
  }catch(err){workshopModule=null;toast(err.message||'笔刷工坊载入失败')}
 }
