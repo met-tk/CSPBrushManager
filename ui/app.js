@@ -1393,12 +1393,18 @@ async function openWorkshop(){
    await workshopPanel.open()
  }catch(err){workshopModule=null;toast(err.message||'笔刷工坊载入失败')}
 }
-const themes={graphite:'石墨',ocean:'深海',forest:'松林',paper:'暖纸',system:'跟随系统'}
+const themes={graphite:'石墨',ocean:'深海',forest:'松林',system:'跟随系统',paper:'暖纸',mist:'雾蓝',sage:'青瓷',rose:'藕粉'}
 const systemLight=matchMedia('(prefers-color-scheme: light)')
 let savedTheme='graphite',settingsPending=false,settingsOpening=false
 function applyTheme(name){
  const theme=name==='system'?(systemLight.matches?'paper':'graphite'):name
  document.documentElement.dataset.theme=theme
+ const css=getComputedStyle(document.documentElement)
+ const token=key=>css.getPropertyValue('--'+key).trim()
+ const scheme=css.colorScheme
+ document.querySelector('meta[name="color-scheme"]').content=scheme
+ document.querySelector('meta[name="theme-color"]').content=token('panel')
+ windowHost.theme(scheme,token('panel'),token('base'),token(scheme==='light'?'line':'subtle'))
 }
 systemLight.addEventListener('change',()=>applyTheme($('dialog').open&&$('preferencesPanel')?.dataset.theme||savedTheme))
 function previewTheme(name){
@@ -1929,7 +1935,7 @@ function createWindowHost(){
    })
    send('win:ready')
  }
- return {action}
+ return {action,theme:(scheme,panel,base,edge)=>send(['win','theme',scheme,panel,base,edge].join(':'))}
 }
 const windowHost=createWindowHost()
 

@@ -150,7 +150,7 @@ input[type=checkbox]:indeterminate:after{content:"";width:8px;height:2px;backgro
 .tiles .cols{display:flex;gap:1px}
 .tiles #allBox{width:41px}
 /* Lift dark ink on the charcoal palette without changing its original alpha. */
-body:not(.lightPaper) .sample img,.large:not(.light) img{filter:contrast(.42) brightness(1.65)}
+body:not(.lightPaper) .sample img,.large:not(.light) img{filter:var(--sample-filter,contrast(.42) brightness(1.65))}
 .lightPaper .sample,.large.light{background:#dbd9d3}
 .lightPaper:not(.tiles) .sample{margin-right:14px;padding:0 6px;border-radius:3px;justify-content:center}
 .lightPaper.tiles .sample{border-radius:3px;margin:0 16px}
@@ -495,9 +495,24 @@ body.busy,body.busy *{cursor:progress!important}
  --ink:#edf4ec;--dim:#b5cabe;--select:#355e4e;--blue:#a6e3bf;--teal:#9de0d1;--warn:#f7ca97
 }
 :root[data-theme=paper]{
- color-scheme:light;--base:#ecebe6;--panel:#f8f7f3;--raised:#fffefa;--line:#d5d5cf;--subtle:#bec2bf;
+ --base:#ecebe6;--panel:#f8f7f3;--raised:#fffefa;--line:#d5d5cf;--subtle:#bec2bf;
  --ink:#232d34;--dim:#505d65;--select:#c7dfec;--blue:#175e85;--teal:#12674e;--warn:#8c4118;
- --on-accent:#fff;--accent-hover:#124965;--danger:#a72e25
+}
+:root[data-theme=mist]{
+ --base:#e5ebef;--panel:#f1f5f7;--raised:#f9fcfd;--line:#cbd5dc;--subtle:#afbdc7;
+ --ink:#233342;--dim:#4d606e;--select:#c5dcec;--blue:#235979;--teal:#15634f;--warn:#84421f
+}
+:root[data-theme=sage]{
+ --base:#e5ece7;--panel:#f1f5f0;--raised:#fafcf8;--line:#ccd7ce;--subtle:#afc0b6;
+ --ink:#253832;--dim:#4d6159;--select:#c5e0d3;--blue:#215e50;--teal:#196253;--warn:#864321
+}
+:root[data-theme=rose]{
+ --base:#efe7e7;--panel:#f8f3f2;--raised:#fffbf9;--line:#ddd0d0;--subtle:#c8b7ba;
+ --ink:#3b3036;--dim:#66555c;--select:#ead1d8;--blue:#804058;--teal:#156251;--warn:#8c4118
+}
+:root:is([data-theme=paper],[data-theme=mist],[data-theme=sage],[data-theme=rose]){
+ color-scheme:light;--on-accent:#fff;--accent-hover:color-mix(in srgb,var(--blue) 85%,#000);
+ --danger:#a72e25;--sample-filter:brightness(.14)
 }
 :root[data-theme]:not([data-theme=graphite]){
  --surface:var(--panel);--tile:color-mix(in srgb,var(--base) 50%,var(--panel));--field:var(--base);
@@ -507,7 +522,7 @@ body.busy,body.busy *{cursor:progress!important}
  --inactive:color-mix(in srgb,var(--dim) 70%,var(--panel));--chosen:var(--select);--accent:var(--blue);
  --hint:var(--raised);--hover-accent:color-mix(in srgb,var(--select) 80%,var(--blue))
 }
-:root[data-theme=paper] body:not(.lightPaper) .sample img,:root[data-theme=paper] .large:not(.light) img{filter:brightness(.14)}
+
 .brand{cursor:pointer;gap:5px;position:relative}
 .brand button{width:31px;height:32px}
 .brand:hover button,.brand:focus-within button{background:var(--hover,var(--subtle))}
@@ -521,15 +536,18 @@ body.busy,body.busy *{cursor:progress!important}
 .prefLabel span{margin-left:auto;font-size:12px;font-weight:400;color:var(--teal)}
 .prefLabel span.missing{color:var(--warn)}
 #content .prefLabel label{display:block;margin:0;color:inherit;font-size:13px}
-.prefPalette{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;padding:13px 0 16px;text-align:center}
+.prefPalette{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px 12px;padding:11px 0 14px;text-align:center}
 .prefPalette button{height:auto;width:100%;padding:3px;border:1px solid var(--subtle);margin-bottom:4px}
 .prefPalette button[aria-pressed=true]{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
 .prefPalette button:focus-visible{outline-offset:3px}
 .prefPalette button[aria-pressed=true]+span{color:var(--blue)}
-.prefPalette svg{width:100%;height:auto;stroke:none;fill:#24262b;color:#b7d5ff}
+.prefPalette svg{width:100%;height:auto;max-height:48px;stroke:none;fill:#24262b;color:#b7d5ff}
 .prefPalette [data-choice=ocean] svg{fill:#192c40;color:#90d9ff}
 .prefPalette [data-choice=forest] svg{fill:#20362c;color:#a6e3bf}
 .prefPalette [data-choice=paper] svg{fill:#ecebe6;color:#175e85}
+.prefPalette [data-choice=mist] svg{fill:#e5ebef;color:#235979}
+.prefPalette [data-choice=sage] svg{fill:#e5ece7;color:#215e50}
+.prefPalette [data-choice=rose] svg{fill:#efe7e7;color:#804058}
 .prefPalette [data-choice=system] svg{background:linear-gradient(120deg,#24262b 50%,#ecebe6 50%);border-radius:4px;fill:none;color:#678baa}
 .prefPalette path{stroke:currentColor;fill:none;opacity:.45}
 .prefPalette path:last-child{opacity:1;stroke-width:3}

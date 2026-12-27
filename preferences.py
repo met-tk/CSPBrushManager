@@ -11,7 +11,7 @@ import library as lib
 import safeio as io
 import snapshots
 
-THEMES = ('graphite', 'ocean', 'forest', 'paper', 'system')
+THEMES = ('graphite', 'ocean', 'forest', 'paper', 'mist', 'sage', 'rose', 'system')
 TOOL = lib.DB.relative_to(lib.CELSYS)
 EXE = lib.PAINT.name
 DEFAULT = dict(theme='graphite', follow=False, database='', program='')

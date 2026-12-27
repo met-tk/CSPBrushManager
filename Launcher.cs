@@ -42,6 +42,7 @@ internal static class Launcher
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_BORDER_COLOR = 34;
     private const int DWMWCP_ROUND = 2;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
     private const uint SWP_NOSIZE = 0x0001;
@@ -398,18 +399,18 @@ internal static class Launcher
         return 96;
     }
 
-    private static void ApplyDarkDwm(IntPtr hwnd, bool roundCorners)
+    private static void ApplyFrameDwm(IntPtr hwnd, bool dark, Color border)
     {
         try
         {
-            int on = 1;
+            int on = dark ? 1 : 0;
             if (DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref on, sizeof(int)) != 0)
                 DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, ref on, sizeof(int));
-            if (roundCorners)
-            {
-                int pref = DWMWCP_ROUND;
-                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
-            }
+            int pref = DWMWCP_ROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+            // Windows 11 also draws a one-pixel DWM edge outside the resize gutter.
+            int colorRef = ColorTranslator.ToWin32(border);
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref colorRef, sizeof(int));
         }
         catch { }
     }
@@ -598,6 +599,9 @@ internal static class Launcher
         private bool _markerTagged;
         private bool _closingForUpdate;
         private bool _lastMaximized;
+        private bool _darkFrame = true;
+        private Color _frameEdge = Color.FromArgb(66, 68, 74);
+        private Color _webBackground = Color.FromArgb(34, 35, 38);
         public bool Ready;
         public string FailureReason;
         public Exception FatalError;
@@ -640,7 +644,7 @@ internal static class Launcher
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            ApplyDarkDwm(Handle, true);
+            ApplyFrameDwm(Handle, _darkFrame, _frameEdge);
             try
             {
                 MARGINS m = new MARGINS { cxLeftWidth = 1, cxRightWidth = 1, cyTopHeight = 1, cyBottomHeight = 1 };
@@ -742,14 +746,9 @@ internal static class Launcher
                 return 0;
             }
             _controller = createdController;
+            UpdateWebBackground();
             try
             {
-                ICoreWebView2Controller2 c2 = _controller as ICoreWebView2Controller2;
-                if (c2 != null)
-                {
-                    WebViewColor bg = new WebViewColor { A = 255, R = 34, G = 35, B = 38 };
-                    c2.put_DefaultBackgroundColor(bg);
-                }
                 ICoreWebView2Controller4 c4 = _controller as ICoreWebView2Controller4;
                 if (c4 != null)
                 {
@@ -829,9 +828,42 @@ internal static class Launcher
             return 0;
         }
 
+        private void UpdateWebBackground()
+        {
+            try
+            {
+                ICoreWebView2Controller2 c2 = _controller as ICoreWebView2Controller2;
+                if (c2 != null)
+                    c2.put_DefaultBackgroundColor(new WebViewColor {
+                        A = 255, R = _webBackground.R, G = _webBackground.G, B = _webBackground.B
+                    });
+            }
+            catch (COMException) { }
+        }
+
+        private void ApplyFrameTheme(string message)
+        {
+            // Use the renderer's resolved CSS tokens, including live previews and system changes.
+            var match = System.Text.RegularExpressions.Regex.Match(message,
+                @"\Awin:theme:(light|dark):#([0-9a-fA-F]{6}):#([0-9a-fA-F]{6}):#([0-9a-fA-F]{6})\z");
+            if (!match.Success) return;
+            _darkFrame = match.Groups[1].Value == "dark";
+            BackColor = ColorTranslator.FromHtml("#" + match.Groups[2].Value);
+            _webBackground = ColorTranslator.FromHtml("#" + match.Groups[3].Value);
+            _frameEdge = ColorTranslator.FromHtml("#" + match.Groups[4].Value);
+            UpdateWebBackground();
+            ApplyFrameDwm(Handle, _darkFrame, _frameEdge);
+            Invalidate();
+        }
+
         private void HandleWindowCommand(string msg)
         {
             if (IsDisposed || !IsHandleCreated) return;
+            if (msg.StartsWith("win:theme:", StringComparison.Ordinal))
+            {
+                ApplyFrameTheme(msg);
+                return;
+            }
             switch (msg)
             {
                 case "win:ready":
@@ -918,7 +950,7 @@ internal static class Launcher
         {
             base.OnPaint(e);
             if (WindowState == FormWindowState.Maximized) return;
-            using (Pen border = new Pen(Color.FromArgb(66, 68, 74), 1f))
+            using (Pen border = new Pen(_frameEdge, 1f))
             {
                 e.Graphics.DrawRectangle(border, 0, 0, Math.Max(0, ClientSize.Width - 1), Math.Max(0, ClientSize.Height - 1));
             }
@@ -1193,7 +1225,7 @@ internal static class Launcher
                 return false;
             }
             SetProp(window, Marker, new IntPtr(1));
-            ApplyDarkDwm(window, true);
+            // External browsers manage their own frame from the page's color scheme.
             try
             {
                 Activate(window);
