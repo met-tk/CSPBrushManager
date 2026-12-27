@@ -2031,7 +2031,15 @@ function createDrawingGeometry(){
 // without tracing the rendered bitmap or altering unrelated lines.
 function createVectorGeometry(geo){
  const {distance,nearest,mix,sq,intersect}=geo
- const blend=(a,b,t)=>({...mix(a,b,t),w:a.w+(b.w-a.w)*t})
+ const blend=(a,b,t)=>{
+   const q={...mix(a,b,t),w:a.w+(b.w-a.w)*t}
+   // Width edits and inserted control points must retain color dynamics.
+   if(a.p!=null||b.p!=null)for(const k of ['p','tilt','speed','azimuth','twist']){
+     const x=a[k]??b[k],y=b[k]??x
+     if(x!=null)q[k]=x+(y-x)*t
+   }
+   return q
+ }
  function sample(points,step=3){
    if(points.length<2)return points
    const out=[points[0]]
@@ -3021,6 +3029,10 @@ function createPaintPad(){
    const layer=newArtLayer(base)
    layer.objects=list;layer.ink=!!list.length
    const g=layer.bitmap.getContext('2d')
+   // Appending to a vector layer does not invalidate any earlier stamps.
+   if(base?.vector&&list.length>base.objects.length&&base.objects.every((o,i)=>o===list[i])){
+     g.drawImage(base.bitmap,0,0);list=list.slice(base.objects.length)
+   }
    g.save();g.scale(scale,scale);renderObjects(g,list);g.restore()
    return publish(layer,base)
  }
@@ -3439,11 +3451,50 @@ function createPaintPad(){
  const vectorModes={control:'控制点',simplify:'简化矢量线',connect:'连接矢量线',pinch:'捏合矢量线',
    width:'修正线宽',redrawWidth:'重画线宽',redraw:'重画矢量线'}
  const isVectorEdit=t=>t==='vector'||t==='vectorDraw'||t==='vectorErase'
+ const vectorMarks=make(),vectorMask=make()
+ function vectorInk(b,images,sub,first){
+   // Retain the loaded material and both swatches with the vector. Replay
+   // from the same seed when an object is moved, edited, or redrawn.
+   // Nodes already store the pressure-adjusted width.
+   const pen={...b,pressure:{...b.pressure,size:null}}
+   return (g,o)=>{
+     if(vectorMarks.width!==g.canvas.width||vectorMarks.height!==g.canvas.height){
+       vectorMarks.width=g.canvas.width;vectorMarks.height=g.canvas.height
+     }
+     const out=vectorMarks.getContext('2d',{willReadFrequently:true})
+     let seed=first
+     const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+     const r=prepareInk(pen,images,o.style.line,out,o.style.size,random,true,sub)
+     addSecondary(r,images)
+     const nodes=o.closed?o.points.concat(o.points[0]):o.points
+     if(b.taper||r.second?.b.taper){
+       r.totalLength=0
+       for(let i=1;i<nodes.length;i++)r.totalLength+=geo.distance(nodes[i-1],nodes[i])
+       if(r.second)r.second.totalLength=r.totalLength
+     }
+     for(let i=0;i<nodes.length;i++){
+       const a=nodes[i-1],z=nodes[i]
+       // A sparse edited segment can span very different endpoint widths.
+       const n=i?clamp(Math.ceil(Math.abs(z.w-a.w)),1,1024):1
+       for(let j=1;j<=n;j++){
+         const q=j===n?z:vectors.blend(a,z,j/n)
+         r.size=q.w;r.speed=q.speed;r.tilt=q.tilt;r.azimuth=q.azimuth;r.twist=q.twist
+         plot(r,q.x,q.y,q.p??1)
+       }
+     }
+     if(!r.bounds)return
+     const [x,y,right,bottom]=r.bounds,w=right-x,h=bottom-y
+     const {surface,sx,sy}=materialSurface(r,x,y,w,h,vectorMask)
+     g.drawImage(surface,sx,sy,w,h,x/scale,y/scale,w/scale,h/scale)
+     out.clearRect(x,y,w,h)
+   }
+ }
  function vectorLine(g,o){
    if(o.style.tips?.length)return strokePath(g,o)
    const nodes=o.points,w=p=>Math.max(0,(p.w??o.style.size)/2)
    if(o.closed&&o.style.paint!==1){g.fillStyle=o.style.fill;g.fill(pathFrom(nodes,true),'evenodd')}
    if(o.style.paint===0)return
+   if(o.style.ink)return o.style.ink(g,o)
    g.fillStyle=o.style.line
    // Assemble the stroke as a single coverage path. A translucent stroke
    // should not accumulate at every joint or self-crossing of the centerline.
@@ -3488,7 +3539,10 @@ function createPaintPad(){
    const t=r.art,opt=r.opt={...r.b.vector}
    if(t==='vectorDraw'){
      r.style.paint=1
-     if(assets.tips.length)r.style.tips=assets.tips.map(t=>tint(t,r.style.line))
+     r.style.size=drawingSize(r.b)
+     if(r.b.jitter||r.b.secondary?.jitter||assets.tips.some(t=>t.colored||t.duotone))
+       r.style.ink=vectorInk(r.b,assets,bgColor,r.seed)
+     else if(assets.tips.length)r.style.tips=assets.tips.map(t=>tint(t,r.style.line))
      if(r.b.snap!==false){r.trace=strokeGuide(r.start);r.mirrors=symmetryForStroke()}
    }else if(t==='vector'){
      if(['control','redraw','pinch'].includes(opt.mode)){
@@ -3522,11 +3576,18 @@ function createPaintPad(){
  }
  function vectorPoint(r,point,e){
    const pt=r.trace?r.trace(point):point
-   const p=r.pen?clamp(response(r.curve,e.pressure>0?e.pressure:r.p??.5)):1
+   const p=r.pen?(e.pressure>0?clamp(response(r.curve,e.pressure)):r.p??.5):1
    r.p=p;r.last=pt
    const w=r.style.size*(r.force||r.opt.mode==='redrawWidth'?p:response(r.b.pressure.size,p))
    if(!r.points.length||geo.distance(pt,r.points.at(-1))*view.zoom>.35){
-     if(r.points.length<8192)r.points.push({x:pt.x,y:pt.y,w})
+     if(r.points.length<8192){
+       const q={x:pt.x,y:pt.y,w}
+       if(r.style.ink){
+         sampleDevice(r,e,pt.x,pt.y)
+         Object.assign(q,{p,speed:r.speed,tilt:r.tilt,azimuth:r.azimuth,twist:r.twist})
+       }
+       r.points.push(q)
+     }
    }
    if(r.opt.mode==='control'||r.opt.mode==='pinch'||r.opt.mode==='redraw')r.proposal=editSingle(r)
  }
@@ -3569,7 +3630,8 @@ function createPaintPad(){
  }
  function vectorEnd(r){
    const opts=r.opt,s=r.style,rad=s.size*.5
-   const trace=vectors.simplify(r.points,.32)
+   // A straight line can still have pressure, tilt or velocity changes.
+   const trace=s.ink&&(r.pen||r.b.dynamics||r.b.secondary?.dynamics)?r.points:vectors.simplify(r.points,.32)
    if(r.art==='vectorDraw'){
      if(trace.length===1)trace.push(geo.move(trace[0],.01,0))
      appendVector(trace,s,false,r.mirrors)
@@ -6542,6 +6604,48 @@ function createPaintPad(){
    }
    return spacing
  }
+ // Use unfiltered pen positions to retain deliberate turns and pen lift.
+ // Feeding the stabilized path back into these tests rounds off the corner
+ // and invents motion after the stylus has stopped moving.
+ function freehandInput(r,e,x,y,p){
+   const prev=r.input
+   if(!prev){r.input={x,y,p,time:e.timeStamp};return}
+   const dx=x-prev.x,dy=y-prev.y,len=Math.hypot(dx,dy)
+   if(len<.01)return
+   const ux=dx/len,uy=dy/len
+   if(r.b.sharpenCorner&&Math.min(prev.len,len)*view.zoom>=1&&prev.ux*ux+prev.uy*uy<.1){
+     if(Math.hypot(r.last.x-prev.x,r.last.y-prev.y)>.01)plot(r,prev.x,prev.y,prev.p)
+     if(r.trail?.length)r.trail.at(-1).corner=true
+   }
+   const elapsed=e.timeStamp-prev.time
+   if(elapsed>0){
+     const speed=len*1000/elapsed
+     if(r.b.taper?.speed||r.second?.b.taper?.speed){
+       r.startSpeed??=speed;r.endSpeed=speed
+       if(r.second){r.second.startSpeed=r.startSpeed;r.second.endSpeed=speed}
+     }
+     if(r.pen&&r.b.stickness){
+       const drop=prev.p-p
+       r.flick=drop>0&&elapsed<=100?{ux,uy,speed,drop:drop+(r.flick?.drop||0)}:null
+     }
+   }
+   r.input={x,y,p,time:e.timeStamp,ux,uy,len}
+ }
+ function taperLift(r,e){
+   const f=r.flick
+   if(!f||f.drop<.03||e.timeStamp-r.input.time>100||!(e.clientX||e.clientY))return
+   // Estimate the travel of a flexible nib for at most 40 ms. Shrink the
+   // footprint along that distance, without feeding zero to inverted curves.
+   const distance=Math.min(96,3*r.size+10,f.speed*.04)*r.b.stickness/100
+   const {x,y,p}=r.last
+   const to={x:x+distance*f.ux,y:y+distance*f.uy}
+   const end=r.trace?r.trace(to):to,length=Math.hypot(end.x-x,end.y-y)
+   if(length<.1||length>distance*1.5)return
+   for(const tip of r.second?[r,r.second]:[r])
+     tip.lift={size:tip.size,start:tip.distance,length}
+   if(r.trail?.length)r.trail.at(-1).corner=true
+   plot(r,end.x,end.y,p)
+ }
  function sample(r,e){
    const pt=sheetPoint(e.clientX-r.box.left,e.clientY-r.box.top)
    const {x,y}=r.trace?r.trace(pt):pt
@@ -6567,10 +6671,16 @@ function createPaintPad(){
      }else warpDab(r,x,y,0,0,p,e.altKey)
      r.last={x,y,p}
    }else{
+     if(!e.release&&(r.b.sharpenCorner||r.pen&&r.b.stickness||r.b.taper?.speed||r.second?.b.taper?.speed))
+       freehandInput(r,e,x,y,p)
      if(r.last&&r.b.stabilization&&!e.release){
        const velocity=Math.min(1,(r.speed||0)/1600)
-       const speed=r.b.stabilizeBySpeed?(r.b.stabilizeMode?1-.7*velocity:1+.65*(1-velocity)):1
-       const gain=1/(1+Math.max(0,r.b.stabilization-2)*.022*speed)
+       let strength=r.b.stabilization
+       if(r.b.stabilizeBySpeed){
+         if(r.b.stabilizeMode)strength*=1-.7*velocity
+         else if(strength<30)strength=Math.min(30,strength*(1+.65*(1-velocity)))
+       }
+       const gain=1/(1+strength*.022)
        plot(r,r.last.x+(x-r.last.x)*gain,r.last.y+(y-r.last.y)*gain,p)
      }else plot(r,x,y,p)
    }
@@ -6578,15 +6688,20 @@ function createPaintPad(){
  // Measured from isolated CSP stamps at 5% minimum. The pen-up pass
  // knows the complete path, so percentages and the end distance are exact.
  function taperAt(r,distance){
+   if(r.lift)r.size=r.lift.size*clamp(1-(distance-r.lift.start)/r.lift.length)
    const t=r.b.taper
    if(!t)return
    const length=r.totalLength
    if(length==null||length<.1){r.edge=1;return}
-   if(t.mode===2){r.edge=t.end?clamp(1-distance/t.end):1;return}
+   // Slow movement weakens the effect. Use independent endpoint velocities
+   // so that speeding up halfway through a stroke cannot redraw its start.
+   const weight=speed=>t.speed?clamp((speed??r.speed??1000)/1000):1
+   if(t.mode===2){r.edge=t.end?clamp(1-distance/t.end*weight(r.startSpeed)):1;return}
    const scaleBy=t.mode===1?length:1
    const start=t.start?distance/(t.start*scaleBy):1
    const end=t.end?(length-distance)/(t.end*scaleBy):1
-   r.edge=Math.sin(Math.PI*.5*clamp(Math.min(start,end)))
+   const ramp=(fraction,speed)=>1-(1-Math.sin(Math.PI*.5*clamp(fraction)))*weight(speed)
+   r.edge=Math.min(ramp(start,r.startSpeed),ramp(end,r.endSpeed))
  }
  function beginReplay(r){
    if(r.drag||r.warp||r.clone||r.b.continuous||r.second?.b.continuous||!(r.b.taper||r.second?.b.taper||r.b.correction))return
@@ -6601,8 +6716,9 @@ function createPaintPad(){
    if(!c?.amount||points.length<3)return points
    const span=clamp(Math.round(c.amount*.13),1,13),power=c.amount/100
    return points.map((pt,i)=>{
-     if(!i||i===points.length-1)return pt
-     const radius=Math.min(i,span,points.length-1-i)
+     if(!i||i===points.length-1||pt.corner)return pt
+     let radius=Math.min(i,span,points.length-1-i)
+     for(let k=1;k<radius;k++)if(points[i-k].corner||points[i+k].corner){radius=k;break}
      let x=0,y=0,total=0
      for(let j=-radius;j<=radius;j++){
        const w=c.bezier?radius+1-Math.abs(j):1
@@ -6634,6 +6750,7 @@ function createPaintPad(){
        g.clearRect(0,0,g.canvas.width,g.canvas.height)
      }
      tip.index=0;tip.last=null;tip.distance=0;tip.totalLength=length
+     if(tip.lift)tip.lift.start=length-tip.lift.length
      tip.order=null;tip.ribbonPoint=null;tip.ribbonTile=null;tip.ribbonEnded=false
      tip.ribbonImage=null
    }
@@ -7618,6 +7735,7 @@ function createPaintPad(){
        if(e.clientX||e.clientY)sample(r,{clientX:e.clientX,clientY:e.clientY,pressure:r.raw,release:true,altKey:e.altKey})
      }
    }
+   if(e?.type==='pointerup'&&r.pen&&r.flick)taperLift(r,e)
    if(r.trail)replayStroke(r,sheet)
    endEffects(r)
    present();record=null
