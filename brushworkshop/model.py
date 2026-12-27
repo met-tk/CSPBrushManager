@@ -28,7 +28,7 @@ def _group(key):
         return 'color'
     if key.startswith(('BrushRevision', 'BrushUseRevision', 'Flicker', 'Stickness',
                        'BrushIn', 'BrushOut', 'BrushUseIn', 'BrushUseOut',
-                       'BrushSharpen', 'BrushAdjustVelocity')) and key != 'BrushInterval':
+                       'BrushSharpen', 'BrushAdjustVelocity', 'BrushEnableSnap')) and key != 'BrushInterval':
         return 'correction'
     if key in ('BrushInterval', 'BrushAutoIntervalType', 'BrushAdjustFlowByInterval',
                'BrushContinuousPlot', 'BrushRibbon', 'BrushBlendPatternByDarken') or key.startswith('BrushPatternOrder'):
@@ -74,7 +74,7 @@ LIMITS = {
     'BrushWaterColor': (0, 2), 'BrushMixColor': (0, 100), 'BrushMixAlpha': (0, 100),
     'BrushMixColorExtension': (0, 100), 'BrushBlur': (0, 200), 'BrushLMSLinearity': (0, 4),
     'BrushWaterEdgeRadius': (.1, 20), 'BrushWaterEdgeAlphaPower': (0, 100),
-    'BrushHueChange': (-180, 360), 'BrushSaturationChange': (-100, 100), 'BrushValueChange': (-100, 100),
+    'BrushHueChange': (-360, 360), 'BrushSaturationChange': (-100, 100), 'BrushValueChange': (-100, 100),
     'BrushStrokeHueChange': (0, 180), 'BrushStrokeSaturationChange': (0, 100),
     'BrushStrokeValueChange': (0, 100), 'BrushStrokeSubColor': (0, 100),
     'BrushSubColor': (0, 100), 'FlickerReduction': (0, 100), 'BrushRevision': (0, 100),
@@ -130,21 +130,34 @@ def _numeric(value, low, high, integer=False):
 
 DYNAMIC_SOURCES = ('tilt', 'velocity', 'random')
 INVERTED = [[0., 1.], [1., 0.]]
+_COLOR_DEFAULTS = {key: value for key, value in brush_defaults().items()
+                   if key in stroke.HSV_EFFECTORS or key == 'BrushSubColorEffector'}
 
 
-def dynamic_info(blob):
+def _effect(v, channel):
+    """An edit on an older source must keep the other native color defaults."""
+    blob = v.get(channel)
+    return _COLOR_DEFAULTS.get(channel) if blob is None else blob
+
+
+def dynamic_info(blob, channel=None):
     """Raw controls for the editor, independent of the live input device."""
     parts = stroke.effector_parts(blob) if blob else [None] * 3
     flags = stroke.flags(blob)
     result = {}
     for i, key in enumerate(DYNAMIC_SOURCES, 1):
-        value = stroke.u(blob, 12 + 4 * i) if blob else (100 if i == 1 else 0)
-        channel = dict(enabled=bool(flags & (16 << i)), floor=min(100, value))
+        if key == 'random':
+            value = stroke.random_floor(blob, channel) if blob else 0
+        else:
+            value = stroke.u(blob, 12 + 4 * i) if blob else (100 if i == 1 else 0)
+        setting = dict(enabled=bool(flags & (16 << i)), floor=min(100, value))
+        if key == 'random' and channel in stroke.HSV_EFFECTORS:
+            setting['min'] = -100
         if i < 3:
-            channel['points'] = parts[i] or INVERTED
+            setting['points'] = parts[i] or INVERTED
         if key == 'velocity':
-            channel['speed'] = stroke.u(blob, 40) if blob else 500
-        result[key] = channel
+            setting['speed'] = stroke.u(blob, 40) if blob else 500
+        result[key] = setting
     return result
 
 
@@ -162,7 +175,7 @@ def _graph(points):
     return data
 
 
-def dynamic_edit(old, key, edit):
+def dynamic_edit(old, key, edit, *, channel=None):
     """Only upgrade the legacy header when a velocity graph is actually set."""
     if key not in DYNAMIC_SOURCES or not isinstance(edit, dict) or type(edit.get('enabled')) is not bool:
         raise ValueError('动态输入无效')
@@ -179,7 +192,8 @@ def dynamic_edit(old, key, edit):
     flags = stroke.flags(old)
     struct.pack_into('>I', header, 8, flags | bit if edit['enabled'] else flags & ~bit)
     if 'floor' in edit:
-        struct.pack_into('>I', header, 12 + 4 * index, _numeric(edit['floor'], 0, 100, True))
+        minimum = -100 if key == 'random' and channel in stroke.HSV_EFFECTORS else 0
+        struct.pack_into('>i', header, 12 + 4 * index, _numeric(edit['floor'], minimum, 100, True))
     if 'speed' in edit:
         if key != 'velocity':
             raise ValueError('仅速度通道支持速度设置')
@@ -280,6 +294,24 @@ def _angle(v, prefix):
     return prefix + ('RotationEffectorInSpray' if v.get(prefix + 'UseSpray') else 'RotationEffector')
 
 
+_ANGLES = frozenset(prefix + 'RotationEffector' + suffix
+                    for prefix in ('Brush', 'Dual') for suffix in ('', 'InSpray'))
+_ROTATIONS = (0, 16, 32, 64, 128, 144, 160, 192)
+_SPRAY_ROTATIONS = _ROTATIONS + (256, 384, 512, 640)
+
+
+def _set_angle(v, key, mode, *, legacy=False):
+    particles = key.endswith('InSpray')
+    if key not in _ANGLES or type(mode) is not int or mode not in (
+            _SPRAY_ROTATIONS if particles or legacy else _ROTATIONS):
+        raise ValueError('笔尖旋转方式无效')
+    # Low capability bits, e.g. 1 vs 3, belong to the native channel.
+    old = v.get(key)
+    if old is None:
+        old = 1 if particles else 3
+    v[key] = (old & ~1008) | mode
+
+
 def compose(a, b, recipe):
     """A fresh settings dictionary. Both donors and the source .todb stay immutable."""
     if not isinstance(recipe, dict):
@@ -336,15 +368,16 @@ def compose(a, b, recipe):
     for prefix, field in [('Brush', 'rotationMode'), ('Dual', 'dualRotationMode')]:
         if field not in recipe:
             continue
-        mode = recipe[field]
-        if type(mode) is not int or mode not in (0, 16, 32, 64, 128, 144, 160, 192, 256, 384):
-            raise ValueError('笔尖旋转方式无效')
-        key = _angle(v, prefix)
-        v[key] = ((v.get(key) or 3) & ~496) | mode
+        _set_angle(v, _angle(v, prefix), recipe[field], legacy=True)
+    angles = recipe.get('angles', {})
+    if not isinstance(angles, dict):
+        raise ValueError('笔尖旋转方式无效')
+    for key, mode in angles.items():
+        _set_angle(v, key, mode)
     for key, edit in curves.items():
         if key not in EFFECTS:
             raise ValueError('不支持的压感通道')
-        v[key] = pressure_edit(v.get(key), edit)
+        v[key] = pressure_edit(_effect(v, key), edit)
     inputs = recipe.get('inputs', {})
     if not isinstance(inputs, dict):
         raise ValueError('动态设置无效')
@@ -352,7 +385,7 @@ def compose(a, b, recipe):
         if channel not in EFFECTS or not isinstance(edits, dict):
             raise ValueError('不支持的动态通道')
         for key, edit in edits.items():
-            v[channel] = dynamic_edit(v.get(channel), key, edit)
+            v[channel] = dynamic_edit(_effect(v, channel), key, edit, channel=channel)
     return v
 
 
@@ -360,10 +393,12 @@ def panel(v):
     values = {k: v[k] for k in LIMITS if v.get(k) is not None}
     values.setdefault('BrushPatternOrderType2', v.get('BrushPatternOrderType') or 0)
     values.setdefault('BrushUseWaterColor2', v.get('BrushUseWaterColor') or 0)
+    values.setdefault('DualBlendPatternByDarken2', v.get('DualBlendPatternByDarken') or 0)
+    values.setdefault('BrushChangeColorTarget', 1)
     targets = stroke.taper_fields(v.get('BrushInOutTarget') or brush_defaults()['BrushInOutTarget'])
-    return dict(values=values, rotationMode=(v.get(_angle(v, 'Brush')) or 0) & 496,
-                dualRotationMode=(v.get(_angle(v, 'Dual')) or 0) & 496,
+    return dict(values=values, rotationMode=(v.get(_angle(v, 'Brush')) or 0) & 1008,
+                dualRotationMode=(v.get(_angle(v, 'Dual')) or 0) & 1008,
                 taper={name: dict(enabled=enabled, floor=floor)
                        for name, (_, enabled, floor) in targets.items()},
-                curves={k: pressure_info(v.get(k)) for k in EFFECTS},
-                inputs={k: dynamic_info(v.get(k)) for k in EFFECTS})
+                curves={k: pressure_info(_effect(v, k)) for k in EFFECTS},
+                inputs={k: dynamic_info(_effect(v, k), k) for k in EFFECTS})

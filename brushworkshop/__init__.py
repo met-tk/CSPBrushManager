@@ -28,7 +28,7 @@ ATTACHMENTS = ('registered', 'paperSource', 'dualTipSource', 'dualPaperSource')
 PALETTE_PAGE = 24
 FIELDS = {'name', 'base', 'partner', 'initial', 'tip', 'combine', 'groups', 'rotationMode',
           'noTexture', 'noDualTexture', 'values', 'curves', 'inputs', 'locks', 'tipOrder', 'dualTipOrder',
-          'dualRotationMode', 'taper', 'previewDpi', *ATTACHMENTS}
+          'dualRotationMode', 'angles', 'taper', 'previewDpi', *ATTACHMENTS}
 
 
 def _reference_name(name):
@@ -367,6 +367,19 @@ class Workshop:
         if custom:
             active[0] = ['custom']
         b = stroke.paint_settings({'trial': dict(v=v, active=active, NodeInputOp=10)}, 'trial')
+        # An enabled switch with zero amounts makes no visible change. Hidden
+        # HSV graphs and the target should not create duplicate trial strokes.
+        jitter = b['jitter']
+        for i, name in enumerate(('hue', 'saturation', 'value', 'subColor')):
+            if 'tip' not in jitter or not jitter['tip'][i]:
+                b['pressure'].pop(name, None)
+                b['dynamics'].pop(name, None)
+        for kind in ('tip', 'stroke'):
+            if not any(jitter.get(kind, ())):
+                jitter.pop(kind, None)
+        if not any(any(jitter.get(kind, ())[:3]) for kind in ('tip', 'stroke')):
+            jitter.pop('target', None)
+        sub_mix = any(jitter.get(kind) and jitter[kind][3] for kind in ('tip', 'stroke'))
         for channel in (b, b.get('secondary')):
             if not channel:
                 continue
@@ -374,8 +387,12 @@ class Workshop:
                 if channel.get(feature):
                     continue
                 for k in list(channel):
+                    if channel is b and sub_mix and k in ('mixPerceptual', 'mixLinearity'):
+                        continue
                     if k.startswith(feature):
                         del channel[k]
+            if not channel.get('mixPerceptual'):
+                channel.pop('mixLinearity', None)
             if channel.get('tips'):
                 channel.pop('hardness', None)
             else:

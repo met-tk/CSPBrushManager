@@ -166,18 +166,22 @@ _STROKE_TOOLS = _AREA_PENS | _POLY_TOOLS | {
 }
 
 
+def _drawing_type(v):
+    if _ink_mode(v) == 27:
+        return 'eraser'
+    if not _mix_enabled(v):
+        return None
+    if v.get('BrushMixColor') == v.get('BrushMixAlpha') == 0:
+        if v.get('BrushWaterColor') == 1:
+            return 'smudge' if v.get('BrushBlur') == 0 else 'blur'
+        return 'blend'
+    return 'watercolor'
+
+
 def tool_type(v):
     pair = v.get('NodeInputOp'), v.get('NodeOutputOp')
     if pair in ((10, 10), (11, 11)):
-        if _ink_mode(v) == 27:
-            return 'eraser'
-        if not _mix_enabled(v):
-            return None
-        if v.get('BrushMixColor') == v.get('BrushMixAlpha') == 0:
-            if v.get('BrushWaterColor') == 1:
-                return 'smudge' if v.get('BrushBlur') == 0 else 'blur'
-            return 'blend'
-        return 'watercolor'
+        return _drawing_type(v)
     if pair == (10, 20):
         return 'selectionEraser' if v.get('SelectCreateType') == 2 else 'selectionPen'
     if pair == (31, 20):
@@ -477,7 +481,19 @@ def effector_parts(blob):
     return curves
 
 
-def input_dynamics(blob):
+HSV_EFFECTORS = frozenset(('BrushHueChangeEffector', 'BrushSaturationChangeEffector',
+                           'BrushValueChangeEffector'))
+
+
+def random_floor(blob, channel=None):
+    """The random minimum is a signed percentage on HSV change only."""
+    # Raw consumers may have only the native blob. All paint paths supply
+    # its channel so a negative minimum can't escape into size or opacity.
+    minimum = -100 if channel is None or channel in HSV_EFFECTORS else 0
+    return max(minimum, min(100, unpack('>i', blob, 24)[0]))
+
+
+def input_dynamics(blob, channel=None):
     """Companion to pressure_curve for tilt, velocity and random inputs."""
     active = flags(blob)
     if not active & 0xe0:
@@ -494,7 +510,7 @@ def input_dynamics(blob):
                                     speed=max(1, min(10000, u(blob, 40))),
                                     points=velocity or [[0., 1.], [1., 0.]])
     if active & 128:
-        dynamics['random'] = min(100, u(blob, 24)) / 100
+        dynamics['random'] = random_floor(blob, channel) / 100
     return dynamics
 
 def pressure_curve(blob):
@@ -688,10 +704,15 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
     spacing = tip('Interval', 10, .1, 2000) / 100 if not mode else AUTO_SPACING[mode]
     spray = bool(tip('UseSpray'))
     ribbon = bool(tips and tip('Ribbon') and not spray)
-    rotation = 'RotationInSpray' if spray else 'Rotation'
-    rotation_mask = int(tip('RotationEffectorInSpray' if spray else
-                            'RotationEffector', 0, 0, 0xffffffff))
-    random_key = 'RotationRandomInSpray' if spray else 'RotationRandomScale'
+    def direction(particles):
+        mask = int(tip('RotationEffectorInSpray' if particles else 'RotationEffector', 0, 0, 0xffffffff))
+        random_key = 'RotationRandomInSpray' if particles else 'RotationRandomScale'
+        return dict(rotation=tip('RotationInSpray' if particles else 'Rotation', 0, -360, 360),
+                    followDirection=bool(mask & 64), stylusDirection=bool(mask & 16),
+                    stylusRotation=bool(mask & 32),
+                    rotationRandom=tip(random_key, 100) * 1.8 if mask & 128 else 0)
+
+    spray_mask = int(tip('RotationEffectorInSpray', 0, 0, 0xffffffff)) if spray else 0
     # Older brushes have only the first generation of these fields.
     order = tip('PatternOrderType', 0, 0, 5)
     scale = number(texture + 'Scale', 100, 1, 10000)
@@ -703,9 +724,12 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
         scale = number('TextureScale2', scale, 1, 10000)
     # Opacity and color mixing apply to the composed stroke, once.
     mix = not secondary and not eraser and _mix_enabled(v)
+    # CSP retains the opacity graph but ignores it when Blend or Running
+    # Color controls transparency. Smear still responds to opacity input.
+    opacity_input = not secondary and (not mix or v.get('BrushWaterColor') == 2)
     blur = _paint_distance(v, prefix + 'Blur')
     pressure = dict(
-        size=curve('Size'), opacity=curve('Opacity', not secondary), flow=curve('Flow'),
+        size=curve('Size'), opacity=curve('Opacity', opacity_input), flow=curve('Flow'),
         thickness=curve('Thickness'), spacing=curve('Interval', not mode and not ribbon),
         texture=pressure_curve(v.get(texture + 'DensityEffector')) if textures else None,
         spraySize=curve('SpraySize', spray), sprayDensity=curve('SprayDensity', spray),
@@ -714,14 +738,14 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
     )
     dynamics = {}
     for label, suffix, enabled in (
-            ('size', 'Size', True), ('opacity', 'Opacity', not secondary), ('flow', 'Flow', True),
+            ('size', 'Size', True), ('opacity', 'Opacity', opacity_input), ('flow', 'Flow', True),
             ('thickness', 'Thickness', True), ('spacing', 'Interval', not mode and not ribbon),
             ('texture', 'Density', bool(textures)), ('spraySize', 'SpraySize', spray),
             ('sprayDensity', 'SprayDensity', spray), ('mixAmount', 'MixColor', mix),
             ('mixDensity', 'MixAlpha', mix), ('mixBlur', 'Blur', mix)):
         if enabled:
             key = (texture if label == 'texture' else prefix) + suffix + 'Effector'
-            if extra := input_dynamics(v.get(key)):
+            if extra := input_dynamics(v.get(key), key):
                 dynamics[label] = extra
     return dict(
         size=size(prefix + 'Size', 1), opacity=1 if secondary else number('Opacity', 100) / 100,
@@ -729,10 +753,9 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
         flow=tip('Flow', 100) / 100, hardness=tip('Hardness', 100) / 100,
         thickness=tip('Thickness', 100, 1, 1000) / 100,
         vertical=bool(tip('VerticalThicknes')),
-        rotation=tip(rotation, 0, -360, 360), followDirection=bool(rotation_mask & 64),
-        stylusDirection=bool(rotation_mask & 16), stylusRotation=bool(rotation_mask & 32),
-        towardCenter=spray and bool(rotation_mask & 256),
-        rotationRandom=tip(random_key, 100) * 1.8 if rotation_mask & 128 else 0,
+        **direction(spray), towardCenter=bool(spray_mask & 256),
+        wholeSprayDirection=bool(spray_mask & 512),
+        sprayDirection=direction(False) if spray_mask & 512 else None,
         spacing=spacing, minPixel=bool(tip('AtLeast1Pixel')),
         patternOrder=int(order) if tips else 0,
         flipX=int(tip('PatternReverseHorizontal', 0, 0, 3)) if tips else 0,
@@ -1009,6 +1032,33 @@ def _tool_settings(primary, v):
         )
 
 
+def _color_jitter(primary, v):
+    # Keep the two switches independent. Per-stroke amplitudes are random,
+    # per-tip amounts are signed adjustments controlled by their effectors.
+    channels = (('hue', 'HueChange', -360, 360), ('saturation', 'SaturationChange', -100, 100),
+                ('value', 'ValueChange', -100, 100), ('subColor', 'SubColor', 0, 100))
+    jitter = {}
+    if v.get('BrushChangePatternColor'):
+        jitter['tip'] = [_paint_number(v, 'Brush' + suffix, 0, low, high)
+                         for _, suffix, low, high in channels]
+        for name, suffix, _, _ in channels:
+            key = 'Brush' + suffix + 'Effector'
+            blob = v.get(key)
+            primary['pressure'][name] = pressure_curve(blob)
+            # Old tools can omit these fields. Match the native default
+            # written by the SUT exporter, but respect an explicit flags=0.
+            if blob is None and key in HSV_EFFECTORS:
+                primary['dynamics'][name] = dict(random=-1.)
+            elif extra := input_dynamics(blob, key):
+                primary['dynamics'][name] = extra
+    if v.get('BrushChangeStrokeColor'):
+        jitter['stroke'] = [_paint_number(v, 'BrushStroke' + suffix, 0, 0, 180 if name == 'hue' else 100)
+                            for name, suffix, _, _ in channels]
+    if jitter:
+        jitter['target'] = int(_paint_number(v, 'BrushChangeColorTarget', 1, 0, 2))
+    return jitter
+
+
 def paint_settings(params, uid):
     """Export the selected tool's controls, never material paths or blobs."""
     item = params.get(uid)
@@ -1017,7 +1067,12 @@ def paint_settings(params, uid):
     v, active = item['v'], item['active']
     mode = _ink_mode(v) if item['NodeInputOp'] in (10, 11) else v.get('CompositeMode')
     mode = mode if type(mode) is int and 0 <= mode <= 255 else 0
-    tool_type = item.get('toolType') or 'brush'
+    # Library entries carry the type selected during assembly. A workshop
+    # recipe can change it through mixing, erasing or its second parent.
+    tool_type = item.get('toolType')
+    if 'toolType' not in item and item['NodeInputOp'] in (10, 11):
+        tool_type = _drawing_type(v)
+    tool_type = tool_type or 'brush'
     eraser = item['NodeInputOp'] == 12 or mode == 27 or tool_type == 'eraser'
     # A gradient can also erase. Keep its drag geometry and color stops.
     if eraser and (tool_type == 'brush' or item['NodeInputOp'] == 12):
@@ -1033,8 +1088,11 @@ def paint_settings(params, uid):
         dualSync=dual and bool(v.get('SyncDualBrushSize')),
         secondary=_paint_channel(v, *active[2:4], secondary=True) if dual else None,
     )
-    if tool_type == 'brush':
+    # Changing the ink family does not turn off dynamics or correction.
+    if tool_type in ('brush', 'watercolor', 'smudge', 'blur', 'blend', 'eraser'):
         primary['stabilization'] = _paint_number(v, 'FlickerReduction', 0)
+        primary['stickness'] = _paint_number(v, 'Stickness', 0)
+        primary['sharpenCorner'] = bool(v.get('BrushSharpenCorner'))
         primary['correctVelocity'] = bool(_paint_number(v, 'BrushAdjustVelocity', 1))
         primary['stabilizeBySpeed'] = bool(v.get('FlickerReductionBySpeed'))
         primary['stabilizeMode'] = _paint_number(v, 'FlickerReductionBySpeedType', 0, 0, 1)
@@ -1043,29 +1101,13 @@ def paint_settings(params, uid):
                 amount=_paint_number(v, 'BrushRevision', 10),
                 bySpeed=bool(v.get('BrushRevisionBySpeed')), byScale=bool(v.get('BrushRevisionByViewScale')),
                 bezier=bool(v.get('BrushRevisionBezier')))
-        if v.get('BrushUseWaterEdge'):
+        if not eraser and v.get('BrushUseWaterEdge'):
             primary['waterEdge'] = dict(
                 radius=_paint_distance(v, 'BrushWaterEdgeRadius', 3),
                 opacity=_paint_number(v, 'BrushWaterEdgeAlphaPower', 20) / 100,
                 darkness=_paint_number(v, 'BrushWaterEdgeValuePower', 0) / 100,
                 blur=_paint_distance(v, 'BrushWaterEdgeBlur'), after=bool(v.get('BrushWaterEdgeAfterDrag')))
-        if v.get('BrushChangePatternColor'):
-            for name, suffix in [('hue', 'HueChange'), ('saturation', 'SaturationChange'),
-                                 ('value', 'ValueChange'), ('subColor', 'SubColor')]:
-                blob = v.get('Brush' + suffix + 'Effector')
-                primary['pressure'][name] = pressure_curve(blob)
-                if extra := input_dynamics(blob):
-                    primary['dynamics'][name] = extra
-        primary['jitter'] = {
-            name: [_paint_number(v, prefix + channel, 0,
-                                 -high if name == 'tip' and channel != 'SubColor' else 0,
-                                 360 if name == 'tip' and channel == 'HueChange' else high)
-                   for channel, high in [('HueChange', 180), ('SaturationChange', 100),
-                                         ('ValueChange', 100), ('SubColor', 100)]]
-            for name, flag, prefix in [('tip', 'BrushChangePatternColor', 'Brush'),
-                                       ('stroke', 'BrushChangeStrokeColor', 'BrushStroke')]
-            if v.get(flag)
-        }
+        primary['jitter'] = {} if eraser else _color_jitter(primary, v)
     primary['snap'] = bool(_paint_number(v, 'BrushEnableSnap', _paint_number(v, 'ShapeEnableSnap', 1)))
     _tool_settings(primary, v)
     return primary
