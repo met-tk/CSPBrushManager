@@ -4326,7 +4326,7 @@ function createPaintPad(){
      value*=minimum+(1-minimum)*response(points,velocity/(velocity+speed*3))
    }
    if(extra.random!=null)value*=extra.random+(1-extra.random)*(r.random||Math.random)()
-   return clamp(value)
+   return clamp(value,extra.random<0?-1:0,1)
  }
  function response(points,p){
    if(!points?.length)return 1
@@ -4431,6 +4431,7 @@ function createPaintPad(){
    if(!keepHsv)hsv=rgbToHsv(...hexToRgb(fgColor))
    if(hexInput&&document.activeElement!==hexInput)hexInput.value=fgColor.toUpperCase()
    renderSwatchIcon();drawPicker()
+   studio?.onColorChange?.()
  }
  function swapColors(){
    const tmp=fgColor;fgColor=bgColor;bgColor=tmp
@@ -4471,6 +4472,7 @@ function createPaintPad(){
    else pop.showPopover()
  }
  const resetDiameter=()=>studio?.resetSize??brush.size
+ const freeDiameter=()=>!!studio||['brush','watercolor','blend','blur','smudge','eraser'].includes(brush.toolType)
  function drawingSize(b=brush){
    const slider=Number($('paintSize').value)
    return slider/(b.fixedViewSize?view.zoom:1)
@@ -4490,8 +4492,8 @@ function createPaintPad(){
  }
  function sizes(size){
    const slider=$('paintSize')
-   slider.max=studio?Math.max(300,Math.ceil(brush.size),Math.ceil(resetDiameter()),Math.min(10000,Math.ceil(size))):300
-   slider.min=studio ? .1 : .5
+   slider.max=freeDiameter()?Math.max(300,Math.ceil(brush.size),Math.ceil(resetDiameter()),Math.min(10000,Math.ceil(size))):300
+   slider.min=freeDiameter() ? .1 : .5
    const rounded=brush.pixel&&!erase?1:Math.round(clamp(size,+slider.min,+slider.max)*10)/10
    slider.value=rounded
    $('paintSizeValue').textContent=slider.value+' px'
@@ -4983,30 +4985,47 @@ function createPaintPad(){
    const ctx=c.getContext('2d',{willReadFrequently:true})
    ctx.drawImage(img,0,0,c.width,c.height)
    const image=ctx.getImageData(0,0,c.width,c.height),d=image.data
-   let low=255,high=0,alpha=255,sum=0,colored=0,weight=0
+   let colored=0,weight=0
    for(let i=0;i<d.length;i+=4){
-     const tone=(d[i]+d[i+1]+d[i+2])/3
-     low=Math.min(low,tone);high=Math.max(high,tone);sum+=tone;alpha=Math.min(alpha,d[i+3])
      weight+=d[i+3]
      if(Math.max(d[i],d[i+1],d[i+2])-Math.min(d[i],d[i+1],d[i+2])>12)colored+=d[i+3]
    }
-   // Grayscale materials accept the drawing color. Keep genuine RGB tips intact.
-   if(slot%2===0&&colored>weight*.0025){c.colored=true;return c}
-   const opaque=alpha>244&&high-low>60&&sum*4/d.length>127
+   // Keep native RGB tips intact. The preview PNG has no expression-color
+   // tag. An opaque, hard black/white image can itself be a color material.
+   if(slot%2===0){
+     if(colored>weight*.0025){c.colored=true;return c}
+     let light=0,opaque=0,black=0,white=0
+     for(let i=0;i<d.length;i+=4){
+       if(d[i+3]>240)opaque++
+       if(d[i]>8)light+=d[i+3]
+       if(d[i]<4)black+=d[i+3]
+       if(d[i]>251)white+=d[i+3]
+     }
+     if(weight&&opaque>c.width*c.height*.975&&black>weight*.15&&white>weight*.15&&
+         black+white>weight*.985){c.colored=true;return c}
+     if(weight&&light>weight*.0025){
+       const main=make(c.width,c.height),sub=make(c.width,c.height)
+       const primary=ctx.createImageData(c.width,c.height),secondary=ctx.createImageData(c.width,c.height)
+       for(let i=0;i<d.length;i+=4){
+         const a=d[i+3],s=Math.round(a*d[i]/255)
+         primary.data[i+3]=a-s;secondary.data[i+3]=s
+       }
+       main.getContext('2d').putImageData(primary,0,0)
+       sub.getContext('2d').putImageData(secondary,0,0)
+       c.duotone={main,sub}
+     }
+     return c
+   }
    // Contrast uses reciprocal scaling above zero and a linear range below.
    // CSP adjusts lightness before reversing the material density.
    const contrast=(channel?.textureContrast||0)/100,brightness=(channel?.textureBrightness||0)/200
    const slope=contrast<0?1+contrast:1/Math.max(1/255,1-contrast)
    for(let i=0;i<d.length;i+=4){
      const tone=(d[i]+d[i+1]+d[i+2])/765
-     if(slot%2===1){
-       // Most CSP paper thumbnails encode a black pattern in the alpha
-       // channel. White and transparent areas both have zero pigment.
-       const pigment=(1-tone)*d[i+3]/255
-       const adjusted=clamp((pigment-.5)*slope+.5-brightness)
-       d[i+3]=255*(reverse?1-adjusted:adjusted)
-     }
-     else if(opaque)d[i+3]*=1-tone
+     // White and transparent areas both have zero paper pigment.
+     const pigment=(1-tone)*d[i+3]/255
+     const adjusted=clamp((pigment-.5)*slope+.5-brightness)
+     d[i+3]=255*(reverse?1-adjusted:adjusted)
      d[i]=d[i+1]=d[i+2]=255
    }
    ctx.putImageData(image,0,0)
@@ -5733,11 +5752,31 @@ function createPaintPad(){
    g.fillStyle=color;g.fillRect(0,0,c.width,c.height)
    return c
  }
- function tintSequence(items,color,allowColor=false){
+ // Grayscale artwork stores two independent quantities, its coverage
+ // and the interpolation between the main (black) and sub (white) ink.
+ // Combine premultiplied masks with additive compositing to keep the alpha
+ // independent of the chosen colors, including at antialiased edges.
+ function twoTone(tip,color,sub,c=make(tip.width,tip.height)){
+   if(c.width!==tip.width||c.height!==tip.height){c.width=tip.width;c.height=tip.height}
+   if(c.lastTip===tip&&c.mainInk===color&&c.subInk===sub)return c
+   const g=c.getContext('2d')
+   tint(tip.duotone.main,color,c)
+   c.helper=tint(tip.duotone.sub,sub,c.helper)
+   g.globalCompositeOperation='lighter';g.drawImage(c.helper,0,0)
+   g.globalCompositeOperation='source-over'
+   c.lastTip=tip;c.mainInk=color;c.subInk=sub;c.colored=true
+   return c
+ }
+ function stampInk(r,tip,pair){
+   if(tip.colored||r.erase)return tip
+   if(tip.duotone)return r.duoBuffer=twoTone(tip,pair.color,pair.sub,r.duoBuffer)
+   return r.tintBuffer=tint(tip,pair.color,r.tintBuffer)
+ }
+ function tintSequence(items,color,allowColor=false,sub=bgColor){
    const seen=new Map()
    return items.map(tip=>{
      if(allowColor&&tip.colored)return tip
-     if(!seen.has(tip))seen.set(tip,tint(tip,color))
+     if(!seen.has(tip))seen.set(tip,allowColor&&tip.duotone?twoTone(tip,color,sub):tint(tip,color))
      return seen.get(tip)
    })
  }
@@ -5868,27 +5907,48 @@ function createPaintPad(){
    }
    g.putImageData(im,0,0)
  }
- function varyInk(color,values,random){
-   if(!values?.some(Boolean))return color
-   const [hue,saturation,brightness,sub]=values
-   const rgb=hexToRgb(color),other=hexToRgb(bgColor),f=random()*sub/100
-   const [h,s,v]=rgbToHsv(...rgb.map((c,i)=>c+(other[i]-c)*f))
-   const change=amount=>(random()*2-1)*amount
-   return rgbToHex(...hsvToRgb(h+change(hue),clamp(s+change(saturation)/100),clamp(v+change(brightness)/100)))
+ // A stroke has one palette. Each imprint derives its colors from that
+ // palette, never from the previous imprint or a newly selected swatch.
+ function shiftPalette(b,pair,values){
+   const [hue,saturation,value,blend]=values,target=b.jitter?.target??1
+   const change=hex=>{
+     if(!hue&&!saturation&&!value)return hex
+     const [h,s,v]=rgbToHsv(...hexToRgb(hex))
+     return rgbToHex(...hsvToRgb(h+hue,clamp(s+saturation/100),clamp(v+value/100)))
+   }
+   let main=target===2?pair.color:change(pair.color)
+   const sub=target===1?pair.sub:change(pair.sub)
+   if(blend)main=rgbToHex(...mixRgb(...hexToRgb(main),...hexToRgb(sub),
+     clamp(blend/100),b.mixPerceptual,b.mixLinearity))
+   return {color:main,sub}
  }
- function prepareInk(b,a,color,output,size,random=Math.random,allowColor=true){
-   color=varyInk(color,b.jitter?.stroke,random)
-   const tips=a.tips.length?tintSequence(a.tips,color,allowColor):[plain]
+ function strokePalette(b,color,sub,random){
+   const pair={color,sub},values=b.jitter?.stroke
+   if(!values?.some(Boolean))return pair
+   // Unlike the per-tip controls, these four sliders are random amplitudes.
+   return shiftPalette(b,pair,values.map((n,i)=>n*(n?(i===3?random():2*random()-1):0)))
+ }
+ function tipPalette(r,fx){
+   const v=r.b.jitter?.tip
+   if(!v||r.erase||r.clone)return r
+   return shiftPalette(r.b,r,[v[0]&&v[0]*fx('hue'),v[1]&&v[1]*fx('saturation'),
+     v[2]&&v[2]*fx('value'),v[3]&&v[3]*fx('subColor')])
+ }
+ function prepareInk(b,a,color,output,size,random=Math.random,allowColor=true,sub=bgColor){
+   const pair=strokePalette(b,color,sub,random)
+   const vary=!!b.jitter?.tip?.some(Boolean)
+   const tips=!a.tips.length?[plain]:vary?a.tips:tintSequence(a.tips,pair.color,allowColor,pair.sub)
    const pattern=!!a.texAlpha
-   return {b,tips,...textureField(b,a),colored:tips.some(t=>t.colored),color,index:0,pattern,size,output,random,p:1}
+   return {b,tips,...textureField(b,a),colored:tips.some(t=>t.colored||t.duotone),
+     ...pair,vary,index:0,pattern,size,output,random,p:1}
  }
  function addSecondary(r,a,preview=false){
    if(!r.b.dual||!r.b.secondary||!a.secondary||r.drag||r.clone||r.warp)return
    const b=r.b.secondary,target=r.output?.canvas||canvas
    const surface=make(target.width,target.height)
    const factor=(r.b.dualSync||preview)?r.size/Math.max(.1,r.b.size):1
-   const size=clamp(b.size*factor,.1,studio?10000:1000)
-   r.second=prepareInk(b,a.secondary,r.color||fgColor,surface.getContext('2d'),size,r.random,r.b.dualColor)
+   const size=clamp(b.size*factor,.1,10000)
+   r.second=prepareInk(b,a.secondary,r.color||fgColor,surface.getContext('2d'),size,r.random,r.b.dualColor,r.sub)
    r.second.mirrors=r.mirrors
    if(r.mixImage)r.coverage??=new Uint8ClampedArray(r.mixImage.width*r.mixImage.height)
  }
@@ -5993,18 +6053,18 @@ function createPaintPad(){
    ctx.putImageData(out,x,y)
  }
  function prepareMix(b,a,color,size,image,native=true,random=Math.random){
-   color=varyInk(color,b.jitter?.stroke,random)
+   const pair=strokePalette(b,color,bgColor,random)
    const mix={amount:native?b.mixAmount:.62,density:native?b.mixDensity:.8,
      stretch:native?b.mixStretch:.62,blur:native?b.mixBlur:0,
      perceptual:native?b.mixPerceptual:true,linearity:native?b.mixLinearity:1}
 
    const nativeMix=native&&(b.mixMode===2||mix.amount>.001||mix.density>.001)
-   return {b,random,mix,nativeMix,mixImage:image,fgRgb:hexToRgb(color),carry:{init:false,r:0,g:0,b:0,a:0},
+   return {b,random,mix,nativeMix,mixImage:image,fgRgb:hexToRgb(pair.color),carry:{init:false,r:0,g:0,b:0,a:0},
      smear:nativeMix&&b.mixMode===2?new Uint8ClampedArray(image.data.length):null,
      coverage:b.waterEdge?new Uint8ClampedArray(image.width*image.height):null,
      rawTips:a.tips.length?a.tips:null,
      ...textureField(b,a),
-     index:0,size,color,p:1}
+     index:0,size,...pair,p:1}
  }
  // Watercolor edge is measured from the stroke, never from the outline of
  // older paint on the sheet. Use a two-pass chamfer distance in device pixels.
@@ -6127,7 +6187,7 @@ function createPaintPad(){
  }
  function spraySpan(r,fx){
    const b=r.b
-   return clamp(b.spraySize*(b.spraySync?r.size/Math.max(.1,b.size):1)*fx('spraySize'),.3,300)
+   return clamp(b.spraySize*(b.spraySync?r.size/Math.max(.1,b.size):1)*fx('spraySize'),.1,10000)
  }
  function scatter(b,width,random=Math.random){
    return width*scale*.5*Math.pow(random(),.5*Math.pow(2,(b.sprayBias||0)/65))
@@ -6144,12 +6204,12 @@ function createPaintPad(){
    const b=r.b,fx=name=>influence(r,name,p)
    const pressureSize=r.force?p:fx('size')
    const width=Math.max(b.minPixel?1:0,r.size*pressureSize)
-   const thick=clamp(b.thickness*fx('thickness'),.01,4)
+   const thick=clamp(b.thickness*fx('thickness'),.01,10)
    const span=b.spray?spraySpan(r,fx):width
    const ratio=ribbon?1:b.spacing*fx('spacing')
    const spacing=ribbon?ribbon.length:Math.max(1,span*ratio)
    const density=ribbon?1:clamp(b.flow*fx('flow')*fx('opacity'))
-   const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),1,12):1
+   const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),1,100):1
    if(!ribbon&&span<.2||density<=0)return spacing
    const mixAmount=clamp(r.mix.amount*fx('mixAmount'),0,1)
    const mixDensity=clamp(r.mix.density*fx('mixDensity'),0,1)
@@ -6171,14 +6231,16 @@ function createPaintPad(){
    const texStrength=tex?clamp(b.textureDensity*fx('texture'),0,1):0
 
    for(let i=0;i<amount;i++){
-     const [fgR,fgG,fgB]=b.jitter?.tip?hexToRgb(tipVariation(r,fx)):r.fgRgb
+     const tip=!ribbon&&r.rawTips?tipAt(r):null
+     if(!ribbon&&r.rawTips&&!tip)break
+     const pair=ribbon||tip?.colored?r:tipPalette(r,fx)
+     const [fgR,fgG,fgB]=ribbon?.rgb??(pair===r?r.fgRgb:hexToRgb(pair.color))
+     const sourceRGB=ribbon?.colored||tip?.colored||tip?.duotone
      let x0,y0,x1,y1,bw,bh,dx,dy,maskData=null,analyticCircle=false
      if(ribbon){
        ;({x0,y0,x1,y1,mask:maskData}=ribbon)
        bw=x1-x0;bh=y1-y0
      }else{
-       const tip=r.rawTips?tipAt(r):null
-       if(r.rawTips&&!tip)break
        let w=span*scale,h=span*scale
        if(tip){
          const s=span*scale/Math.max(tip.width,tip.height)
@@ -6204,7 +6266,7 @@ function createPaintPad(){
          stampCtx.clearRect(0,0,bw,bh)
          stampCtx.save();stampCtx.translate(dx-x0,dy-y0)
          tipTransform(stampCtx,r,angle)
-         if(tip)stampCtx.drawImage(tip,-w/2,-h/2,w,h)
+         if(tip)stampCtx.drawImage(tip.duotone?stampInk(r,tip,pair):tip,-w/2,-h/2,w,h)
          else drawRound(stampCtx,r,'#ffffff',w,h,profile)
          stampCtx.restore()
          maskData=stampCtx.getImageData(0,0,bw,bh).data
@@ -6296,7 +6358,8 @@ function createPaintPad(){
      if(pureSmudge&&!blurOnly&&carry.a<.005&&!hasGround)continue
 
      // Pass 3: blend loaded pigment onto pixels in the dab bounding box.
-     const cr=Math.round(carry.r),cg=Math.round(carry.g),cb=Math.round(carry.b)
+     const baseR=Math.round(carry.r),baseG=Math.round(carry.g),baseB=Math.round(carry.b)
+     const pigment=sourceRGB?(hasGround?mixAmount:1):0
      const gRoundR=Math.round(gR),gRoundG=Math.round(gG),gRoundB=Math.round(gB)
      for(let py=0;py<bh;py++){
        const sy=y0+py,rowOff=(sy*cw+x0)*4,mRow=py*bw*4
@@ -6317,6 +6380,10 @@ function createPaintPad(){
          const m=clamp(deposited*opacity,0,1)
          const di=rowOff+px*4,dstA=buf[di+3]/255
          if(r.coverage){const i=di>>2;r.coverage[i]+=(255-r.coverage[i])*clamp(deposited)}
+         const sample=mRow+px*4
+         const cr=pigment?clamp(baseR+(maskData[sample]-fgR)*pigment,0,255):baseR
+         const cg=pigment?clamp(baseG+(maskData[sample+1]-fgG)*pigment,0,255):baseG
+         const cb=pigment?clamp(baseB+(maskData[sample+2]-fgB)*pigment,0,255):baseB
          if(r.smear){
            const layer=r.smear,coverage=deposited*carry.a,previous=layer[di+3]*(1-coverage)/255
            const result=previous+coverage
@@ -6414,11 +6481,11 @@ function createPaintPad(){
    if(r.pattern)r.textureResponse=fx('texture')
    const pressureSize=r.force?p:fx('size')
    const width=Math.max(b.minPixel?1:0,r.size*pressureSize)
-   const thick=clamp(b.thickness*fx('thickness'),.01,4)
+   const thick=clamp(b.thickness*fx('thickness'),.01,10)
    const span=b.spray?spraySpan(r,fx):width
    const spacing=Math.max(1,span*b.spacing*fx('spacing'))
    const density=clamp(b.flow*fx('flow')*fx('opacity'))
-   const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),1,24):1
+   const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),1,100):1
    if(span<.01||density<=0)return spacing
    const alpha=dabFlow(b,density,spacing/Math.max(.01,span))
    const profile=r.tips[0]===plain?roundProfile(b,span):null
@@ -6450,11 +6517,11 @@ function createPaintPad(){
      if(r.flip)g.scale(1,-1)
      const paperFirst=r.pattern&&b.texturePerDab&&b.textureMode===9
      g.globalAlpha=paperFirst?1:alpha
-     const vary=b.jitter?.tip&&!tip.colored&&!r.erase
-     const color=vary?tipVariation(r,fx):r.color
-     if(profile)drawRound(g,r,color,w,h,profile)
+     const vary=r.vary&&!tip.colored&&!r.erase&&!r.clone
+     const pair=vary?tipPalette(r,fx):r
+     if(profile)drawRound(g,r,pair.color,w,h,profile)
      else{
-       const mark=vary?tint(tip,color,r.tintBuffer??=make(tip.width,tip.height)):tip
+       const mark=vary?stampInk(r,tip,pair):tip
        g.drawImage(mark,-w/2,-h/2,w,h)
      }
      g.restore()
@@ -6589,27 +6656,24 @@ function createPaintPad(){
    if(r.dirty&&!frame)frame=requestAnimationFrame(present)
    r.timer=setTimeout(()=>continueSpray(r),36)
  }
- function tipVariation(r,fx){
-   const values=r.b.jitter?.tip
-   return varyInk(r.color,values.map((v,i)=>v*fx(['hue','saturation','value','subColor'][i])),r.random||Math.random)
- }
  // A ribbon advances by distance along its centreline. Two triangles share
  // each pair of cross-sections. Half-open scanlines keep seams from receiving
  // two coats, including at piece boundaries and on reflected rulers.
  function ribbonTile(r,p,turn){
-   const tip=tipAt(r)
-   if(!tip)return null
+   const raw=tipAt(r)
+   if(!raw)return null
+   const b=r.b,n=(r.rawTips||r.tips).length,fx=k=>influence(r,k,p)
+   const pair=raw.colored?r:tipPalette(r,fx)
+   const tip=raw.duotone?stampInk(r,raw,pair):raw
    const cache=r.ribbonTips??=new WeakMap()
-   if(!cache.has(tip)){
+   if(raw.duotone||!cache.has(tip)){
      const g=tip.getContext('2d',{willReadFrequently:true})
      cache.set(tip,g.getImageData(0,0,tip.width,tip.height).data)
    }
-   const b=r.b,n=(r.rawTips||r.tips).length,fx=k=>influence(r,k,p)
    const back=b.patternOrder===1&&n>1&&(r.index-1)%(2*n-2)>=n
    const flip=k=>k===1||k===2&&(r.random||Math.random)()<.5||k===3&&back
-   const color=b.jitter?.tip&&!tip.colored&&!r.erase?tipVariation(r,fx):r.color
    return {pixels:cache.get(tip),w:tip.width,h:tip.height,colored:!!tip.colored,
-     rgb:hexToRgb(color),flipX:flip(b.flipX),flipY:flip(b.flipY),turn,
+     rgb:hexToRgb(pair.color),flipX:flip(b.flipX),flipY:flip(b.flipY),turn,
      aspect:turn%2?tip.width/tip.height:tip.height/tip.width,phase:0}
  }
  function ribbonSection(r,x,y,p,turn){
@@ -6705,7 +6769,12 @@ function createPaintPad(){
        texturedDab(b.textureMode,total/255,flow,grainAt(r,x,y),clamp(b.textureDensity*texture)):total*flow/255
      if(alpha<.5/255)return
      hit=true
-     if(r.mixImage){pixels[((y-y0)*bw+x-x0)*4+3]=alpha*255;return}
+     if(r.mixImage){
+       const k=((y-y0)*bw+x-x0)*4
+       pixels[k+3]=alpha*255
+       if(tile.colored)for(let n=0;n<3;n++)pixels[k+n]=(src[i+n]*a0+src[j+n]*a1+src[i+d+n]*a2+src[j+d+n]*a3)/total
+       return
+     }
      const k=(y*dest.width+x)*4,under=pixels[k+3]/255
      const out=b.darken?Math.max(under,alpha):alpha+under*(1-alpha)
      for(let n=0;n<3;n++){
@@ -6740,7 +6809,7 @@ function createPaintPad(){
    }
    triangle(points[0],points[1],points[2]);triangle(points[0],points[2],points[3])
    if(!hit)return
-   if(r.mixImage)dabMix(r,0,0,p,0,{x0,y0,x1,y1,mask:pixels,length:length/scale})
+   if(r.mixImage)dabMix(r,0,0,p,0,{x0,y0,x1,y1,mask:pixels,rgb:tile.rgb,colored:tile.colored,length:length/scale})
    else{
      r.dirty=bounds(r.dirty,x0,y0,x1,y1)
      r.bounds=bounds(r.bounds,x0,y0,x1,y1)
@@ -7414,7 +7483,7 @@ function createPaintPad(){
      if(gesture.kind==='size'){
        const dx=e.clientX-gesture.startX
        const factor=Math.max(.32,gesture.startSize*.012)
-       const next=clamp(gesture.startSize+dx*factor,studio ? .1 : .5,studio?10000:300)
+       const next=clamp(gesture.startSize+dx*factor,freeDiameter() ? .1 : .5,freeDiameter()?10000:300)
        editSize(next)
        const d=Math.max(3,drawingSize()*view.zoom)
        cursor.style.width=cursor.style.height=d+'px'
@@ -7571,6 +7640,7 @@ function createPaintPad(){
    paper.classList.toggle('dark',dark)
    if(['#252932','#f5f3ed'].includes(fgColor))setFg(dark?'#f5f3ed':'#252932')
    if(['#252932','#f5f3ed'].includes(bgColor))bgColor=dark?'#252932':'#f5f3ed'
+   studio?.onColorChange?.()
    renderSwatchIcon()
  }
  function fit(x,y,w,h){
@@ -7954,7 +8024,7 @@ function createPaintPad(){
    spaceDown=altDown=ctrlDown=hoveringPad=false;updatePaperCursorMode()
  })
  document.addEventListener('visibilitychange',()=>{if(document.hidden)finish();else refreshEdges()})
- function enterWorkshop(onSize){
+ function enterWorkshop(onSize,onColorChange){
    if(studio)return
    if(deform)finishTransform(false)
    if(editing)finishType(true,false)
@@ -7962,7 +8032,7 @@ function createPaintPad(){
    cancelChain();cancelDraft();dropObject();finish()
    for(const box of [pop,layerBox,optionBox])if(box.matches?.(':popover-open'))box.hidePopover()
    clearTimeout(timer);requestID++
-   studio={onSize,hidden:panel.hidden,full:full(),focus:document.activeElement,request:0,
+   studio={onSize,onColorChange,hidden:panel.hidden,full:full(),focus:document.activeElement,request:0,
      node:{id:'workshop',kind:'brush',name:'笔刷工坊',toolType:'brush'},
      previous:{view,forceSize,erase,mixOverride,navOverride,transparentInk,eyedropMode,applied}}
    panel.hidden=false;panel.classList.add('workshop')
@@ -8003,6 +8073,8 @@ function createPaintPad(){
    if(studio!==state||state.request!==id)return false
    if(record||gesture)finish()
    state.signature=signature
+   data.fixedColorTips=images.tips.length>0&&images.tips.every(t=>t.colored)
+   data.twoColorTips=images.tips.some(t=>t.duotone)
    state.resetSize=data.resetSize??b.size
    state.node.name=name||'笔刷工坊'
    profile={...adjustment,brush:b};brush=b;assets=images
@@ -8014,7 +8086,9 @@ function createPaintPad(){
    const b={...basic,...data.brush}
    const urls=data.assets.map(slot=>slot.map(src=>src==='custom'?png:src))
    const images=await loadAssets(b,urls)
-   if(studio&&dest.isConnected)workshopStrip(dest,b,images)
+   const redraw=()=>{if(studio&&dest.isConnected)workshopStrip(dest,b,images)}
+   redraw()
+   return redraw
  }
  function workshopStrip(dest,b=brush,images=assets){
    if(!studio||loading)return
