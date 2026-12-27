@@ -275,6 +275,14 @@ class ColorWorkflow(unittest.TestCase):
         recipe.pop('angles')
         recipe['rotationMode'] = 384
         self.assertEqual(self.work.preview(recipe)['rotationMode'], 384)
+        recipe['values']['BrushUseSpray'] = 0
+        recipe['dualRotationMode'] = 256
+        hidden = self.work.preview(recipe)
+        self.assertEqual((hidden['rotationMode'], hidden['dualRotationMode']), (0, 0))
+        self.work.export(recipe, 'sut')
+        off = sut.read(self.work.last_export.read_bytes()).current
+        self.assertEqual((off['BrushRotationEffector'], off['DualRotationEffector']), (3, 3))
+        self.assertEqual((off['BrushRotationEffectorInSpray'], off['DualRotationEffectorInSpray']), (385, 257))
 
     def test_subcolor_trials_respect_perceptual_mixing_even_on_dry_brush(self):
         common = dict(BrushUseWaterColor2=0, BrushChangePatternColor=1, BrushSubColor=50)

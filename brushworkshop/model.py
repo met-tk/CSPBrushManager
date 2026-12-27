@@ -300,10 +300,10 @@ _ROTATIONS = (0, 16, 32, 64, 128, 144, 160, 192)
 _SPRAY_ROTATIONS = _ROTATIONS + (256, 384, 512, 640)
 
 
-def _set_angle(v, key, mode, *, legacy=False):
+def _set_angle(v, key, mode):
     particles = key.endswith('InSpray')
     if key not in _ANGLES or type(mode) is not int or mode not in (
-            _SPRAY_ROTATIONS if particles or legacy else _ROTATIONS):
+            _SPRAY_ROTATIONS if particles else _ROTATIONS):
         raise ValueError('笔尖旋转方式无效')
     # Low capability bits, e.g. 1 vs 3, belong to the native channel.
     old = v.get(key)
@@ -368,7 +368,12 @@ def compose(a, b, recipe):
     for prefix, field in [('Brush', 'rotationMode'), ('Dual', 'dualRotationMode')]:
         if field not in recipe:
             continue
-        _set_angle(v, _angle(v, prefix), recipe[field], legacy=True)
+        mode = recipe[field]
+        # A 1.11 recipe could retain the last particle mode after switching
+        # spray off. Such an angle cannot describe the regular brush tip.
+        key = (prefix + 'RotationEffectorInSpray' if mode in (256, 384, 512, 640)
+               else _angle(v, prefix))
+        _set_angle(v, key, mode)
     angles = recipe.get('angles', {})
     if not isinstance(angles, dict):
         raise ValueError('笔尖旋转方式无效')

@@ -835,7 +835,8 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      // original spray switch before the user can choose the other channel.
      for(const field of ['rotationMode','dualRotationMode']){
        if(recipe[field]==null)continue
-       ;(recipe.angles??={})[angleKey(field)]??=recipe[field]
+       const channel=recipe[field]>=256?(field==='dualRotationMode'?'Dual':'Brush')+'RotationEffectorInSpray':angleKey(field)
+       ;(recipe.angles??={})[channel]??=recipe[field]
        delete recipe[field]
      }
      if(rebuild||spraySwitch)inspector()
