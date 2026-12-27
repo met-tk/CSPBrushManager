@@ -21,7 +21,8 @@ const flips=['无','始终','随机','往返时']
 const units={0:'像素',2:'毫米'}
 const angles={0:'固定方向',16:'笔杆方向',32:'笔杆旋转',64:'沿笔画方向',128:'随机方向',
  144:'笔杆方向与随机',160:'笔杆旋转与随机',192:'沿笔画并随机'}
-const particleAngles={0:'固定方向',64:'沿笔画方向',128:'随机方向',192:'沿笔画并随机',256:'朝向中心',384:'朝向中心并随机'}
+const particleAngles={0:'固定方向',64:'沿笔画方向',128:'随机方向',192:'沿笔画并随机',256:'朝向中心',384:'朝向中心并随机',
+ 512:'跟随喷枪方向',640:'喷枪方向与随机'}
 const textureModes={0:'正常',1:'正片叠底',2:'减去',3:'比较',4:'轮廓',5:'叠加',6:'颜色减淡',
  7:'颜色加深',8:'实色混合',9:'高度'}
 const inkModes={0:'正常',1:'变暗',2:'正片叠底',3:'颜色加深',4:'线性加深',5:'减去',6:'深色',
@@ -95,8 +96,9 @@ function controls(section,state){
   ['BrushWaterEdgeAfterDrag','笔画结束后处理'],['BrushWaterEdgeBlur','模糊宽度',0,200,.1,unitLabel(v,'BrushWaterEdgeBlur'),20],
   ['BrushWaterEdgeBlurUnit','模糊宽度单位',units]]
  case 'texture':return textureRows('Texture')
- case 'color':return [['BrushChangePatternColor','每个笔尖改变颜色'],...colorRows('Brush'),
-  '每条笔画',['BrushChangeStrokeColor','每次落笔改变颜色'],...colorRows('BrushStroke')]
+ case 'color':return [['BrushChangePatternColor','每个笔尖改变颜色'],...tipColors,
+  ['BrushChangeStrokeColor','每次落笔改变颜色'],...strokeColors,
+  ['BrushChangeColorTarget','变化对象',['主色与副色','主色','副色']]]
  case 'dual':return [['UseDualBrush','启用双重笔刷'],['DualBrushCompositeMode','合成模式',[
   '正常','正片叠底','添加（发光）','减去','变暗','变亮','滤色','叠加','颜色减淡','颜色加深','线性加深','实色混合','高度（线性）']],
   ['SyncDualBrushSize','与主笔径联动'],['ChangeRGBByDual','应用第二笔尖的颜色'],
@@ -124,9 +126,10 @@ function controls(section,state){
 }
 function colorRows(p){
  const tip=p==='Brush'
- return [[p+'HueChange','色相',tip?-180:0,tip?360:180,1,'°'],[p+'SaturationChange','饱和度',tip?-100:0,100,1,'%'],
+ return [[p+'HueChange','色相',tip?-360:0,tip?360:180,1,'°'],[p+'SaturationChange','饱和度',tip?-100:0,100,1,'%'],
   [p+'ValueChange','明度',tip?-100:0,100,1,'%'],[p+'SubColor','与副色混合',0,100,1,'%']]
 }
+const tipColors=colorRows('Brush'),strokeColors=colorRows('BrushStroke')
 
 export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  Object.assign(paths,{
@@ -419,19 +422,58 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }catch(err){sources();error(err)}
    finally{loading=false;actions()}
  }
- async function drawDonors(){
+ // The palette can change on every pointer move. Retain only the two
+ // visible donors' decoded tips and serialize loads across rapid selections.
+ const donorPreviews=new WeakMap()
+ let donorLoading=false,palette=0
+ function colorChanged(){
+   ++palette
+   drawStrip()
+ }
+ function donorRecipe(c){
+   return {base:c.dataset.sourceId,initial:c.dataset.side==='base'&&!!recipe.initial,
+     name:'预览',previewDpi:recipe.previewDpi}
+ }
+ async function loadDonor(c,request,key){
+   donorLoading=true
+   c.setAttribute('aria-busy','true')
+   const current=()=>active&&c.isConnected&&key===JSON.stringify(donorRecipe(c))
+   try{
+     const data=await api('workshop_preview',{recipe:request})
+     if(!current())return
+     const redraw=await pad.workshopChoice(c,data)
+     if(current())donorPreviews.set(c,{key,redraw,palette,width:c.clientWidth})
+   }catch{
+     if(current()){
+       donorPreviews.set(c,{key})
+       c.dataset.tip='参考笔触暂不可用'
+       if(options.some(o=>o.id===request.base)){
+         const img=document.createElement('img')
+         img.alt=c.getAttribute('aria-label');img.draggable=false
+         img.src='img/'+library().preview+'/'+request.base
+         c.replaceWith(img)
+       }
+     }
+   }finally{
+     c.removeAttribute('aria-busy')
+     donorLoading=false
+     if(active)drawDonors()
+   }
+ }
+ function drawDonors(){
    for(const c of $('wsSources').querySelectorAll('canvas[data-source-id]')){
-     if(!active||!c.isConnected||!c.clientWidth||c.dataset.drawn)continue
-     c.dataset.drawn='1'
-     try{
-       const base=c.dataset.sourceId,initial=!!(recipe.initial&&c.dataset.side==='base')
-       const data=await api('workshop_preview',{recipe:{base,initial,name:'预览',previewDpi:recipe.previewDpi}})
-       if(!c.isConnected||!active)continue
-       await pad.workshopChoice(c,data)
-     }catch{delete c.dataset.drawn}
+     if(!active||!c.isConnected||!c.clientWidth)continue
+     const request=donorRecipe(c),key=JSON.stringify(request),cached=donorPreviews.get(c)
+     if(cached?.key!==key){
+       if(!donorLoading)loadDonor(c,request,key)
+     }else if(cached.redraw&&(cached.palette!==palette||cached.width!==c.clientWidth)){
+       cached.redraw()
+       cached.palette=palette;cached.width=c.clientWidth
+     }
    }
  }
  function sources(){
+   const prior=$('wsSources').querySelectorAll('canvas[data-source-id]')
    const recent=[...imported.entries()].filter(([id,name])=>!filter||name.toLowerCase().includes(filter)||[recipe.base,recipe.partner].includes(id))
      .map(([id,name])=>({id,name,group:savedSources.has(id)?'配方':'SUT'}))
    const revisions=projects.filter(p=>!filter||p.name.toLowerCase().includes(filter))
@@ -444,8 +486,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      const active=options.find(x=>x.id===id)
      const rows=active&&filter&&!matches.includes(active)?[active,...list]:list
      const choices=rows.map(n=>`<option value="${esc(n.id)}" ${id===n.id?'selected':''}>${esc(n.name)}${n.group?' · '+esc(n.group):''}</option>`).join('')
-     const photo=active?`<img alt="" draggable="false" src="img/${esc(library().preview)}/${esc(active.id)}">`:
-      id?`<canvas data-source-id="${esc(id)}" data-side="${key}" aria-label="${esc(donorName(id))} 的参考笔触"></canvas>`:
+     const photo=id?`<canvas data-source-id="${esc(id)}" data-side="${key}" aria-label="${esc(donorName(id))} 的参考笔触"></canvas>`:
       `<span class="wsSourceGlyph">${icon('wsImport')}</span>`
      return `<div class="wsSource" data-donor="${key}">
        <div class="wsDonorPreview"><strong>${icon(i?'wsB':'wsA')}${who}</strong>${photo}${tool('wsImport',(i?'导入 .sut 或 .sutg 到 ':'导入 .sut、.sutg 或 .abr 到 ')+who,'import-'+key)}</div>
@@ -453,6 +494,10 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
         ${i?'<option value="">选择第二支笔刷</option>':''}${saved}${choices}
        </select></div>`
    }).join('')
+   for(const c of prior){
+     const target=$('wsSources').querySelector('canvas[data-side="'+c.dataset.side+'"]')
+     if(target?.dataset.sourceId===c.dataset.sourceId)target.replaceWith(c)
+   }
    if(info)drawStrip()
  }
  function selectDonor(key,id){
@@ -766,7 +811,12 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(!active||!info||pendingFrame)return
    pendingFrame=requestAnimationFrame(()=>{
      pendingFrame=0
-     if(active){try{pad.workshopStrip($('wsStrip'));drawDonors()}catch(e){error(e)}}
+     if(active&&info){
+       try{
+         pad.workshopStrip($('wsStrip'));drawDonors()
+         if(tab==='color')colorHint(currentFields())
+       }catch(e){error(e)}
+     }
    })
  }
  async function update(rebuild=true){
@@ -779,8 +829,16 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      if(id!==serial||!active)return
      const applied=await pad.workshopBrush(data,recipe.name,tipData)
      if(!applied||id!==serial||!active)return
+     const spraySwitch=['BrushUseSpray','DualUseSpray'].some(k=>!!data.values[k]!==!!info?.values[k])
      info=data
-     if(rebuild)inspector()
+     // Old recipes stored one direction per brush. Resolve it against its
+     // original spray switch before the user can choose the other channel.
+     for(const field of ['rotationMode','dualRotationMode']){
+       if(recipe[field]==null)continue
+       ;(recipe.angles??={})[angleKey(field)]??=recipe[field]
+       delete recipe[field]
+     }
+     if(rebuild||spraySwitch)inspector()
      else{materials();if(tab==='pressure'&&!drag)curveView()}
      actions();notify(feedback,feedbackKind);drawStrip()
    }catch(e){
@@ -829,6 +887,17 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  let sizeAnchor
  const pxPerMm=()=> (recipe.previewDpi??254)/25.4
  const currentFields=()=>({...defaults,...info.values,...recipe.values})
+ function angleKey(field){
+   const prefix=field==='dualRotationMode'?'Dual':'Brush'
+   return prefix+'RotationEffector'+(info.values[prefix+'UseSpray']?'InSpray':'')
+ }
+ function resetAngles(prefix){
+   for(const suffix of ['','InSpray']){
+     delete recipe.angles?.[prefix+'RotationEffector'+suffix]
+     delete recipe.values[prefix+'Rotation'+suffix]
+     delete recipe.values[prefix+(suffix?'RotationRandomInSpray':'RotationRandomScale')]
+   }
+ }
  function applySize(key,value,anchor){
    const changes=recipe.values
    const scale=(field,ratio)=>clamp((anchor[field]??1)*ratio,.1,10000)
@@ -876,6 +945,46 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      return '先在笔刷动态中启用速度'
    return ''
  }
+ function colorInputs(effect){
+   return [...$('wsInputSource').options].filter(({value})=>{
+     if(value==='pressure')return recipe.curves[effect]?.enabled??info.curves[effect]?.enabled
+     return recipe.inputs?.[effect]?.[value]?.enabled??info.inputs[effect]?.[value]?.enabled
+   })
+ }
+ function colorHint(v){
+   const tip=v.BrushChangePatternColor,stroke=v.BrushChangeStrokeColor
+   const fields=[...(tip?tipColors:[]),...(stroke?strokeColors:[])].filter(([key])=>v[key])
+   let hint=''
+   if(tip||stroke){
+     if(info.fixedColorTips)hint='彩色图像笔尖保留素材原色。'
+     else if(!fields.length)hint='至少调整一项颜色数值后试画。'
+     else if(v.BrushChangeColorTarget===2&&!(tip&&v.BrushSubColor||stroke&&v.BrushStrokeSubColor))
+       hint='只改变副色。可提高「与副色混合」来试画。'
+     else if(fields.every(([key])=>key.endsWith('HueChange'))){
+       const rgb=$('paintColor').value.slice(1).match(/../g).map(n=>parseInt(n,16))
+       if(Math.max(...rgb)-Math.min(...rgb)<24)hint='当前主色接近灰色，色相变化较弱。'
+     }
+     if(!hint&&fields.every(([key])=>key.startsWith('BrushStroke')))hint='抬笔后再画一笔，比较两笔的颜色。'
+   }
+   if($('wsHint').textContent!==hint)$('wsHint').textContent=hint
+ }
+ function colorControls(){
+   const v=currentFields()
+   // Disable dormant values without clearing them. Toggling the group back
+   // on must recover the donor's controls and any changes to its curves.
+   for(const [rows,enabled,reason] of [[tipColors,v.BrushChangePatternColor,'先开启每个笔尖改变颜色'],
+       [strokeColors,v.BrushChangeStrokeColor,'先开启每次落笔改变颜色']]){
+     for(const [key] of rows){
+       const row=$('ws-'+key).closest('.wsNumber')
+       for(const field of row.querySelectorAll('input,button'))field.disabled=!enabled
+       if(enabled)delete row.dataset.tip
+       else row.dataset.tip=reason
+     }
+   }
+   const target=$('wsFields').querySelector('[data-field=BrushChangeColorTarget]')
+   target.disabled=!(v.BrushChangePatternColor||v.BrushChangeStrokeColor)
+   colorHint(v)
+ }
  function inspector(){
    for(const [id] of tabs)on(control('tab-'+id),id===tab)
    $('wsSection').textContent=tabs.find(([id])=>id===tab)[2]
@@ -896,7 +1005,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      const [key,title,lo,hi,step,unit,sliderMax]=spec
      const angle=key==='rotationMode'||key==='dualRotationMode'
      const v=key==='previewDpi'?info.previewDpi:angle?info[key]:info.values[key]??defaults[key]??0
-     const changed=(angle||key==='previewDpi')?recipe[key]!=null:recipe.values[key]!=null
+     const changed=angle?recipe.angles?.[angleKey(key)]!=null:key==='previewDpi'?recipe[key]!=null:recipe.values[key]!=null
      const cls='wsParam'+(changed?' adjusted':'')
      const reason=unavailable(key)
      if(lo==null){
@@ -904,25 +1013,35 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      }
      if(typeof lo==='object')return `<label class="${cls} wsSelect" ${reason?'data-tip="'+esc(reason)+'"':''}><span>${title}</span>
       <select aria-label="${title}" data-field="${key}" ${reason?'disabled':''}>${Object.entries(Object.hasOwn(lo,v)?lo:{...lo,[v]:'原始设置 '+v}).map(([id,text])=>`<option value="${id}" ${+id===v?'selected':''}>${text}</option>`).join('')}</select></label>`
-     const label=unit?title+'（'+unit+'）':title
+     const tipColor=tab==='color'&&!key.startsWith('BrushStroke')
+     const context=tab==='color'?(tipColor?'每个笔尖':'每次落笔'):''
+     const label=context+title+(unit?'（'+unit+'）':'')
+     let fx=''
+     if(tipColor){
+       const enabled=colorInputs(key+'Effector').map(option=>option.textContent)
+       fx=tool('dynamics','调整'+title+'动态'+(enabled.length?' · '+enabled.join('、'):''),'color-fx-'+key,
+         'wsColorFX'+(enabled.length?' on':''))
+     }
      return `<div class="${cls} wsNumber">
-       <label for="ws-${key}">${title}</label>
+       <label for="ws-${key}">${title}</label>${fx}
        <input aria-label="${label}" data-field="${key}" id="ws-${key}" type="number" min="${lo}" max="${hi}" step="${step}" value="${number(v)}">
        <small>${unit}</small>
-       <input aria-label="调整${title}" type="range" data-field="${key}" min="${lo}" max="${Math.max(sliderMax||hi,Math.min(v,hi))}" step="${step}" value="${v}">
+       <input aria-label="调整${context}${title}" type="range" data-field="${key}" min="${lo}" max="${Math.max(sliderMax||hi,Math.min(v,hi))}" step="${step}" value="${v}">
       </div>`
    }).join('')+(tab==='correction'?taperEditor():'')
+   if(tab==='color')colorControls()
    if(focused)$('wsFields').querySelector('[data-field="'+focused+'"]:not([type=range])')?.focus({preventScroll:true})
  }
  function fieldInput(e){
    const el=e.target,key=el.dataset.field
    if(el.dataset.taper&&info)return taperChange(el)
-   if(!key||!info)return
+   if(!key||!info||el.disabled)return
    let value=el.type==='checkbox'?Number(el.checked):Number(el.value)
    if(el.type==='number'&&(el.value===''||!el.validity.valid))return
    if(!Number.isFinite(value))return
    if(latch!=='field-'+key){sizeAnchor=currentFields();remember(recipe,'field-'+key)}
-   if(key==='rotationMode'||key==='dualRotationMode'||key==='previewDpi')recipe[key]=value
+   if(key==='rotationMode'||key==='dualRotationMode')(recipe.angles??={})[angleKey(key)]=value
+   else if(key==='previewDpi')recipe.previewDpi=value
    else if(key==='BrushSize'||key==='DualSize')applySize(key,value,sizeAnchor)
    else if(key.endsWith('Unit')){
      const before=currentFields(),field=key.slice(0,-4)
@@ -942,7 +1061,8 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      const input=$('wsFields').querySelector('[data-field="'+auto+'"]')
      if(input)input.value='0'
    }
-   schedule(el.type==='checkbox'||el.tagName==='SELECT')
+   if(tab==='color'){colorControls();schedule()}
+   else schedule(el.type==='checkbox'||el.tagName==='SELECT')
  }
  function fieldCommit(e){
    const el=e.target
@@ -979,7 +1099,14 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    const field=$('wsInputSource'),name=field.selectedOptions[0].textContent
    const label=dynamicSource==='tilt'?'影响度':'最小值'
    $('wsFloorLabel').textContent=label
+   $('wsFloor').min=fx.min??0
+   $('wsFloor').disabled=!fx.enabled
+   $('wsVelocity').disabled=!fx.enabled
    $('wsFloor').setAttribute('aria-label',name+label)
+   const color=tipColors.find(([key])=>key+'Effector'===pressureKey)
+   $('wsHint').textContent=!color?'':!currentFields().BrushChangePatternColor?
+     '在颜色变化中开启「每个笔尖改变颜色」后生效。':!currentFields()[color[0]]?
+     '在颜色变化中调整'+color[1]+'后生效。':''
    $('wsAxis').textContent=name+'输入'
    $('wsCurve').setAttribute('aria-label','编辑'+name+'曲线，单击添加，拖动调整，方向键微调，Delete 删除')
    $('wsSpeedRow').hidden=!speed
@@ -1347,13 +1474,14 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  function preset(id){
    const v=recipe.values
    Object.assign(v,{BrushUseSpray:0,BrushRibbon:0,BrushContinuousPlot:0,BrushAutoIntervalType:0})
-   if(id==='pen'){v.BrushInterval=7;recipe.rotationMode=0}
-   if(id==='stamp'){v.BrushInterval=116;recipe.rotationMode=0}
-   if(id==='follow'){v.BrushInterval=36;recipe.rotationMode=64}
+   const modes=recipe.angles??={}
+   if(id==='pen'){v.BrushInterval=7;modes.BrushRotationEffector=0}
+   if(id==='stamp'){v.BrushInterval=116;modes.BrushRotationEffector=0}
+   if(id==='follow'){v.BrushInterval=36;modes.BrushRotationEffector=64}
    if(id==='scatter'){
      Object.assign(v,{BrushInterval:65,BrushUseSpray:1,BrushSpraySize:8,BrushSprayDensity:7,BrushSprayBias:0,BrushRotationRandomInSpray:100})
      if((info?.values.BrushSize||0)<24){v.BrushSize=68;v.BrushSizeUnit=0}
-     recipe.rotationMode=128
+     modes.BrushRotationEffectorInSpray=128
    }
  }
  async function compareVariants(){
@@ -1430,8 +1558,16 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(id==='origins'||id==='properties'){
      panel.dataset.drawer=panel.dataset.drawer===id?'':id;actions();drawStrip();return
    }
+   if(id.startsWith('color-fx-')){
+     const field=id.slice(9)
+     pressureKey=field+'Effector';latch=0;sel=0
+     dynamicSource=colorInputs(pressureKey)[0]?.value||'pressure'
+     $('wsInputSource').value=dynamicSource
+     tab='pressure';inspector();$('wsSettings').scrollTop=0
+     $('wsInputSource').focus({preventScroll:true});return
+   }
    if(id.startsWith('tab-')){
-     tab=id.slice(4);inspector();$('wsInspector').scrollTop=0;return
+     tab=id.slice(4);inspector();$('wsSettings').scrollTop=0;return
    }
    if(id==='group')return groupPicker()
    if(id==='dismissGroup')return $('wsGroup').hidePopover()
@@ -1486,7 +1622,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      recipe.initial=false;rebuild=true
    }else if(id==='initial'){
      recipe.initial=!recipe.initial
-     recipe.values={};recipe.curves={};recipe.inputs={};delete recipe.rotationMode;delete recipe.dualRotationMode;delete recipe.taper
+     recipe.values={};recipe.curves={};recipe.inputs={};delete recipe.angles;delete recipe.taper
    }else if(['groups','dual','tips'].includes(id)){
      recipe.combine=id
      // A+B and A×B both start from A's primary tip, independent of the
@@ -1497,7 +1633,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
 
    }else if(id==='restore'){
      Object.assign(recipe,{groups:[],combine:'groups',values:{},curves:{},inputs:{},initial:false,noTexture:false,tip:'source'})
-     delete recipe.rotationMode;delete recipe.registered;delete recipe.dualRotationMode;delete recipe.taper
+     delete recipe.angles;delete recipe.registered;delete recipe.taper
      clearPaper();clearDualMaterials()
    }else if(id==='resetSection'){
      if(tab==='pressure'){
@@ -1507,10 +1643,10 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      else if(info){
        for(const spec of controls(tab,info))if(Array.isArray(spec))delete recipe.values[spec[0]]
        if(tab==='shape'){
-         delete recipe.rotationMode;delete recipe.previewDpi
+         resetAngles('Brush');delete recipe.previewDpi
          if(recipe.registered){delete recipe.registered;resetOrder('tipOrder')}
        }
-       if(tab==='dual'){delete recipe.dualRotationMode;clearDualMaterials()}
+       if(tab==='dual'){resetAngles('Dual');clearDualMaterials()}
        if(tab==='correction')delete recipe.taper
        if(tab==='texture')clearPaper()
      }
@@ -1544,6 +1680,8 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(!active||loading)return
    panel.querySelector('.wsPane:popover-open')?.hidePopover()
    active=false;++serial;clearTimeout(waiting);panel.dataset.drawer=''
+   cancelAnimationFrame(pendingFrame);pendingFrame=0
+   $('wsSources').replaceChildren()
    pad.leaveWorkshop()
  }
  async function open(){
@@ -1568,7 +1706,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }
    active=true;filter='';$('wsSearch').value='';$('wsName').value=recipe.name
    panel.dataset.drawer='';feedback='';feedbackKind=''
-   pad.enterWorkshop(sizeFromPad);sources();genes();actions();notify();versions()
+   pad.enterWorkshop(sizeFromPad,colorChanged);sources();genes();actions();notify();versions()
    $('wsName').focus({preventScroll:true});$('wsName').select()
    await Promise.all([update(),api('workshop_list').then(r=>{projects=r.projects;versions();sources()}).catch(error)])
  }
