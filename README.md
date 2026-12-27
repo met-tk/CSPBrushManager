@@ -1,11 +1,11 @@
 # CSP 笔刷管理器
 
-在 Windows 上预览、查找和整理 CLIP STUDIO PAINT 的笔刷。左侧切换工具，上方切换分组，下方对照笔触。整理结果先保存为本地草稿，核对后再应用到 CSP。
+在 Windows 上制作、试画、杂交和整理 CLIP STUDIO PAINT 笔刷。用笔刷工坊生成新工具，或浏览现有笔刷并管理分组。整理结果先存为本地草稿，核对后再应用到 CSP。
 
 ## 下载与运行
 
 1. 从 [GitHub Releases](https://github.com/met-tk/CSPBrushManager/releases/latest) 选择 Windows x64 安装包 `-setup-win-x64.exe` 或便携包 `-portable.zip`。两种版本都自带运行环境，无需登录 GitHub。
-2. 已验证的环境为 Windows x64、CLIP STUDIO PAINT 5.1.0 和工具库版本 145。首次使用前，请先运行一次 CSP 并正常退出。写入和恢复属于实验功能，建议先做完整备份。
+2. 已验证的环境为 Windows x64、CLIP STUDIO PAINT 5.1.0 和工具库版本 145。如需浏览或整理本机工具库，请先运行一次 CSP 并正常退出。写入和恢复属于实验功能，建议先做完整备份。
 3. 管理器优先使用内嵌的 WebView2 窗口。根据本机运行环境，启动失败时会尝试已有的 Edge 或 Chrome。再次双击会尝试切回原窗口。
 
 ### 安装版与便携版
@@ -15,6 +15,47 @@
 - **用户数据**　安装版存放在 `%LOCALAPPDATA%\CSPBrushManager`，便携版存放在解压目录。两者的 `data` 保存草稿、备份和设置，`.browser` 与 `.browser-chrome` 保存浏览器配置。卸载安装版会保留这些数据。
 - **从便携版迁移**　先关闭两个版本并备份原目录。在安装版首次启动前，将便携版的 `data` 复制到 `%LOCALAPPDATA%\CSPBrushManager\data`。如果目标已有数据，请分别备份并选择要保留的一份，避免直接合并或覆盖草稿。两个版本读取同一套 CSP 工具库，请勿同时写入。
 - **卸载**　在 Windows「设置 → 应用 → 已安装的应用」中卸载 CSP 笔刷管理器，也可以直接运行安装目录内的 `Uninstall.exe`。
+
+## 笔刷工坊
+
+按 **Ctrl + Shift + B** 打开。工坊只读取 CSP 工具库，试画和保存配方均不会改写原笔刷。手头没有工具库时，可以从圆笔开始，或拖入文件。
+
+### 做一支新笔刷
+
+1. 选中笔刷进入工坊，或在左侧 A 的导入图标选择 `.sut`。也可点顶部新建图标，从圆形笔尖开始。来源区的靶心图标可切换当前参数与初始参数。
+2. 在右侧改笔径、浓度、笔尖形状和笔触间隔。动态面板可以编辑笔压、倾斜、速度曲线和随机范围，包括第二笔尖。中央试画，底部用同一条模拟输入曲线对照。毫米参数可指定试画分辨率，默认 254 dpi，导出保留原单位。
+3. 点笔尖或纹理旁的四格图标，从当前 A、B 和工具库中搜索已用的原生素材。可按名称或来源笔刷筛选，在不同页依次选择多个笔尖。加号追加，对勾替换。按方向键移动，空格选中，Ctrl + Enter 确认替换。主笔尖、第二笔尖和各自的纸张纹理可分开选择。
+4. 用 **[** 和 **]** 调整试画笔径。开启联动时，直接改笔径会按比例调整喷散粒子和第二笔径。改显示倍率或试画分辨率不会重写原始尺寸。
+5. 按 **Ctrl + S** 保存独立版本。上方列表可重新打开配方。参数区域的撤销与画板上的笔迹撤销各自独立。导出图标生成新文件，文件夹图标可定位最近的导出。
+
+工坊提供 33 种墨水合成模式。「混色」与「模糊」会暂时停用合成模式，切换到「指尖」或关闭「混合底色」后可重新使用。在同一笔画内，笔刷浓度影响每个印记，不透明度控制整笔与画布的合成。
+
+### 杂交与多笔尖
+
+- 先选两支笔刷，或把两个 `.sut` 一起拖入工坊。也可把文件拖到指定的 A 或 B 槽位。在“工坊版本”中选择已保存的配方，可以继续多代杂交。
+- **按组继承**　从 A 和 B 选择笔尖、动态、笔径、笔触、墨水、纹理、混色、喷散、颜色、修正、双重笔刷共 11 组参数。锁定要保留的组，比较最多 4 种组合。选定试样才会替换当前设置，手动修改的参数优先。
+- **合并笔尖**　两支含图像笔尖的画笔可合并为一个序列。拖动缩略图，或用 Alt 加左右方向键排序。可重复、移除或单独保留笔尖。重复位置共用同一份素材。
+- **独立换素材**　选择素材后保留笔径、角度、间隔、浓度和动态曲线。在参数组中重新选择 A 或 B 可恢复该组的来源素材。保存版本时会把需要的原生素材一起留在工坊，之后即使移走来源笔刷也能重开。
+- **双重笔刷**　让 B 的主笔尖作为第二笔尖。可单独设置尺寸、浓度、间隔、喷散、纹理和动态曲线，再从 13 种合成模式中选择。
+
+### 将自绘笔尖带回 CSP
+
+1. 在左侧笔尖编辑区手绘、拖入或粘贴图片，也可以从画板的可见笔迹或当前选区提取。按透明度、深色或亮色生成蒙版。导入图片保留长宽比，长边最多 1024 像素。手绘区为 512 × 512。按需使用裁切图标去掉透明边缘。
+2. **快速注册**　导出 `.abr`，拖到 CSP 的目标子工具组。该文件包含一个 8 位采样笔尖，以及笔径、间隔、角度、笔刷浓度等基础设置。CSP 专用的双重笔刷、混色和完整动态曲线保留在工坊配方里。
+3. **手动注册**　也可导出透明 PNG，在 CSP 中打开，按需要把图层表现色设为灰色或单色，然后使用「编辑 → 注册素材 → 图像」，勾选「用作笔尖形状」。在工具高级选项的笔尖设置里选用该素材。
+4. **接回原配方**　在 CSP 中右键导出已使用新笔尖的子工具。回到原配方，点链环图标选择这个 `.sut`，或在自绘笔尖模式下把文件拖入工坊中央。接回时只取已注册的笔尖，保留配方中的动态和其他参数。现在可导出完整的 `.sut`，或保存为下一代的杂交来源。
+
+已有 CSP 原生笔尖或使用圆笔时可直接导出 `.sut`。要导出 `.sutg`，点击工具组图标，勾选当前配方和已保存版本。将文件拖到 CSP 子工具面板，也可用面板菜单导入。工坊按当前参数创建新工具的初始设置，原始版本仍留在本地。
+
+### 格式、数据与边界
+
+- 支持钢笔、画笔类 `.sut` 和 `.sutg`，单文件最大 160 MiB，工具组最多 128 支。导入工具组时可选其中的笔刷，跳过不支持的工具类型。原生素材按引用保留。缺失的 CSP 内置素材只从已打开的工具库按完整标识匹配。
+- 支持读取部分 ABR 6、7、9、10 版的采样笔尖和圆形预设，最大 64 MiB。导出为 ABR 6.1。ABR 中的 Photoshop 专用动态、外部纹理等设置无法全部对应。
+- 主笔尖和第二笔尖各能编排、试画最多 256 项，各使用第一张纹理。CSP 5.1 实测每路笔尖的引用数据超过 64 KiB 时，导回可能失败。工坊会指出超限的序列。可移除单项，或点剪刀保留能导出的前段，可撤销。保存本地配方不会截断序列。这个限制只涉及笔尖名称、标识等引用，与图像文件大小无关。
+- 原生图层按原数据导出，试画使用可用的素材预览图。颜色混合、边缘、喷散随机数、丝带转角、设备输入和修正效果仍可能与 CSP 不同，请在 CSP 中复核成品。
+- 配方保存在 `data/brush-workshop/projects`，对应源文件与笔尖按内容去重，存入 `sources`，导出文件在 `exports`。迁移时请一起复制整个 `brush-workshop` 目录。画板内容只在当前会话中保留。
+
+操作可对照 CELSYS 的[自定义笔刷](https://help.clip-studio.com/en-us/manual_en/240_brushes/Customizing_brush_tools.htm)、[添加新笔刷](https://help.clip-studio.com/en-us/manual_en/240_brushes/Adding_new_brushes.htm)、[素材属性](https://help.clip-studio.com/en-us/manual_en/630_material/Material_Properties.htm)、[导入与导出工具](https://help.clip-studio.com/en-us/manual_en/150_tools/Importing_and_exporting_tools.htm)与[双重笔刷](https://help.clip-studio.com/en-us/manual_en/810_subtools/Number.htm)。
 
 ## 便携试画板
 
@@ -73,7 +114,7 @@
 - 每帧最多 8 个临时图层，最多 12 帧，实际数量受画板尺寸与内存限制。关闭管理器后清空，不能保存为 `.clip`。只读子工具可以试用，不参与工具库批量编辑。
 - 画板按本机预设模拟。渐层提交为位图，局部像素编辑或选区变换可能把文字、对象和矢量线栅格化。字体替换、网点印刷效果、复杂交点、动画、尺规和文字排版可能与 CSP 有差异。
 - 极细线、半透明边缘、闭合间隙、磁性吸附和等高线依赖画板分辨率。复制贴图读取当前笔开始前的画面。液化位移、感知混色和图形填充均为近似计算。
-- 笔刷最多使用前 64 个主笔尖和第一张纹理，双重笔刷、连续图案、混色、倾斜、速度和喷散效果可能有差异。试画笔径范围为 0.5 到 300 像素，毫米单位使用预览的估算比例。
+- 试画时主笔和第二笔各使用最多 256 个可用笔尖和第一张纹理。双重笔刷、连续图案、混色、倾斜、速度和喷散效果可能有差异。常规试画笔径范围为 0.5 至 300 像素，工坊可输入 0.1 至 10000，毫米换算采用试画分辨率。
 
 操作参考 CELSYS 的[填充](https://help.clip-studio.com/en-us/manual_en/420_fill/Fill_Tool.htm)、[选区](https://help.clip-studio.com/en-us/manual_en/330_selection/Selection_area.htm)、[自动选择](https://help.clip-studio.com/en-us/manual_en/330_selection/Auto_select_tool.htm)、[等高线](https://help.clip-studio.com/en-us/manual_en/420_fill/Freeform_gradient.htm)、[复制贴图](https://help.clip-studio.com/en-us/manual_en/240_brushes/Special_brushes.htm)、[渐层](https://help.clip-studio.com/en-us/manual_en/420_fill/Gradient_Tool.htm)、[液化](https://help.clip-studio.com/en-us/manual_en/360_transform/Liquify_tool.htm)和[视图快捷键](https://help.clip-studio.com/en-us/manual_en/780_shortcuts/Shortcuts_usable_during_operation.htm)说明。工具库字段按本机版本 145 的副本核对。
 
@@ -176,6 +217,10 @@
 .\.runtime\python.exe -B -X utf8 -m unittest discover -s tests -v
 python -B -X utf8 tests/ui_smoke.py
 python -B -X utf8 tests/paint_ui_smoke.py
+python -B -X utf8 tests/workshop_ui_smoke.py
+python -B -X utf8 tests/workshop_ui_smoke.py --local
+python -B -X utf8 tests/workshop_ui_smoke.py --portable
+.\.runtime\python.exe -B -X utf8 tests\workshop_library_check.py
 python -B -X utf8 tests/tool_paint_ui_smoke.py
 python -B -X utf8 tests/area_ui_smoke.py
 python -B -X utf8 tests/reference_ui_smoke.py
@@ -188,6 +233,7 @@ python -B -X utf8 tests/vector_ui_smoke.py
 python -B -X utf8 tests/tone_ui_smoke.py
 python -B -X utf8 tests/animation_ui_smoke.py
 node tests/gradient_render_smoke.js
+node tests/ink_render_smoke.js
 node tests/area_render_smoke.js
 node tests/drawing_geometry_smoke.js
 python -B -X utf8 tests/native_ui_smoke.py
@@ -196,6 +242,8 @@ python -B -X utf8 tests/update_ui_smoke.py
 .\.runtime\python.exe -B -X utf8 tests\update_handoff_smoke.py
 .\.runtime\python.exe -B -X utf8 tests\launcher_smoke.py --case release
 ```
+
+不加 `--local` 时，工坊界面测试使用合成笔刷。`--portable` 先校验并解压新生成的 ZIP，在临时副本中跑完整工坊界面测试。`workshop_library_check.py` 将钢笔与画笔逐支导出到内存，重新读取参数、初始设置和原生素材。可用 `--database` 指定本机已有的工具库快照。
 
 整库检查需要本机的 CSP 工具库。脚本将副本放在项目的 `.qa` 临时目录，核对预设解码、只读入口和工具设置。以下三项可单独启用。
 
