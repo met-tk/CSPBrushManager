@@ -118,6 +118,55 @@ def pixels(page, selector):
     }""")
 
 
+def check_round_tips(page):
+    # Opaque black taps on white, sampled in CSP 5.1. The soft halo
+    # extends outside 80 px even though the specified diameter is 160.
+    canvas = page.locator('#paintCanvas')
+    previous = pixels(page, '#paintCanvas')
+
+    def tap(offsets, **settings):
+        page.evaluate("""async values=>{
+            const recipe={base:'round',name:'圆形笔尖',values:{
+                BrushSize:160,BrushFlow:100,BrushHardness:100,AntiAlias:2,
+                BrushAutoIntervalType:0,BrushInterval:100,BrushAdjustFlowByInterval:0,
+                BrushUseWaterColor2:0,BrushUseSpray:0,Opacity:100,...values},
+                curves:{BrushSizeEffector:{enabled:false}}}
+            const data=await api('workshop_preview',{recipe})
+            await paintPad.workshopBrush(data,recipe.name)
+        }""", settings)
+        box = canvas.bounding_box()
+        x, y = round(box['width'] * .46), round(box['height'] * .46)
+        page.mouse.click(box['x']+x, box['y']+y)
+        samples = canvas.evaluate("""(c,[x,y,offsets])=>{
+            const {width,height}=c.getBoundingClientRect(),g=c.getContext('2d')
+            return offsets.map(i=>g.getImageData((x+i)*c.width/width,y*c.height/height,1,1).data[3])
+        }""", [x,y,offsets])
+        page.locator('[data-act=paintUndo]').click()
+        assert pixels(page, '#paintCanvas') == previous
+        return samples
+
+    for hardness, expected in [(1,[.898,.747,.527,.292,.127,.029,0]),
+                               (25,[1,.947,.753,.425,.151,.014,0]),
+                               (50,[1,1,.988,.692,.178,0,0]),
+                               (75,[1,1,1,1,.206,0,0])]:
+        samples = tap(list(range(0,121,20)), BrushHardness=hardness)
+        assert all(abs(a/255-b)<.036 for a,b in zip(samples,expected)), (hardness,samples)
+    for aa, expected in enumerate([[255,255,255,255,0],[255,255,204,33,0],
+                                   [255,224,122,20,0],[233,160,87,14,0]]):
+        samples = tap([25,26,27,28,29], BrushSize=57.4, AntiAlias=aa)
+        assert all(abs(a-b)<5 for a,b in zip(samples,expected)), (aa,samples)
+        small = tap([0,1,2,3], BrushSize=5.4, AntiAlias=aa)
+        target = [[255,255,255,0],[255,190,25,0],[204,114,15,0],[188,106,14,0]][aa]
+        assert all(abs(a-b)<5 for a,b in zip(small,target)), (aa,small)
+    for spacing, expected in [(5,19),(10,38),(25,95),(50,127)]:
+        sample, = tap([0], BrushSize=100, BrushFlow=50, BrushAdjustFlowByInterval=1, BrushInterval=spacing)
+        assert abs(sample-expected)<=2, (spacing,sample)
+    for mode, expected in enumerate([21,82,55,27]):
+        sample, = tap([0], BrushSize=32, BrushFlow=90, BrushAdjustFlowByInterval=1,
+                      BrushInterval=2, BrushAutoIntervalType=mode)
+        assert abs(sample-expected)<=2, (mode,sample)
+
+
 def check_crossed_tips(page):
     # Use the actual pad, including brush preparation, dirty regions and undo.
     primary = [.6, 0, .6, .6, 0, .6, .6, .2, .6, 0, 0, .2, 1]
@@ -371,6 +420,7 @@ def run(page, folder, url, local):
         assert pixels(page, '#wsStrip')[0] > 20
         shot('wide')
         if not local:
+            check_round_tips(page)
             check_crossed_tips(page)
             check_taper_stamps(page)
             check_paper_and_watercolor(page)

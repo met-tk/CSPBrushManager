@@ -2766,7 +2766,7 @@ function createPaintPad(){
  const scale=clamp(window.devicePixelRatio||1,1,2)
  // Standard 2D context avoids Chromium DComp desynchronized overlay blackouts when cursor overlays toggle.
  const onScreen=canvas.getContext('2d',{willReadFrequently:true})
- const marks=make(),mask=make(),plain=make(128,128),stamp=make(128,128)
+ const marks=make(),mask=make(),plain=make(256,256),stamp=make(128,128)
  const ink=marks.getContext('2d'),stampCtx=stamp.getContext('2d',{willReadFrequently:true})
  let past=[],future=[]
  const presets=['#252932','#f5f3ed','#d93b3b','#f2cc2e','#2663d8','#2fa16a','#e89e7c','#8c52c9']
@@ -5571,17 +5571,61 @@ function createPaintPad(){
    if(fromClip)replaceMask(null,false)
  }
 
- function solidTip(b,color){
-   const g=plain.getContext('2d')
-   g.clearRect(0,0,128,128)
-   if(b.hardness<.97){
-     const gradient=g.createRadialGradient(64,64,0,64,64,64)
-     gradient.addColorStop(0,color);gradient.addColorStop(clamp(b.hardness,0,.96),color)
-     gradient.addColorStop(1,color+'00');g.fillStyle=gradient
-   }else g.fillStyle=color
-   if(b.pixel)g.fillRect(0,0,128,128)
-   else{g.beginPath();g.arc(64,64,64,0,Math.PI*2);g.fill()}
-   return plain
+ // The soft falloff can extend beyond the nominal radius. The two
+ // quadratic halves and the fixed-pixel AA widths are fitted to taps
+ // on a transparent canvas in CSP 5.1, across 1–100% hardness.
+ function roundProfile(b,diameter){
+   const soft=1-clamp(b.hardness??1),outer=1+.495*soft
+   const aa=([0,1.5,2.5,3.5][b.antiAlias]??1.5)
+   const fade=Math.max(1.294*soft*outer,Math.min(1,2*aa/Math.max(.01,diameter)))
+   return {outer,fade,smooth:soft>0}
+ }
+ function roundAlpha(profile,dist){
+   const {outer,fade,smooth}=profile
+   if(dist>=outer)return 0
+   if(dist<=outer-fade)return 1
+   const t=(outer-dist)/fade
+   return !smooth?t:t<.5?2*t*t:1-2*(1-t)*(1-t)
+ }
+ function drawRound(g,r,color,w,h,profile){
+   if(r.b.pixel){g.fillStyle=color;g.fillRect(-w/2,-h/2,w,h);return}
+   const {outer,fade,smooth}=profile
+   if(!fade){
+     // No AA must stay binary, including the edge of a rotated stamp.
+     if(!plain.ready){
+       // Padding keeps Canvas from antialiasing the fractional image bounds.
+       const ctx=plain.getContext('2d'),center=plain.width/2,n=center/2
+       for(let y=-n;y<n;y++){
+         const half=Math.round(Math.sqrt(n*n-(y+.5)**2))
+         ctx.fillRect(center-half,center+y,2*half,1)
+       }
+       plain.ready=true
+     }
+     if(r.diskColor!==color){r.disk=tint(plain,color,r.disk);r.diskColor=color}
+     g.imageSmoothingEnabled=false;g.drawImage(r.disk,-w,-h,2*w,2*h);return
+   }
+   if(Math.max(w,h)<1.5){
+     g.fillStyle=color;g.beginPath();g.ellipse(0,0,w/2,h/2,0,0,Math.PI*2);g.fill();return
+   }
+   // The gradient is in normalized tip coordinates so elliptical tips
+   // rotate together with their falloff. Reuse it along constant-size paths.
+   if(r.rampColor!==color||r.rampFade!==fade){
+     const start=Math.max(0,outer-fade),steps=smooth?16:1
+     const gradient=g.createRadialGradient(0,0,start,0,0,outer)
+     for(let i=0;i<=steps;i++){
+       const u=i/steps,a=roundAlpha(profile,start+(outer-start)*u)
+       gradient.addColorStop(u,color+Math.round(a*255).toString(16).padStart(2,'0'))
+     }
+     r.rampColor=color;r.rampFade=fade;r.ramp=gradient
+   }
+   g.scale(w/2,h/2);g.fillStyle=r.ramp
+   // The gradient already reaches zero. Keep the rectangle's extra
+   // pixel coverage outside that edge to avoid applying AA twice.
+   const ex=outer+2/w,ey=outer+2/h
+   g.fillRect(-ex,-ey,2*ex,2*ey)
+ }
+ function dabFlow(b,density,ratio){
+   return b.adjustFlow?density*Math.min(1,3*ratio):density
  }
  function tint(tip,color,c=make(tip.width,tip.height)){
    if(c.width!==tip.width||c.height!==tip.height){c.width=tip.width;c.height=tip.height}
@@ -5727,7 +5771,7 @@ function createPaintPad(){
  }
  function prepareInk(b,a,color,output,size,random=Math.random,allowColor=true){
    color=varyInk(color,b.jitter?.stroke,random)
-   const tips=a.tips.length?a.tips.map(t=>allowColor&&t.colored?t:tint(t,color)):[tint(solidTip(b,color),color)]
+   const tips=a.tips.length?a.tips.map(t=>allowColor&&t.colored?t:tint(t,color)):[plain]
    const pattern=!!a.texAlpha
    return {b,tips,...textureField(b,a),colored:tips.some(t=>t.colored),color,index:0,pattern,size,output,random,p:1}
  }
@@ -5828,7 +5872,7 @@ function createPaintPad(){
 
    return {b,random,mix,mixImage:image,fgRgb:hexToRgb(color),carry:{init:false,r:0,g:0,b:0,a:0},
      coverage:b.waterEdge?new Uint8ClampedArray(image.width*image.height):null,
-     rawTips:a.tips.length?a.tips:null,whiteTip:tint(solidTip(b,'#ffffff'),'#ffffff'),
+     rawTips:a.tips.length?a.tips:null,
      ...textureField(b,a),
      index:0,size,color,p:1}
  }
@@ -5910,6 +5954,7 @@ function createPaintPad(){
  }
  function tipAt(r){
    const tips=r.rawTips||r.tips,n=tips.length,i=r.index++,k=r.b.patternOrder
+   if(n===1&&tips[0]===plain)return plain
    if((k===4||k===5)&&i>=n)return null
    if(n===1)return tips[0]
    if(k===1){const j=i%(2*n-2);return tips[j<n?j:2*n-2-j]}
@@ -5959,7 +6004,8 @@ function createPaintPad(){
    const width=Math.max(b.minPixel?1:0,r.size*pressureSize)
    const thick=clamp(b.thickness*fx('thickness'),.01,4)
    const span=b.spray?spraySpan(r,fx):width
-   const spacing=ribbon?ribbon.length:Math.max(b.spray?1:.6,span*Math.max(b.spacing,.06)*fx('spacing'))
+   const ratio=ribbon?1:b.spacing*fx('spacing')
+   const spacing=ribbon?ribbon.length:Math.max(1,span*ratio)
    const density=ribbon?1:clamp(b.flow*fx('flow')*fx('opacity'))
    const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),1,12):1
    if(!ribbon&&span<.2||density<=0)return spacing
@@ -5969,8 +6015,8 @@ function createPaintPad(){
    const pureSmudge=r.mix.amount<=.001&&r.mix.density<=.001
    const blurOnly=pureSmudge&&b.mixMode===1&&r.mix.blur>0&&b.toolType!=='smudge'
    const stepRatio=clamp(spacing/Math.max(1,span),.05,1)
-   const effFlow=Math.min(.97,density)
-   const alpha=ribbon?1:b.adjustFlow===false?density:1-Math.pow(1-effFlow,clamp(stepRatio*2.8,.12,1))
+   const alpha=ribbon?1:dabFlow(b,density,spacing/Math.max(.01,span))
+   const profile=ribbon||r.rawTips?null:roundProfile(b,span)
    const mixStep=clamp(stepRatio*(.85+1.9*mixAmount),.05,.65)
    const opacity=clamp(b.opacity,0,1)
    const buf=r.mixImage.data,cw=r.mixImage.width,ch=r.mixImage.height
@@ -6003,7 +6049,7 @@ function createPaintPad(){
          const az=(r.random||Math.random)()*Math.PI*2,dist=scatter(b,width,r.random)
          r.sprayAngle=az;dx+=Math.cos(az)*dist;dy+=Math.sin(az)*dist
        }
-       const radius=Math.ceil(Math.hypot(w,h)*.5)+2
+       const radius=Math.ceil(Math.hypot(w,h)*.5*(profile?.outer??1))+2
        x0=Math.max(0,Math.floor(dx-radius));y0=Math.max(0,Math.floor(dy-radius))
        x1=Math.min(cw,Math.ceil(dx+radius));y1=Math.min(ch,Math.ceil(dy+radius))
        bw=x1-x0;bh=y1-y0
@@ -6016,13 +6062,14 @@ function createPaintPad(){
          stampCtx.clearRect(0,0,bw,bh)
          stampCtx.save();stampCtx.translate(dx-x0,dy-y0)
          tipTransform(stampCtx,r,angle)
-         stampCtx.drawImage(tip||r.whiteTip,-w/2,-h/2,w,h)
+         if(tip)stampCtx.drawImage(tip,-w/2,-h/2,w,h)
+         else drawRound(stampCtx,r,'#ffffff',w,h,profile)
          stampCtx.restore()
          maskData=stampCtx.getImageData(0,0,bw,bh).data
        }
      }
 
-     const rad=Math.max(.5,span*scale*.5),hard=clamp(b.hardness,0,.97),invSoft=1/Math.max(.03,1-hard)
+     const rad=Math.max(.5,span*scale*.5)
      // Pass 1: weighted sample of existing ground color under the dab.
      let sumR=0,sumG=0,sumB=0,sumW=0,sumTip=0
      for(let py=0;py<bh;py++){
@@ -6031,9 +6078,8 @@ function createPaintPad(){
        for(let px=0;px<bw;px++){
          let tipA
          if(analyticCircle){
-           const dist=Math.hypot(x0+px+.5-dx,oy)/rad
-           if(dist>=1)continue
-           tipA=dist<=hard?1:1-(dist-hard)*invSoft
+           tipA=roundAlpha(profile,Math.hypot(x0+px+.5-dx,oy)/rad)
+           if(tipA<=0)continue
          }else{
            tipA=maskData[mRow+px*4+3]/255
            if(tipA<=.004)continue
@@ -6099,9 +6145,8 @@ function createPaintPad(){
        for(let px=0;px<bw;px++){
          let tipA
          if(analyticCircle){
-           const dist=Math.hypot(x0+px+.5-dx,oy)/rad
-           if(dist>=1)continue
-           tipA=dist<=hard?1:1-(dist-hard)*invSoft
+           tipA=roundAlpha(profile,Math.hypot(x0+px+.5-dx,oy)/rad)
+           if(tipA<=0)continue
          }else{
            tipA=maskData[mRow+px*4+3]/255
            if(tipA<=.004)continue
@@ -6185,11 +6230,12 @@ function createPaintPad(){
    const width=Math.max(b.minPixel?1:0,r.size*pressureSize)
    const thick=clamp(b.thickness*fx('thickness'),.01,4)
    const span=b.spray?spraySpan(r,fx):width
-   const spacing=Math.max(b.spray?1:.4,span*b.spacing*fx('spacing'))
+   const spacing=Math.max(1,span*b.spacing*fx('spacing'))
    const density=clamp(b.flow*fx('flow')*fx('opacity'))
    const amount=b.spray?clamp(Math.round(b.sprayDensity*fx('sprayDensity')),1,24):1
    if(span<.01||density<=0)return spacing
-   const alpha=b.adjustFlow===false?density:1-Math.pow(1-density,clamp(2*spacing/Math.max(.01,span),.07,1))
+   const alpha=dabFlow(b,density,spacing/Math.max(.01,span))
+   const profile=r.tips[0]===plain?roundProfile(b,span):null
    for(let i=0;i<amount;i++){
      const tip=tipAt(r)
      if(!tip)break
@@ -6201,7 +6247,7 @@ function createPaintPad(){
        r.sprayAngle=azimuth;dx+=Math.cos(azimuth)*dist;dy+=Math.sin(azimuth)*dist
      }
      if(b.pixel){dx=Math.round(dx);dy=Math.round(dy);w=Math.max(1,Math.round(w));h=Math.max(1,Math.round(h))}
-     const radius=Math.ceil(Math.hypot(w,h)*.5)+2
+     const radius=Math.ceil(Math.hypot(w,h)*.5*(profile?.outer??1))+2
      const x0=Math.max(0,Math.floor(dx-radius)),y0=Math.max(0,Math.floor(dy-radius))
      const x1=Math.min(output.canvas.width,Math.ceil(dx+radius)),y1=Math.min(output.canvas.height,Math.ceil(dy+radius))
      if(x1<=x0||y1<=y0)continue
@@ -6218,9 +6264,14 @@ function createPaintPad(){
      if(r.flip)g.scale(1,-1)
      const paperFirst=r.pattern&&b.texturePerDab&&b.textureMode===9
      g.globalAlpha=paperFirst?1:alpha
-     const mark=b.jitter?.tip&&!tip.colored&&!r.erase?tint(tip,tipVariation(r,fx),
-       r.tintBuffer??=make(tip.width,tip.height)):tip
-     g.drawImage(mark,-w/2,-h/2,w,h);g.restore()
+     const vary=b.jitter?.tip&&!tip.colored&&!r.erase
+     const color=vary?tipVariation(r,fx):r.color
+     if(profile)drawRound(g,r,color,w,h,profile)
+     else{
+       const mark=vary?tint(tip,color,r.tintBuffer??=make(tip.width,tip.height)):tip
+       g.drawImage(mark,-w/2,-h/2,w,h)
+     }
+     g.restore()
      if(patch){
        if(r.pattern&&b.texturePerDab)grainPatch(r,g,x0,y0,bw,bh,clamp(b.textureDensity*r.textureResponse),paperFirst?alpha:1)
        if(b.darken){
@@ -6905,7 +6956,7 @@ function createPaintPad(){
    if(active.vector&&!marquee&&!transparentInk)return appendVector(points,styleFor(b),closed,b.snap===false?null:symmetryForStroke())
    ink.clearRect(0,0,marks.width,marks.height)
    const r={box:paper.getBoundingClientRect(),b,index:0,p:1,force:false,size:Number($('paintSize').value),
-     tips:assets.tips.length?assets.tips.map(t=>tint(t,fgColor)):[solidTip(b,fgColor)],erase:b.eraser||transparentInk}
+     tips:assets.tips.length?assets.tips.map(t=>tint(t,fgColor)):[plain],color:fgColor,erase:b.eraser||transparentInk}
    if(b.snap!==false)r.mirrors=symmetryForStroke()
    if(mode!==1)fillShape(r,points,mode===2?bgColor:fgColor)
    if(mode!==0){

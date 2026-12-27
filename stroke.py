@@ -425,6 +425,8 @@ def orderseq(n,k,rng,count):
     if k==5:return rng.permutation(n)
     return np.arange(count)%n
 CSPRAY,LSPRAY=35.,.90
+# Measured on individual taps with interval adjustment enabled.
+AUTO_SPACING = (0., .12, .08, .04)
 def aspx(size, unit, dpi=254):
     return max(.1, float(size or 1) * (dpi / 25.4 if unit == 2 else 1))
 
@@ -675,7 +677,7 @@ def _paint_channel(v, tips, textures, *, secondary=False, eraser=False):
         return pressure_curve(v.get(prefix + key + 'Effector')) if enabled else None
 
     mode = int(tip('AutoIntervalType', 0, 0, 3))
-    spacing = (tip('Interval', 10, .1, 2000) / 100, .25, .1, .045)[mode]
+    spacing = tip('Interval', 10, .1, 2000) / 100 if not mode else AUTO_SPACING[mode]
     spray = bool(tip('UseSpray'))
     ribbon = bool(tips and tip('Ribbon') and not spray)
     rotation = 'RotationInSpray' if spray else 'Rotation'
@@ -1087,6 +1089,20 @@ def baseparams(x,dual,rng):
     return v,p,g,rs,tex,width,flow,thick,capped,size
 def opacity(v,rng):
     return _paint_number(v,'Opacity',100)*.01*np.interp(ax,X,eff(v.get('BrushOpacityEffector'),T,rng))
+def round_coverage(distance, radius, hardness, aa):
+    """CSP 5.1 round tap approximation, in pixels at the preview scale."""
+    soft = 1 - max(0., min(1., hardness))
+    edge = radius * (1 + .495 * soft)
+    feather = np.maximum(1.294 * soft * edge, np.minimum(radius, (0., 1.5, 2.5, 3.5)[aa]))
+    t = np.clip((edge - distance) / np.maximum(feather, 1e-8), 0, 1)
+    return np.where(t < .5, 2*t*t, 1 - 2*(1-t)**2) if soft else t
+
+
+def preview_spacing(g):
+    mode = int(max(0, min(3, g('AutoIntervalType'))))
+    return g('Interval', 10)*.01 if not mode else AUTO_SPACING[mode]
+
+
 def simple(x,params,rng):
     v,p,g,rs,tex,width,flow,thick,capped,size=params
     # First-order elliptical cross-section along the local normal
@@ -1098,13 +1114,20 @@ def simple(x,params,rng):
         r*=np.sqrt((t*np.cos(theta))**2+np.sin(theta)**2)
     h=g('Hardness',100)/100
     if flags(g('SizeEffector'))&32 and not flags(g('SizeEffector'))&16:r*=.88
-    if h>.3:
-        beta=(.5,.95,1.15,1.35)[v['AntiAlias'] or 0]
-        a=np.minimum((r-normal)/beta+.5,r*2).clip(0,1)
-    else:
-        a=np.maximum(1-normal/np.maximum(.1,r),0)**(2.5-3*h)
-        return 1-(1-a*np.interp(ax,X,flow))**8
-    return a*np.interp(ax,X,flow)
+    aa = int(g('AntiAlias', 1) if p == 'Dual' else v.get('AntiAlias') or 0)
+    coverage = round_coverage(normal, r, h, min(3, max(0, aa)))
+    gap = np.maximum(1., 2*r*preview_spacing(g))
+    density = np.interp(ax, X, flow)
+    if g('AdjustFlowByInterval'):
+        density *= np.minimum(1., 3*gap / np.maximum(.01, 2*r))
+    # Estimate the number of overlapping dabs from the chord length.
+    # Widely spaced dabs are plotted individually.
+    alpha = np.clip(coverage * density, 0, 1)
+    if g('BlendPatternByDarken'):
+        return alpha
+    extent_sq = (r*(1+.495*(1-h)))**2
+    count = np.maximum(1., 2*np.sqrt(np.maximum(0., extent_sq-normal**2))/gap)
+    return 1 - (1-alpha)**count
 
 
 def flips(g,rng,n,k,count):
@@ -1163,14 +1186,14 @@ def imprint(par,rng):
     v,p,g,rs,tex,width,flow,thick,cap,original=par
     spraying=bool(g('UseSpray'))
     gapmode=g('AutoIntervalType')
-    gap=(float(g('Interval',10))*.01 if not gapmode else [0,.25,.1,.045][gapmode])
-    interval=eff(g('IntervalEffector'),T,rng)
+    gap=preview_spacing(g)
+    interval=eff(g('IntervalEffector'),T,rng) if not gapmode else np.ones_like(T)
     steps=gap*width*interval
     if spraying:
         particle=aspx(g('SpraySize'),g('SpraySizeUnit'))
         d=np.clip(particle*cap/original,.24,90)
         steps=gap*d*interval
-    lo=.42 if not spraying else LSPRAY
+    lo=1. if not spraying else LSPRAY
     cum=np.cumsum(np.r_[0,np.diff(S)/np.maximum(lo,steps[1:])])
     pos=np.interp(np.arange(0,cum[-1]+.001),cum,X)
     if spraying:
@@ -1196,7 +1219,9 @@ def imprint(par,rng):
     width0=radius.clip(0.,64.)
     tu=np.interp(pos,X,thick).clip(.03,3)
     flow0=np.interp(pos,X,flow)
-    if g('AdjustFlowByInterval') and gap<.12:flow0=1-(1-flow0)**np.clip(np.maximum(gap,lo/np.maximum(.001,width0))/.12,.1,1)
+    if g('AdjustFlowByInterval'):
+        flow0 *= np.minimum(1,3*np.maximum(lo,np.interp(pos,X,steps))/np.maximum(.001,width0))
+    aa=int(g('AntiAlias',1) if p=='Dual' else v.get('AntiAlias') or 0)
     rotation=g('RotationEffectorInSpray' if spraying else 'RotationEffector')
     angles=np.full(ni,float(g('RotationInSpray' if spraying else 'Rotation'))*pi/180)
     if rotation&128:angles+=(rng.random(ni)*2-1)*pi*g('RotationRandomInSpray' if spraying else 'RotationRandomScale',100)/100
@@ -1210,7 +1235,7 @@ def imprint(par,rng):
         dy=width0[n]*(h/max(h,w))
         if g('VerticalThicknes'):dy*=tu[n]
         else:dx*=tu[n]
-        capx=min(78,(dx+dy)*.56+.9)
+        capx=min(96,(dx+dy)*(.56 if frame is not None else .8)+.9)
         x0=max(0,math.floor(px[n]-capx))
         x1=min(191,ceil(px[n]+capx+1))
         y0=max(0,math.floor(py[n]-capx))
@@ -1241,7 +1266,8 @@ def imprint(par,rng):
             coverage=np.zeros_like(sx)
             coverage[inside]=lookup(frame,.5+sx[inside],.5+sy[inside])
         else:
-            coverage=np.clip((.5-np.hypot(sx,sy))*width0[n]+.5,0,1)
+            coverage=round_coverage(np.hypot(sx,sy)*width0[n],width0[n]*.5,
+                                    g('Hardness',100)*.01,min(3,max(0,aa)))
         q=coverage*flow0[n]*min(1,dx/.75)*min(1,dy/.75)
         patch=out[y0:y1,x0:x1]
         if g('BlendPatternByDarken'):np.maximum(patch,q,out=patch)
@@ -1301,7 +1327,7 @@ def channel(x,dual,rng):
     v,p,g,rs,tex,width,flow,thick,cap,original=par
     if g('UseSpray'):a=imprint(par,rng)
     elif g('Ribbon') and rs:a=ribbon(par,rng)
-    elif rs:a=imprint(par,rng)
+    elif rs or preview_spacing(g)>=.25:a=imprint(par,rng)
     else:a=simple(x,par,rng)
     return applytex(a,par,rng)
 def dual_coverage(mode, a, b):

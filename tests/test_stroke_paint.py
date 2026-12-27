@@ -96,11 +96,31 @@ class PaintSettingsTests(unittest.TestCase):
         data['A']['active'][1].clear()
         out = stroke.paint_settings(data, 'A')
         self.assertEqual((out['spray'], out['spraySize'], out['sprayDensity']), (True, 7, 5))
-        self.assertEqual((out['rotation'], out['followDirection'], out['spacing']), (12, True, .045))
+        self.assertEqual((out['rotation'], out['followDirection'], out['spacing']), (12, True, .04))
         self.assertIsNone(out['pressure']['texture'])
         self.assertEqual(out['pressure']['spraySize'], [[0, 0], [1, 1]])
         data['A']['v']['BrushUseSpray'] = 0
         self.assertIsNone(stroke.paint_settings(data, 'A')['pressure']['spraySize'])
+
+    def test_native_automatic_gaps_and_round_tap_profiles(self):
+        # CSP 5.1, 90% flow, one 80px particle per tap. Manual 30%, then
+        # wide, normal and narrow. Repeated with a plain 100px round brush.
+        for spray in (0, 1):
+            for mode, sample in enumerate((207, 82, 55, 27)):
+                data = params(BrushInterval=30, BrushAutoIntervalType=mode,
+                              BrushUseSpray=spray, BrushFlow=90, BrushSpraySize=80)
+                out = stroke.paint_settings(data, 'A')
+                alpha = out['flow'] * min(1, 3*out['spacing'])
+                self.assertAlmostEqual(alpha, sample/255, delta=1/255)
+        r = np.array([0., 20., 40., 60., 80., 100., 120.])
+        for hardness, coverage in [
+                (.01, [.898,.747,.527,.292,.127,.029,0]),
+                (.50, [1,1,.988,.692,.178,0,0]),
+                (.75, [1,1,1,1,.206,0,0])]:
+            np.testing.assert_allclose(stroke.round_coverage(r, 80, hardness, 2), coverage, atol=.03)
+        for mode, value in enumerate((255, 255, 204, 188)):
+            center = stroke.round_coverage(math.hypot(.5, .5), 2.7, 1., mode)
+            self.assertAlmostEqual(center, value/255, delta=2/255)
 
     def test_missing_numeric_fields_are_json_safe(self):
         data = params(BrushSize=float('inf'), Opacity=None, BrushFlow='80', BrushHardness=math.nan,
