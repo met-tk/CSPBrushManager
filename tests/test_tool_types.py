@@ -97,7 +97,13 @@ class ToolTypeTests(unittest.TestCase):
                                  ({'BrushUseWaterColor': 0, 'BrushUseWaterColor2': 1}, 'blend'),
                                  ({'BrushWaterColor': 1, 'BrushBlur': 0}, 'smudge'),
                                  ({'BrushBlur': 5}, 'blur'), ({'BrushMixColor': 25}, 'watercolor'),
-                                 ({'CompositeMode': 27}, 'eraser')]:
+                                 # CSP 5.1 keeps the selected composite value while
+                                 # Blend and Running Color disable its effect.
+                                 ({'CompositeMode': 27}, 'watercolor'),
+                                 ({'BrushWaterColor': 0}, 'watercolor'),
+                                 ({'BrushWaterColor': 2}, 'eraser'),
+                                 ({'BrushUseWaterColor2': 0}, 'eraser'),
+                                 ({'BrushUseWaterColor2': None, 'BrushUseWaterColor': 1}, 'eraser')]:
             v.update(change)
             self.assertEqual(stroke.tool_type(v), expected)
 
