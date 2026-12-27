@@ -1,4 +1,4 @@
-r"""Verify application files or build the portable ZIP, SHA256SUMS and update feed."""
+r"""Build the Windows installer and portable ZIP from one verified application tree."""
 from __future__ import annotations
 
 import argparse
@@ -9,16 +9,18 @@ import os
 from pathlib import Path
 import stat
 import sys
+import subprocess
 import tempfile
 import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from updater import APPLICATION, REPOSITORY, VERSION, select_release, verify_package
+from updater import APPLICATION, REPOSITORY, VERSION, package_name, select_release, verify_package
 
 DIST = ROOT / "dist"
-ZIP_NAME = f"CSPBrushManager-{VERSION}-portable.zip"
+ZIP_NAME = package_name(VERSION, "portable")
+SETUP_NAME = package_name(VERSION, "installed")
 SUMS_NAME = f"CSPBrushManager-{VERSION}-SHA256SUMS.txt"
 FEED_NAME = "CSPBrushManager-updates.json"
 PREFIX = "CSPBrushManager/"
@@ -129,57 +131,89 @@ def write_zip(path: Path, entries: dict[str, bytes]) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def release_feed(candidate: Path, checksum: str, notes: str) -> dict:
+def build_installer(folder: Path, entries: dict[str, bytes], *, sandbox: Path | None = None) -> Path:
+    inventory = "".join(f"{value.hex()}  {name}\n" for name, value in entries.items())
+    (folder / "inventory.txt").write_bytes(inventory.encode("ascii"))
+    script = ROOT / "installer/build.ps1"
+    command = [str(Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
+               "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script),
+               "-Stage", str(folder)]
+    subprocess.run(command + (["-SandboxTest"] if sandbox else []), cwd=ROOT, timeout=180, check=True)
+    exe = folder / SETUP_NAME
+    checked(exe)
+    if launcher_version(exe) != VERSION + ".0":
+        raise ValueError("Installer version mismatch")
+    env = dict(os.environ, CSP_SETUP_TEST_HOME=str(sandbox)) if sandbox else None
+    run = subprocess.run([str(exe), "--verify"], cwd=folder, env=env, capture_output=True,
+                         timeout=90, creationflags=subprocess.CREATE_NO_WINDOW)
+    if run.returncode:
+        raise ValueError(f"Embedded payload verification failed ({run.returncode}): {run.stderr[-300:]!r}")
+    return exe
+
+
+def release_feed(folder: Path, hashes: dict[str, str], notes: str) -> dict:
     tag = f"v{VERSION}"
     releases = f"https://github.com/{REPOSITORY}/releases"
+    # A single release object keeps the fallback readable by 1.6–1.9.
     feed = {
         "tag_name": tag, "html_url": f"{releases}/tag/{tag}",
         "draft": False, "prerelease": False, "body": notes,
         "assets": [{
-            "name": ZIP_NAME, "state": "uploaded", "size": candidate.stat().st_size,
+            "name": name, "state": "uploaded", "size": (folder / name).stat().st_size,
             "digest": f"sha256:{checksum}",
-            "browser_download_url": f"{releases}/download/{tag}/{ZIP_NAME}",
-        }],
+            "browser_download_url": f"{releases}/download/{tag}/{name}",
+        } for name, checksum in hashes.items()],
     }
-    selected = select_release(feed, current="0.0.0")
-    if not selected or selected["version"] != VERSION or selected["sha256"] != checksum:
-        raise ValueError("Updater rejected release manifest")
-    verify_package(candidate, selected)
+    channels = ["portable", "installed"] if SETUP_NAME in hashes else ["portable"]
+    for channel in channels:
+        name = package_name(VERSION, channel)
+        selected = select_release(feed, current="0.0.0", channel=channel)
+        if not selected or selected["version"] != VERSION or selected["sha256"] != hashes[name]:
+            raise ValueError("Updater rejected release manifest")
+        verify_package(folder / name, selected)
     return feed
 
 
-def build(entries: dict[str, bytes], notes: str = "") -> None:
+def build(entries: dict[str, bytes], notes: str = "", *, installer=False) -> None:
     DIST.mkdir(exist_ok=True)
     checked(DIST, directory=True)
-    with tempfile.TemporaryDirectory(prefix=".portable-", dir=DIST) as stage:
+    with tempfile.TemporaryDirectory(prefix=".release-", dir=DIST) as stage:
         folder = Path(stage)
-        candidate = folder / ZIP_NAME
-        checksum = write_zip(candidate, entries)
-        size = candidate.stat().st_size
-        feed = release_feed(candidate, checksum, notes)
-        (folder / SUMS_NAME).write_bytes(f"{checksum}  {ZIP_NAME}\n".encode("ascii"))
+        hashes = {ZIP_NAME: write_zip(folder / ZIP_NAME, entries)}
+        if installer:
+            setup = build_installer(folder, entries)
+            with setup.open("rb") as stream:
+                hashes[SETUP_NAME] = hashlib.file_digest(stream, "sha256").hexdigest()
+        elif (DIST / SETUP_NAME).exists():
+            raise ValueError("This version already has an installer. Use --release to keep both channels in sync.")
+        sums = "".join(f"{checksum}  {name}\n" for name, checksum in hashes.items()).encode("ascii")
+        (folder / SUMS_NAME).write_bytes(sums)
+        hashes[SUMS_NAME] = hashlib.sha256(sums).hexdigest()
+        feed = release_feed(folder, hashes, notes)
         (folder / FEED_NAME).write_bytes((json.dumps(feed, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-        outputs = (ZIP_NAME, SUMS_NAME, FEED_NAME)
+        outputs = (*hashes, FEED_NAME)
         for name in outputs:
             if os.path.lexists(DIST / name):
                 checked(DIST / name)
         for name in outputs:
             os.replace(folder / name, DIST / name)
             print(DIST / name)
-        print(f"{len(entries)} verified files, {size} bytes\nSHA-256 {checksum}")
+        print(f"{len(entries)} verified files")
+        print(sums.decode("ascii").rstrip())
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--check", action="store_true", help="Check sources only (default)")
+    actions.add_argument("--release", action="store_true", help="Build the installer, portable ZIP and release metadata")
     actions.add_argument("--archive", action="store_true", help="Explicitly build a release ZIP")
     parser.add_argument("--notes", type=Path, help="UTF-8 release notes for the update feed")
     args = parser.parse_args()
-    if args.notes and not args.archive:
-        parser.error("--notes requires --archive")
+    if args.notes and not (args.archive or args.release):
+        parser.error("--notes requires --archive or --release")
     sources = manifest()
-    if args.archive:
-        build(sources, args.notes.read_text("utf-8-sig").strip() if args.notes else "")
+    if args.archive or args.release:
+        build(sources, args.notes.read_text("utf-8-sig").strip() if args.notes else "", installer=args.release)
     else:
         print(f"Source manifest verified: {len(sources)} files")

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -18,7 +17,7 @@ internal static class Launcher
 {
     private const string Title = "CSP 笔刷管理器";
     private static readonly string Home = AppDomain.CurrentDomain.BaseDirectory;
-    private static readonly string Marker = MakeMarker();
+    private static readonly string Marker = Distribution.MarkerFor(Home);
     private static readonly StringBuilder Diagnostics = new StringBuilder();
 
     private const int WM_DESTROY = 0x0002;
@@ -138,7 +137,7 @@ internal static class Launcher
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
-    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -366,15 +365,6 @@ internal static class Launcher
         [PreserveSig] int add_WindowCloseRequested(ICoreWebView2WindowCloseRequestedEventHandler handler, out long token);
     }
 
-    // Distinguish two checkouts on the same machine without using a permanent lockfile.
-    private static string MakeMarker()
-    {
-        uint n = 2166136261;
-        foreach (char c in Path.GetFullPath(Home).ToUpperInvariant())
-            n = unchecked((n ^ c) * 16777619);
-        return "CSPBrushManager_" + n.ToString("x8");
-    }
-
     private static void EnableDpiAwareness()
     {
         try
@@ -426,44 +416,7 @@ internal static class Launcher
 
     private static Icon CreateAppIcon()
     {
-        try
-        {
-            using (Bitmap bmp = new Bitmap(32, 32))
-            using (Graphics g = Graphics.FromImage(bmp))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(Color.Transparent);
-                using (GraphicsPath bg = new GraphicsPath())
-                {
-                    int r = 7;
-                    bg.AddArc(1, 1, r * 2, r * 2, 180, 90);
-                    bg.AddArc(31 - r * 2, 1, r * 2, r * 2, 270, 90);
-                    bg.AddArc(31 - r * 2, 31 - r * 2, r * 2, r * 2, 0, 90);
-                    bg.AddArc(1, 31 - r * 2, r * 2, r * 2, 90, 90);
-                    bg.CloseFigure();
-                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(43, 45, 50))) g.FillPath(fill, bg);
-                    using (Pen rim = new Pen(Color.FromArgb(88, 94, 108), 1f)) g.DrawPath(rim, bg);
-                }
-                using (Pen pen = new Pen(Color.FromArgb(183, 213, 255), 2.4f))
-                {
-                    pen.StartCap = LineCap.Round;
-                    pen.EndCap = LineCap.Round;
-                    g.DrawLine(pen, 13f, 18f, 24f, 7f);
-                    g.DrawLine(pen, 16f, 21f, 25.5f, 10.5f);
-                }
-                using (SolidBrush tip = new SolidBrush(Color.FromArgb(136, 213, 186)))
-                {
-                    g.FillEllipse(tip, 6.5f, 17.5f, 9f, 7.5f);
-                }
-                IntPtr hIcon = bmp.GetHicon();
-                try
-                {
-                    using (Icon temp = Icon.FromHandle(hIcon))
-                        return (Icon)temp.Clone();
-                }
-                finally { DestroyIcon(hIcon); }
-            }
-        }
+        try { return Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
         catch { return null; }
     }
 
@@ -1191,7 +1144,7 @@ internal static class Launcher
     {
         string name = Path.GetFileNameWithoutExtension(browser).ToLowerInvariant();
         string profileName = name == "chrome" ? ".browser-chrome" : ".browser";
-        string profile = Directory.CreateDirectory(Path.Combine(Home, profileName)).FullName;
+        string profile = Directory.CreateDirectory(Path.Combine(Distribution.UserDirectory(Home), profileName)).FullName;
         if ((File.GetAttributes(profile) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("浏览器配置目录不能指向其他目录。");
 
@@ -1300,6 +1253,7 @@ internal static class Launcher
             using (Mutex instance = new Mutex(true, @"Local\" + Marker, out first))
             {
                 if (!first) { FocusExistingWindow(); return 0; }
+                Distribution.UserDirectory(Home);
                 var paths = BrowserPaths();
                 var errors = new List<string>();
                 for (int i = 0; i < paths.Count; ++i)

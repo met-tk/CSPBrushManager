@@ -1275,12 +1275,18 @@ function updateView(d){
  const progress=phase==='downloading'?'<progress max="'+esc(total)+'" value="'+esc(received)+'" aria-label="下载进度"></progress>'+
    '<small id="downloadSize">'+snapshotSize(received)+' / '+snapshotSize(total)+'</small>':''
  const hint=phase==='ready'&&locked?'请等待备份或恢复完成。':d.installBlock
- const html='<div id="updatePanel"><div class="updateLine"><span>CSP 笔刷管理器</span><b>v'+esc(current)+'</b></div>'+
+ const channel={installed:'安装版',portable:'便携版',development:'开发目录'}[d.channel]||'便携版'
+ const source={github:'GitHub',manifest:'GitHub 备用清单',mirrors:'第三方镜像交叉校验'}[d.source]
+ const html='<div id="updatePanel"><div class="updateLine"><span>CSP 笔刷管理器 · '+channel+'</span><b>v'+esc(current)+'</b></div>'+
   '<p role="status" class="'+(d.error?'error':'')+'">'+esc(status[phase])+'</p>'+progress+
+  (source?'<small>'+source+' · '+snapshotSize(total)+'</small>':'')+
   (notes?'<div class="notes">'+esc(notes)+'</div>':'')+
   (hint?'<small>'+esc(hint)+'</small>':'')+
   '<label class="nativeConsent"><input id="autoUpdate" type="checkbox" '+(d.auto?'checked ':'')+
-  (phase==='installing'?'disabled':'')+'>自动检查更新</label></div>'
+  (phase==='installing'?'disabled':'')+'>自动检查更新</label>'+
+  '<label class="nativeConsent" title="仅在 GitHub 不可用时，向第三方镜像请求公开版本信息或下载文件">'+
+  '<input id="mirrorUpdate" type="checkbox" '+(d.mirrors?'checked ':'')+
+  (loading||phase==='ready'||phase==='installing'?'disabled':'')+'>允许备用镜像</label></div>'
  let buttons=loading?btn('stop',phase==='checking'?'停止检查':'取消下载','update_cancel',false,'danger'):
   phase==='ready'?btn('trash','移除已下载的更新包','update_cancel',false,'danger')+'<span class="grow"></span>'+
     btn('restart','安装更新并重启管理器','update_install',!canInstall||locked,'main'):
@@ -1289,6 +1295,7 @@ function updateView(d){
  const focus=document.activeElement?.dataset.act
  modal('软件更新',html,buttons)
  $('autoUpdate').onchange=e=>updateRequest('update_auto',{enabled:e.target.checked})
+ $('mirrorUpdate').onchange=e=>updateRequest('update_mirrors',{enabled:e.target.checked})
  if(phase==='installing')$('close').replaceChildren()
  else if(focus)$('dialog').querySelector('[data-act="'+focus+'"]')?.focus()
 }

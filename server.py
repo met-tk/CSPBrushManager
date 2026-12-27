@@ -1,10 +1,10 @@
-"""Single-user loopback transport. Only the updater contacts a fixed external source."""
+"""Single-user loopback transport. Only the updater contacts external release sources."""
 import json, secrets, sys, re, threading, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from library import Library, ROOT
 from safeio import encode
-from updater import Manager as UpdateManager
+from updater import Manager as UpdateManager, distribution
 
 ASSETS={'':'text/html; charset=utf-8','app.js':'text/javascript; charset=utf-8',
         'app.css':'text/css; charset=utf-8','mark.svg':'image/svg+xml'}
@@ -99,7 +99,7 @@ def start(lib,marker=None):
     return server
 
 if __name__=='__main__':
-    lib=Library()
+    lib=Library(home=distribution()[1]/'data')
     marker=sys.argv[2] if len(sys.argv)==3 and sys.argv[1]=='--launcher' else None
     server=start(lib,marker)
     print(server.url,flush=True)

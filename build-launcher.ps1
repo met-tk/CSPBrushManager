@@ -79,36 +79,16 @@ $version = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'VERSION')).Trim()
 if ($version -notmatch '^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$') {
     throw 'VERSION must contain a three-part release version.'
 }
-$framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+. (Join-Path $PSScriptRoot 'tools\windows-build.ps1')
 $exe = Join-Path $PSScriptRoot 'CSPBrushManager.exe'
 $stage = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot ('.launcher-' + [guid]::NewGuid().ToString('N')))).FullName
 $versionSource = Join-Path $stage 'Version.cs'
 $candidate = Join-Path $stage 'CSPBrushManager.exe'
 try {
     [IO.File]::WriteAllText($versionSource, ('[assembly: System.Reflection.AssemblyVersion("' + $version + '.0")]'), [Text.Encoding]::ASCII)
-    $options = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
-        "/out:$candidate", (Join-Path $PSScriptRoot 'Launcher.cs'), $versionSource)
-    # Prefer the installed Roslyn compiler for byte-identical rebuilds. Keep the
-    # original .NET Framework target and the inbox compiler as a no-SDK fallback.
-    $dotnet = Get-Command dotnet.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    $roslyn = $null
-    if ($dotnet) {
-        foreach ($sdk in (& $dotnet.Source --list-sdks)) {
-            if ($sdk -match '^([0-9.]+) \[(.+)\]$') {
-                $compiler = Join-Path $Matches[2] "$($Matches[1])\Roslyn\bincore\csc.dll"
-                if (Test-Path -LiteralPath $compiler -PathType Leaf) { $roslyn = $compiler }
-            }
-        }
-    }
-    if ($roslyn) {
-        $references = foreach ($name in 'mscorlib', 'System', 'System.Core', 'System.Drawing', 'System.Windows.Forms') {
-            "/reference:$framework\$name.dll"
-        }
-        & $dotnet.Source $roslyn /noconfig /nostdlib+ /deterministic+ "/pathmap:$stage=/_/obj,$PSScriptRoot=/_/src" @references @options
-    } else {
-        & (Join-Path $framework 'csc.exe') /reference:System.Windows.Forms.dll @options
-    }
-    if ($LASTEXITCODE -ne 0) { throw 'Launcher build failed.' }
+    New-ManagerIcon -Stage $stage
+    $sources = @((Join-Path $PSScriptRoot 'Launcher.cs'), (Join-Path $PSScriptRoot 'installer\Distribution.cs'), $versionSource)
+    New-ManagerExecutable -Stage $stage -Output $candidate -Source $sources -Extra ("/win32icon:" + (Join-Path $stage 'Manager.ico'))
     if ([Reflection.AssemblyName]::GetAssemblyName($candidate).Version.ToString() -ne "$version.0") {
         throw 'Launcher assembly version mismatch.'
     }
@@ -123,6 +103,8 @@ try {
     Get-Item -LiteralPath $exe | Select-Object FullName, Length, @{Name='Version'; Expression={$_.VersionInfo.FileVersion}}
 } finally {
     [IO.File]::Delete($versionSource)
+    [IO.File]::Delete((Join-Path $stage 'AppIcon.exe'))
+    [IO.File]::Delete((Join-Path $stage 'Manager.ico'))
     [IO.File]::Delete($candidate)
     [IO.Directory]::Delete($stage)
 }
