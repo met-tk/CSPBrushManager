@@ -5,7 +5,8 @@ r"""Windows-only launcher checks. Run from CSPBrushManager with portable Python.
 
 The interactive checks run on a fresh, never-displayed desktop. There is no
 fallback to the user's desktop. No CSP launch, foreground input or real
-application data is needed. The first case copies the release EXE unchanged.
+application data is needed. The first case copies the release EXE unchanged
+and checks the warm paper theme on the native WebView2 frame.
 The second compiles a temporary variant with exactly two browser candidates.
 The third simulates an Edge page that never signals readiness. Use --case
 to select a single check on systems where one browser cannot start.
@@ -142,6 +143,11 @@ class ExtendedLimit(C.Structure):
     _fields_ = [("basic", BasicLimit), ("io", C.c_uint64 * 6), ("memory", C.c_size_t * 4)]
 
 
+class JobAccounting(C.Structure):
+    _fields_ = [("times", C.c_int64 * 4), ("faults", U32), ("total", U32),
+                ("active", U32), ("terminated", U32)]
+
+
 def marker(directory):
     hash32 = 2166136261
     raw = (str(directory) + "\\").upper().encode("utf-16-le")
@@ -171,6 +177,7 @@ class Session:
         bind(k, "CloseHandle", b, HANDLE)
         bind(k, "CreateJobObjectW", HANDLE, ptr, s)
         bind(k, "SetInformationJobObject", b, HANDLE, C.c_int, ptr, U32)
+        bind(k, "QueryInformationJobObject", b, HANDLE, C.c_int, ptr, U32, ptr)
         bind(k, "AssignProcessToJobObject", b, HANDLE, HANDLE)
         bind(k, "IsProcessInJob", b, HANDLE, HANDLE, C.POINTER(b))
         bind(k, "OpenProcess", HANDLE, U32, b, U32)
@@ -207,6 +214,14 @@ class Session:
 
     def __exit__(self, *_):
         if self.job:
+            # WebView2 can still be flushing its private profile after the form
+            # closes. Allow its own workers to finish before temporary cleanup.
+            info = JobAccounting()
+            deadline = time.monotonic() + 3
+            while (time.monotonic() < deadline and
+                   self.k.QueryInformationJobObject(self.job, 1, C.byref(info), C.sizeof(info), None)
+                   and info.active):
+                time.sleep(.05)
             self.k.CloseHandle(self.job)
         for proc in self.handles:
             self.k.WaitForSingleObject(proc, 3500)
@@ -297,7 +312,73 @@ class Session:
         win(self.k.GetExitCodeProcess(proc, C.byref(code)))
         require(code.value == 0, f"Launcher exit status {code.value}")
 
-    def run(self, fallback, chrome):
+    def check_paper_frame(self, hwnd):
+        """Render only our private host into memory, without capturing the desktop."""
+        u, g = self.u, C.WinDLL("gdi32", use_last_error=True)
+        num = C.c_int
+        bind(u, "GetClientRect", W.BOOL, W.HWND, C.POINTER(W.RECT))
+        bind(u, "ClientToScreen", W.BOOL, W.HWND, C.POINTER(W.POINT))
+        bind(u, "PrintWindow", W.BOOL, W.HWND, W.HDC, U32)
+        bind(u, "SendMessageTimeoutW", W.LPARAM, W.HWND, U32, W.WPARAM, W.LPARAM,
+             U32, U32, C.POINTER(C.c_size_t))
+        bind(u, "GetWindowDpiAwarenessContext", HANDLE, W.HWND)
+        bind(u, "SetThreadDpiAwarenessContext", HANDLE, HANDLE)
+        bind(g, "CreateCompatibleDC", W.HDC, W.HDC)
+        bind(g, "CreateBitmap", HANDLE, num, num, U32, U32, C.c_void_p)
+        bind(g, "SelectObject", HANDLE, W.HDC, HANDLE)
+        bind(g, "GetPixel", U32, W.HDC, num, num)
+        bind(g, "DeleteObject", W.BOOL, HANDLE)
+        bind(g, "DeleteDC", W.BOOL, W.HDC)
+
+        # Coordinates and the two-pixel inset must be in the host's physical pixels.
+        previous = win(u.SetThreadDpiAwarenessContext(win(u.GetWindowDpiAwarenessContext(hwnd))))
+        dc = bitmap = old = None
+        try:
+            rect, origin = W.RECT(), W.POINT()
+            win(u.GetClientRect(hwnd, C.byref(rect)))
+            win(u.ClientToScreen(hwnd, C.byref(origin)))
+            w, h = rect.right, rect.bottom
+            require(w > 64 and h > 64, "Invalid launcher client bounds")
+            # HTLEFT, HTRIGHT, HTTOP and HTBOTTOM. Do not drive the mouse.
+            edges = [(2, h//2, 10), (w-3, h//2, 11), (w//2, 2, 12), (w//2, h-3, 15)]
+            for x, y, hit in edges:
+                pos = ((origin.x + x) & 0xffff) | (((origin.y + y) & 0xffff) << 16)
+                result = C.c_size_t()
+                win(u.SendMessageTimeoutW(hwnd, 0x0084, 0, pos, 2, 3000, C.byref(result)))
+                require(result.value == hit, f"Resize hit at {(x, y)} was {result.value}, expected {hit}")
+
+            dc = win(g.CreateCompatibleDC(None))
+            bitmap = win(g.CreateBitmap(w, h, 1, 32, None))
+            old = win(g.SelectObject(dc, bitmap))
+            # PW_CLIENTONLY | PW_RENDERFULLCONTENT. Without full rendering the
+            # inactive desktop can return a successful but entirely black bitmap.
+            win(u.PrintWindow(hwnd, dc, 0x03))
+            colors = [g.GetPixel(dc, x, y) for x, y, _ in edges]
+            require(colors == [0xf3f7f8]*4, f"Expected warm paper #f8f7f3, got COLORREF {colors!r}")
+        finally:
+            if old:
+                g.SelectObject(dc, old)
+            if bitmap:
+                g.DeleteObject(bitmap)
+            if dc:
+                g.DeleteDC(dc)
+            win(u.SetThreadDpiAwarenessContext(previous))
+
+    def check_restore(self, hwnd, found):
+        bind(self.u, "IsZoomed", W.BOOL, W.HWND)
+        self.check_paper_frame(hwnd)
+        for command, maximized in ((0xf030, True), (0xf120, False)):  # SC_MAXIMIZE, SC_RESTORE
+            require(self.windows() == found, "Private window changed before frame test")
+            win(self.u.PostMessageW(hwnd, 0x0112, command, 0))  # WM_SYSCOMMAND
+            deadline = time.monotonic() + 8
+            while bool(self.u.IsZoomed(hwnd)) != maximized:
+                require(time.monotonic() < deadline, "Private window did not change state")
+                time.sleep(.05)
+        require(self.windows() == found, "Private window changed after restore")
+        self.check_paper_frame(hwnd)
+        print("PASS native warm paper #f8f7f3 and four resize hits at startup and after restore", flush=True)
+
+    def run(self, fallback, chrome, paper=False):
         first = self.start()
         until = time.monotonic() + TIMEOUT
         while time.monotonic() < until:
@@ -321,6 +402,8 @@ class Session:
         time.sleep(.6)
         require(self.windows() == found and self.k.WaitForSingleObject(first, 0) == 258,
                 "Second launch changed the primary instance")
+        if paper and image.samefile(self.exe):
+            self.check_restore(hwnd, found)
         # Recheck identity just before addressing this window. No keyboard or mouse input.
         owner = U32()
         self.u.GetWindowThreadProcessId(hwnd, C.byref(owner))
@@ -364,6 +447,9 @@ def run_case(root, source, entries, chrome, name, static):
     app.mkdir(parents=True)
     (storage / "data").mkdir(parents=True)
     (storage / "data/update-settings.json").write_text('{"auto":false}', encoding="utf-8")
+    if name == "release":
+        (storage / "data/preferences.json").write_text(
+            json.dumps(dict(theme="paper", follow=False, database="", program="")), encoding="utf-8")
     db, baseline = fixture(env)
     exe = app / "CSPBrushManager.exe"
     for relative, digest in entries.items():
@@ -392,7 +478,7 @@ def run_case(root, source, entries, chrome, name, static):
         return
     fallback = name in ("fallback", "stalled")
     with Session(exe, env) as session:
-        browser = session.run(fallback, chrome)
+        browser = session.run(fallback, chrome, paper=name == "release")
     if name == "installed":
         require((storage / ".browser").is_dir(), "Installed browser data is missing")
         require(not (app / "data").exists() and not list(app.glob(".browser*")), "Data leaked to program directory")

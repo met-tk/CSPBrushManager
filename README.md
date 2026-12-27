@@ -2,7 +2,7 @@
 
 在 Windows 上整理 CLIP STUDIO PAINT 笔刷，试画不同笔触，或把两支喜欢的笔刷组合成一支新笔刷。工坊配方独立保存，导出后可拖入 CSP 的子工具面板。
 
-**Windows x64**　[下载安装版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.12.0/CSPBrushManager-1.12.0-setup-win-x64.exe) · [下载便携版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.12.0/CSPBrushManager-1.12.0-portable.zip) · [最新版本与校验文件](https://github.com/met-tk/CSPBrushManager/releases/latest)
+**Windows x64**　[下载安装版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.12.1/CSPBrushManager-1.12.1-setup-win-x64.exe) · [下载便携版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.12.1/CSPBrushManager-1.12.1-portable.zip) · [最新版本与校验文件](https://github.com/met-tk/CSPBrushManager/releases/latest)
 
 ![笔刷工坊。左侧选择两支来源笔刷，中央试画四种笔触，右侧调节颜色变化，底部对比笔压试样](docs/images/cover.png)
 
@@ -37,9 +37,9 @@
 
 ## 主题与笔刷位置
 
-单击主窗口左上角的图标或「CSP 笔刷管理器」，也可以按 `Ctrl + ,`。选择石墨、深海、松林、暖纸，或跟随系统明暗模式。点右下角对勾保存，按 `Esc` 取消预览。勾选「启动时跟随」后，管理器会跟随 CSP 已保存的当前笔刷，搜索和多选期间会暂停跟随。
+单击主窗口左上角的图标或「CSP 笔刷管理器」，也可以按 `Ctrl + ,`。第一排是石墨、深海、松林和跟随系统，第二排是暖纸、雾蓝、青瓷和藕粉。单击色板即可预览，窗口外框会一起切换。点右下角对勾保存，按 `Esc` 取消预览。勾选「启动时跟随」后，管理器会跟随 CSP 已保存的当前笔刷，搜索和多选期间会暂停跟随。
 
-![深海主题的设置窗口。笔刷工具库和 CSP 程序各有独立的选择、定位和自动识别图标](docs/images/preferences.png)
+![青瓷主题的设置窗口。笔刷工具库和 CSP 程序各有独立的选择、定位和自动识别图标](docs/images/preferences.png)
 
 **换电脑后没有看到笔刷？** 先在这台电脑上启动一次 CSP，正常退出以保存工具库，再按下面的顺序检查。
 
