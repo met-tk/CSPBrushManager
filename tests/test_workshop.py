@@ -1,5 +1,6 @@
 """Synthetic presets only. Run without a CSP installation or the user's brushes."""
 import base64
+import contextlib
 import copy
 import io
 from pathlib import Path
@@ -95,6 +96,32 @@ class Interchange(unittest.TestCase):
         for malformed in (b'', b'not a brush', fixture()[:8192], b'SQLite format 3\0' + b'x' * 800):
             with self.assertRaises(ValueError):
                 sut.read(malformed)
+
+    def test_group_links_are_ordered_and_bounded(self):
+        items = [sut.read(fixture(None, BrushSize=x)) for x in (18, 45, 71)]
+        data = sut.write_group(items, [])
+        with self.assertRaises(ValueError):
+            sut.read(data)
+        db = memory(data)
+        try:
+            db.execute('UPDATE Node SET _PW_ID=20-_PW_ID WHERE NodeInputOp>0')
+            db.commit()
+            group = sut.read_collection(db.serialize())
+            self.assertTrue(group.group)
+            self.assertEqual([x.current['BrushSize'] for x in group.brushes], [18, 45, 71])
+            db.execute('UPDATE Node SET NodeInputOp=99 WHERE NodeVariantID=3')
+            db.commit()
+            group = sut.read_collection(db.serialize())
+            self.assertEqual(group.skipped, 1)
+            self.assertEqual([x.current['BrushSize'] for x in group.brushes], [18, 71])
+            db.execute('UPDATE Node SET NodeNextUuid=NodeUuid WHERE NodeVariantID=3')
+            db.commit()
+            with self.assertRaises(ValueError):
+                sut.read_collection(db.serialize())
+        finally:
+            db.close()
+        with self.assertRaises(ValueError):
+            sut.write_group(items * 43, [])
 
     def test_material_package_never_extracts(self):
         for value in ('../outside', 'catalog.xml', 'C:/bad', 'data/material_0.layer'):
@@ -194,6 +221,38 @@ class RecipeStore(unittest.TestCase):
         self.assertEqual(x.current['UseDualBrush'], 1)
         self.assertEqual(x.initial['Opacity'], 61)
 
+    def test_group_export_uses_selected_versions_and_stores_one_source(self):
+        key = self.work.save(self.r, None)['id']
+        r = dict(self.r, values={'BrushSize': 55})
+        result = self.work.command(dict(cmd='workshop_export', recipe=r, format='sutg',
+                                        groupName='对比', selected=['current', key]))
+        self.assertEqual(result['file'], '对比.sutg')
+        data = self.work.last_export.read_bytes()
+        content = sut.read_collection(data)
+        self.assertEqual([x.name for x in content.brushes], ['新笔刷', '新笔刷 (2)'])
+        self.assertEqual([x.current['BrushSize'] for x in content.brushes], [55, 81])
+        with contextlib.closing(memory(data)) as db:
+            self.assertEqual([x[0] for x in db.execute('SELECT NodeIndexForMaterial FROM MaterialFile')],
+                             [0, 0, 1, 1])
+            db.execute('UPDATE MaterialFile SET NodeIndexForMaterial=999')
+            db.commit()
+            with self.assertRaises(ValueError):
+                sut.read_collection(db.serialize())
+        stored = self.work.import_sut(data)
+        self.assertEqual(stored['skipped'], 0)
+        self.assertEqual(len(list((self.work.home / 'sources').glob('*.sutg'))), 1)
+        first, last = stored['brushes']
+        recipe = dict(self.r, base=first['id'], partner=last['id'])
+        saved = self.work.save(recipe, None)
+        fresh = Workshop(self.lib, Path('.'))
+        preview = fresh.preview(fresh.open(saved['id'])['recipe'])
+        self.assertEqual((preview['brush']['size'], preview['brush']['secondary']['size']), (55, 81))
+        with self.assertRaises(ValueError):
+            fresh.source(first['id'][:-1] + '999')
+        for selected in ([], ['current', 'current'], ['../'], [key, None], ['x'] * 129):
+            with self.assertRaises(ValueError):
+                self.work.export(recipe, 'sutg', selected=selected, group_name='验证')
+
     def test_custom_tip_requires_csp_registration_for_sut(self):
         uri = 'data:image/png;base64,' + base64.b64encode(png_data()).decode()
         r = dict(self.r, combine='groups', tip='custom')
@@ -244,6 +303,8 @@ class RecipeStore(unittest.TestCase):
         recipe = dict(base=uid, name='副本')
         with patch('safeio.running', return_value=False):
             saved = self.work.save(recipe, None)
+            self.work.save(recipe, None)
+            self.assertEqual(len(list((self.work.home / 'sources').glob('*.sut'))), 3)
         self.lib.params.clear()
         self.lib.key = 'second'
         fresh = Workshop(self.lib, self.lib.home)

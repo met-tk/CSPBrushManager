@@ -20,7 +20,7 @@ from .schema import TABLES
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = {'workshop.js': 'text/javascript; charset=utf-8', 'workshop.css': 'text/css; charset=utf-8'}
-FILE_ID = re.compile('sut-[a-f0-9]{64}')
+FILE_ID = re.compile(r'(sut-[a-f0-9]{64})(?:\.(0|[1-9]\d{0,2}))?')
 LOCAL_ID = re.compile('[a-f0-9]{32}')
 PROJECT_ID = re.compile(r'\d{8}-\d{6}-\d{6}-[0-9a-f]{8}')
 FIELDS = {'name', 'base', 'partner', 'initial', 'tip', 'combine', 'groups', 'rotationMode',
@@ -59,6 +59,7 @@ class Workshop:
         self.home = lib.home / 'brush-workshop'
         self._cache = OrderedDict()
         self._cache_bytes = 0
+        self._group = None
         self._local = OrderedDict()
         self._images = OrderedDict()
         self._image_bytes = 0
@@ -86,13 +87,16 @@ class Workshop:
 
     def _store_source(self, data, source):
         key = self._put(data, source)
-        path = self._dir('sources', True) / (key + '.sut')
+        self._persist(key + '.sut', data)
+        return key
+
+    def _persist(self, filename, data):
+        path = self._dir('sources', True) / filename
         if path.exists():
             if self._read(path) != data:
                 raise ValueError('本地素材快照已变化')
         else:
             safeio.atomic(path, data)
-        return key
 
     def _read(self, path, limit=sut.MAX_FILE):
         safeio.guard(path)
@@ -101,16 +105,42 @@ class Workshop:
         return safeio.read_stable(path)
 
     def import_sut(self, data):
-        source = sut.read(data)
-        key = self._store_source(data, source)
+        result = sut.read_collection(data)
+        if not result.group:
+            source = result.brushes[0]
+            key = self._store_source(data, source)
+            return self._summary(key, source)
+        # Store the original group once, even if every tool shares a large tip.
+        key = _asset_key(data)
+        self._persist(key + '.sutg', data)
+        self._group = key, result
+        return dict(brushes=[self._summary(f'{key}.{i}', x) for i, x in enumerate(result.brushes)],
+                    skipped=result.skipped)
+
+    @staticmethod
+    def _summary(key, source):
         return dict(id=key, name=source.name, tips=len(sut.refs(source.current.get(stroke.cols[0]))))
+
+    def _member(self, key, index):
+        if not self._group or self._group[0] != key:
+            data = self._read(self._dir('sources') / (key + '.sutg'))
+            if _asset_key(data) != key:
+                raise ValueError('本地工具组已变化')
+            self._group = key, sut.read_collection(data)
+        group = self._group[1]
+        if not group.group or not 0 <= index < len(group.brushes):
+            raise ValueError('找不到工具组内的笔刷')
+        return group.brushes[index]
 
     def source(self, uid):
         if uid == 'round':
             return model.blank()
         if not isinstance(uid, str):
             raise ValueError('请选择笔刷')
-        if FILE_ID.fullmatch(uid):
+        match = FILE_ID.fullmatch(uid)
+        if match and match[2] is not None:
+            return self._member(match[1], int(match[2]))
+        if match:
             if uid in self._cache:
                 self._cache.move_to_end(uid)
                 return self._cache[uid][0]
@@ -246,28 +276,72 @@ class Workshop:
                     baseName=a.name, partnerName=b.name if b else '',
                     hasInitial=bool(a.initial.get('BrushSize')), **model.panel(v))
 
-    def _package(self, name, a, b, v, initial, registered=None):
+    def _collect(self, materials, a, b, v, initial, registered=None):
         owners = self._owners(a, b, registered)
-        materials = {}
-        total = 0
+        total = sum(len(x['FileData']) for x in materials.values())
         for variant in (v, initial):
             for ref in sut.referenced(variant):
-                if ref[0] in materials:
-                    continue
-                if ref[0] not in owners:
+                key = ref[0]
+                if key not in owners:
                     raise ValueError('找不到笔尖来源')
-                row = self._material(owners[ref[0]], ref, True)
+                if key in materials:
+                    other = owners[key].materials.get(key)
+                    if other and materials[key]['FileData'] != other[0]['FileData'] and (
+                            sut.archive_thumbnail(materials[key]) != other[1]):
+                        raise ValueError('不同配方的素材标识冲突')
+                    continue
+                row = self._material(owners[key], ref, True)
                 total += len(row['FileData'])
                 if total > sut.MAX_FILE - sut.MIB or len(materials) >= sut.MAX_ASSETS:
                     raise ValueError('笔尖或纹理总量超限，请减少素材数量')
-                materials[ref[0]] = row
-        return sut.write(name, a.node, v, initial, list(materials.values()), max(a.version, b.version if b else 0))
+                materials[key] = row
 
-    def export(self, recipe, kind, png=None):
+    def _package(self, name, a, b, v, initial, registered=None, *, snapshot=False):
+        materials = {}
+        self._collect(materials, a, b, v, initial, registered)
+        return sut.write(name, a.node, v, initial, list(materials.values()),
+                         max(a.version, b.version if b else 0), snapshot=snapshot)
+
+    def _group_package(self, recipe, selected):
+        if (not isinstance(selected, list) or not 1 <= len(selected) <= sut.MAX_TOOLS or
+                any(not isinstance(key, str) for key in selected) or len(set(selected)) != len(selected)):
+            raise ValueError('请选择 1 至 128 支不同的笔刷')
+        brushes, materials = [], []
+        size = 0
+        names = set()
+        for key in selected:
+            item = recipe if key == 'current' else self.open(key)['recipe']
+            if item.get('tip') == 'custom':
+                raise ValueError('先将自绘笔尖接回 .sut，再加入工具组')
+            a, b, v = self._recipe(item)
+            registered = self.source(item['registered']) if item.get('registered') else None
+            # CSP indexes material rows per child. Shared tips must be repeated
+            # for each child or they become circles on a clean installation.
+            part = {}
+            self._collect(part, a, b, v, v, registered)
+            size += sum(len(row['FileData']) for row in part.values())
+            if size > sut.MAX_FILE - sut.MIB or len(materials) + len(part) > sut.MAX_ASSETS:
+                raise ValueError('工具组素材总量超限，请减少笔刷数量')
+            materials.extend(dict(row, NodeIndexForMaterial=len(brushes)) for row in part.values())
+            label = name = sut.clean_name(item.get('name'))
+            number = 1
+            while label in names:
+                number += 1
+                suffix = ' (' + str(number) + ')'
+                label = name[:96 - len(suffix)] + suffix
+            names.add(label)
+            brushes.append(sut.Source(dict(a.node, NodeName=label), v, v,
+                                      version=max(a.version, b.version if b else 0)))
+        return sut.write_group(brushes, materials)
+
+    def export(self, recipe, kind, png=None, selected=None, group_name=None):
         name = sut.clean_name(recipe.get('name') if isinstance(recipe, dict) else None)
         a, b, v = self._recipe(recipe)
         custom = recipe.get('tip') == 'custom'
-        if kind == 'sut':
+        if kind == 'sutg':
+            name = sut.clean_name(group_name)
+            data = self._group_package(recipe, selected)
+        elif kind == 'sut':
             if custom:
                 raise ValueError('先将自绘笔尖作为 ABR 载入 CSP，再导出 .sut 并接回笔尖')
             registered = self.source(recipe['registered']) if recipe.get('registered') else None
@@ -309,7 +383,7 @@ class Workshop:
         # A saved recipe must reopen even if a live brush is moved or removed.
         for field, source in (('base', a), ('partner', b)):
             if source and source.local:
-                data = self._package(source.name, source, None, source.current, source.initial)
+                data = self._package(source.name, source, None, source.current, source.initial, snapshot=True)
                 snapshot[field] = self._store_source(data, sut.read(data))
         key = safeio.stamp_name() + '-' + secrets.token_hex(4)
         record = dict(schema=1, recipe=snapshot, png=png)
@@ -327,7 +401,8 @@ class Workshop:
                     item = json.loads(self._read(path, 4 * sut.MIB))
                     name = sut.clean_name(item['recipe']['name'])
                     when = datetime.strptime(path.stem[:15], '%Y%m%d-%H%M%S')
-                    result.append(dict(id=path.stem, name=name, date=when.strftime('%m-%d %H:%M:%S')))
+                    result.append(dict(id=path.stem, name=name, date=when.strftime('%m-%d %H:%M:%S'),
+                                       ready=item['recipe'].get('tip') != 'custom'))
                 except (ValueError, OSError, KeyError, TypeError):
                     continue
                 if len(result) == 200:
@@ -359,7 +434,8 @@ class Workshop:
         if cmd == 'workshop_open':
             return self.open(body.get('id'))
         if cmd == 'workshop_export':
-            return self.export(recipe, body.get('format'), body.get('png'))
+            return self.export(recipe, body.get('format'), body.get('png'),
+                               body.get('selected'), body.get('groupName'))
         if cmd == 'workshop_reveal':
             return self.reveal()
         raise ValueError('未知的工坊操作')

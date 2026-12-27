@@ -104,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size=int(self.headers.get('Content-Length','0'))
             if route=='workshop-import':
-                if not 0<size<=brushworkshop.sut.MAX_FILE:raise ValueError('单个 .sut 最大为 64 MiB')
+                if not 0<size<=brushworkshop.sut.MAX_FILE:raise ValueError('单个笔刷文件 最大为 64 MiB')
                 with self.server.draw:
                     data=self.rfile.read(size)
                     if len(data)!=size:raise ValueError('文件传输不完整')

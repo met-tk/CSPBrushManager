@@ -52,6 +52,23 @@
 #wsFormat{font:600 11px var(--mono);color:var(--blue);letter-spacing:.03em;margin-left:4px}
 #paintPanel #wsBar button[data-act=ws-export]{width:34px}
 #wsBar [data-act=ws-close]{margin-left:6px}
+#wsGroup{
+ position:fixed;inset:54px 18px auto auto;margin:0;width:min(365px,calc(100vw - 36px));
+ max-height:calc(100dvh - 110px);padding:3px 12px 10px;background:#323338;color:var(--ink);
+ border:1px solid #55575c;border-radius:6px;box-shadow:0 14px 44px #1212169c
+}
+#wsGroup:popover-open{display:flex;flex-direction:column;gap:4px}
+#wsGroup .wsSectionTitle{height:32px}
+#wsGroup :is(.wsLine,.wsSectionTitle,input[type=text]){flex:none}
+#wsGroup :is(small,output,#wsGroupHint){color:var(--dim);font-size:11px}
+#wsGroupHint{overflow-wrap:anywhere}
+#wsMembers{min-height:0;overflow:auto;overscroll-behavior:contain;margin:6px -4px;border-block:1px solid var(--line)}
+.wsMember{display:flex;align-items:center;gap:7px;min-height:32px;padding:2px 6px;cursor:pointer}
+.wsMember input{margin:0;flex:none}
+.wsMember:hover,.wsMember:focus-within{background:var(--hover,#42444a)}
+.wsMember:has(:disabled){opacity:.55;cursor:default}
+.wsMember span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsMember small{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
 .wsSide{background:var(--panel);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 #wsOrigins{grid-area:2/1/-1/2;border-right:1px solid var(--line);padding:0 5px 16px 12px}
 #wsSettings{grid-area:2/3/-1/4;border-left:1px solid var(--line);padding:0 7px 16px 13px}
@@ -155,8 +172,9 @@
  #paintPanel.workshop{grid-template-rows:72px 34px 36px minmax(0,1fr) 32px 104px}
  #wsBar{flex-wrap:wrap;align-content:center;row-gap:3px}
  #wsName{flex:1 1 42%;max-width:calc(100% - 150px)}
- #wsVersionBar{order:2;width:calc(100% - 177px);margin:0 auto 0 4px}
- #wsBar :is([data-act=ws-new],[data-act=ws-reveal],[data-act=ws-save],[data-act=ws-export]){order:3}
+ #wsVersionBar{order:2;width:calc(100% - 212px);margin:0 auto 0 4px}
+ #wsGroup{top:80px}
+ #wsBar :is([data-act=ws-new],[data-act=ws-reveal],[data-act=ws-save],[data-act=ws-group],[data-act=ws-export]){order:3}
  #wsBar .wsHistory{display:none}
  #wsFormat{display:inline;order:3;margin:0}
  #wsBar [data-act=ws-close]{margin-left:auto}

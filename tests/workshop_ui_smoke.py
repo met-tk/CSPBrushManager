@@ -198,6 +198,31 @@ def run(page, folder, url, local):
             db.deserialize(path.read_bytes())
             assert db.execute('SELECT BrushSize,UseDualBrush FROM Variant LIMIT 1').fetchone() == (69,1)
             assert db.execute('SELECT count(*) FROM MaterialFile').fetchone()[0] == 2
+        # A dirty rectangle for a mixed dual tip is in sheet coordinates.
+        # A misplaced patch must never erase the upper-left or undo a selection.
+        click('tab-mix')
+        page.locator('[data-field=BrushUseWaterColor2]').check()
+        settle()
+        page.evaluate("""()=>{
+            const c=document.getElementById('paintCanvas'),g=c.getContext('2d')
+            window.priorMixed=new Uint32Array(g.getImageData(0,0,c.width,c.height).data.buffer)
+        }""")
+        gesture('#paintCanvas',(.72,.72),(.89,.80))
+        delta = """()=>{
+            const c=document.getElementById('paintCanvas'),g=c.getContext('2d')
+            const pix=new Uint32Array(g.getImageData(0,0,c.width,c.height).data.buffer)
+            let inside=0, outside=0
+            pix.forEach((v,i)=>{if(v!==window.priorMixed[i]){
+                if(i%c.width>c.width*.5&&i>=c.width*c.height*.4)inside++
+                else outside++
+            }})
+            return [inside,outside]
+        }"""
+        count, outside = page.evaluate(delta)
+        assert count > 0 and outside == 0, (count, outside)
+        page.locator('[data-act=paintUndo]').click()
+        assert page.evaluate(delta) == [0,0]
+        click('tab-shape')
         click('tip')
         click('capture')
         settle()
@@ -230,6 +255,22 @@ def run(page, folder, url, local):
         click('export')
         expect(page.locator('#wsStatus')).to_contain_text('已导出')
         assert len(list(exports.glob('*/*.sut'))) == 2
+        click('group')
+        expect(page.locator('#wsGroup')).to_be_visible()
+        expect(page.locator('#wsMembers input:disabled')).to_have_count(1)
+        page.locator('#wsMembers input:enabled').last.check()
+        expect(page.locator('#wsGroupCount')).to_have_text('2 支')
+        page.locator('#wsGroupName').fill('试画对比')
+        shot('group')
+        click('sutg')
+        expect(page.locator('#wsStatus')).to_contain_text('试画对比.sutg')
+        group, = exports.glob('*/*.sutg')
+        with contextlib.closing(sqlite3.connect(':memory:')) as db:
+            db.deserialize(group.read_bytes())
+            assert db.execute('SELECT count(*) FROM Node').fetchone()[0] == 3
+        load_file('import-base', group)
+        expect(page.locator('#wsStatus')).to_contain_text('已载入 2 支笔刷')
+        expect(page.locator('#ws-base option:checked')).to_contain_text('双笔尖 · 测试')
         click('new')
         expect(page.locator('#wsName')).to_have_value('自定义笔刷')
         page.locator('#wsVersions').select_option(index=1)

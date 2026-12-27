@@ -86,6 +86,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
   wsShuffle:'M3 6h3c5 0 7 12 12 12h3m-4-4 4 4-4 4M3 18h3c2 0 3-2 4-4m4-5c1-2 2-3 4-3h3m-4-4 4 4-4 4',
   wsA:'M6 18 12 5l6 13M8 14h8',wsB:'M7 5h6a3.5 3.5 0 1 1 0 7H7m0-7v14h7a3.5 3.5 0 1 0 0-7h-1',
   wsImport:'M3 12v8h18v-8M12 3v12m-5-5 5 5 5-5',
+  wsSet:'M3 7h18v13H3ZM5 4h14M7 1.5h10M8 13h8m-3-3 3 3-3 3',
   wsOpen:'M3 18V6h7l2 2h8v3M3 18l3-7h16l-3 8H3Z',
   wsStamp:'M6 14v-2h3V9a4 4 0 1 1 6 0v3h3v2l3 3v2H3v-2Zm-2 7h16',
   wsLine:'M3 3v18h18M6 18 19 5',wsSoft:'M3 3v18h18M6 18Q6 5 19 5',wsFirm:'M3 3v18h18M6 18Q19 18 19 5',
@@ -122,6 +123,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      <div id="wsVersionBar"><select id="wsVersions" aria-label="打开已保存的配方版本" data-tip="本地配方版本"></select></div>
      ${tool('wsNew','从圆形笔尖新建','new')}${tool('save','保存配方版本  Ctrl S','save')}
      <span class="sep"></span>${tool('wsOpen','定位上次导出文件','reveal','',true)}
+     ${tool('wsSet','勾选配方，导出工具组 .sutg','group')}
      <span id="wsFormat">SUT</span>${tool('export','导出 CSP 笔刷 .sut','export','main')}
      ${tool('sliders','显示笔刷参数','properties','wsReveal')}${tool('x','返回笔刷库','close')}
     </div>
@@ -175,9 +177,19 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
       ${tool('contour','连续笔触预设','pen')}${tool('wsStamp','间隔印章预设','stamp')}${tool('nodePath','方向跟随预设','follow')}${tool('spray','喷散预设','scatter')}
      </div>
     </div>
-    <input type="file" accept=".sut" id="wsInput" hidden>
+    <div id="wsGroup" class="wsPane" role="dialog" aria-label="导出 CSP 工具组" popover="auto">
+     <div class="wsSectionTitle"><b>工具组</b><output id="wsGroupCount"></output>
+      <span class="grow"></span>${tool('x','关闭工具组','dismissGroup')}
+     </div>
+     <input id="wsGroupName" type="text" maxlength="96" autocomplete="off" spellcheck="false" aria-label="工具组名称">
+     <div id="wsMembers" role="group" aria-label="选择配方"></div>
+     <div class="wsLine"><span id="wsGroupHint" role="status"></span><span class="grow"></span>
+       ${tool('export','导出所选配方为 .sutg','sutg','main')}
+     </div>
+    </div>
+    <input type="file" accept=".sut,.sutg" id="wsInput" hidden>
     <input type="file" accept="image/png,image/jpeg,image/webp" id="wsBitmap" hidden>`)
-   const blocks=['wsBar','wsOrigins','wsSettings','wsSample']
+   const blocks=['wsBar','wsOrigins','wsSettings','wsSample','wsGroup']
    for(const id of blocks){
      $(id).addEventListener('click',e=>{
        const el=e.target.closest('[data-act^="ws-"]')
@@ -192,6 +204,8 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    $('wsSearch').oninput=e=>{filter=e.target.value.trim().toLowerCase();sources()}
    $('wsSources').onchange=e=>selectDonor(e.target.dataset.source,e.target.value)
    $('wsVersions').onchange=e=>{if(e.target.value)openVersion(e.target.value).catch(error)}
+   $('wsMembers').onchange=countMembers
+   $('wsGroupName').oninput=countMembers
    $('wsInput').onchange=e=>{const f=e.target.files[0];if(f)importSut(f,pendingImport).catch(error);e.target.value=''}
    $('wsBitmap').onchange=e=>{const f=e.target.files[0];if(f)fromFile(f).catch(error);e.target.value=''}
    $('wsFields').oninput=fieldInput
@@ -209,9 +223,9 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      if(!active||!e.dataTransfer.files.length)return
      e.preventDefault();e.stopPropagation()
      const file=e.dataTransfer.files[0]
-     if(/\.sut$/i.test(file.name)){
+     if(/\.sutg?$/i.test(file.name)){
        const target=e.target.closest('[data-donor]')?.dataset.donor
-       importSut(file,target||(recipe.tip==='custom'?'registered':'base')).catch(error)
+       importSut(file,target||(recipe.tip==='custom'&&/\.sut$/i.test(file.name)?'registered':'base')).catch(error)
      }else fromFile(file).catch(error)
    })
    new ResizeObserver(()=>{drawStrip();if(tab==='pressure')curveView()}).observe($('wsStrip'))
@@ -256,6 +270,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    out.disabled=loading||!recipe.name.trim()||!info||custom&&!tipData
    control('save').disabled=loading||!recipe.name.trim()||!info||custom&&!tipData
    control('reveal').disabled=!prepared
+   control('group').disabled=loading||!recipe.name.trim()||!info
    on(control('initial'),recipe.initial)
    on(control('hybrid'),side==='hybrid')
    on(control('tip'),side==='tip')
@@ -289,7 +304,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      const photo=active?`<img alt="" draggable="false" src="img/${esc(library().preview)}/${esc(active.id)}">`:
       `<span class="wsSourceGlyph">${icon(id==='round'?'gradCircle':id?'brush':'wsImport')}</span>`
      return `<div class="wsSource" data-donor="${key}">
-       <div class="wsDonorPreview"><strong>${who}</strong>${photo}${tool('wsImport','导入 .sut 到 '+who,'import-'+key)}</div>
+       <div class="wsDonorPreview"><strong>${who}</strong>${photo}${tool('wsImport','导入 .sut 或 .sutg 到 '+who,'import-'+key)}</div>
        <select data-source="${key}" id="ws-${key}" aria-label="${label}" data-tip="${esc(donorName(id)||label)}">
         ${i?'<option value="">选择第二支笔刷</option>':''}${choices}
        </select></div>`
@@ -603,13 +618,21 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(!max)throw Error('当前提取结果为空，请切换提取方式')
  }
  async function importSut(file,key){
-   if(!/\.sut$/i.test(file.name)||!file.size||file.size>64*1024*1024)throw Error('请选择 64 MiB 以内的单笔刷 .sut 文件')
+   if(!/\.sutg?$/i.test(file.name)||!file.size||file.size>64*1024*1024)throw Error('请选择 64 MiB 以内的.sut 或 .sutg 文件')
    if(loading)return
    loading=true;actions();notify('正在载入 '+file.name)
    try{
      const response=await fetch('workshop-import',{method:'POST',headers:{'X-Brush':'1','Content-Type':'application/octet-stream'},body:file})
      const result=await response.json()
-     if(!response.ok)throw Error(result.error||'未能载入 .sut')
+     if(!response.ok)throw Error(result.error||'未能载入笔刷')
+     if(result.brushes){
+       if(key==='registered')throw Error('接回笔尖时请选择单个 .sut')
+       for(const item of result.brushes)imported.set(item.id,item.name)
+       selectDonor(key,result.brushes[0].id)
+       const skipped=result.skipped?' · 已跳过 '+result.skipped+' 个非笔刷工具':''
+       notify('已载入 '+result.brushes.length+' 支笔刷'+skipped,'good')
+       return
+     }
      imported.set(result.id,result.name)
      if(key==='registered'){
        if(!result.tips)throw Error('请选择含图像笔尖的 .sut 文件')
@@ -643,6 +666,28 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      notify('已打开 '+recipe.name,'good')
    }finally{loading=false;actions()}
  }
+ function selectedMembers(){
+   return [...$('wsMembers').querySelectorAll('input:checked')].map(el=>el.value)
+ }
+ function countMembers(){
+   const count=selectedMembers().length
+   const hint=count>128?'每组最多 128 支':!count?'请勾选笔刷':!$('wsGroupName').value.trim()?'请填入组名':'CSP · .sutg'
+   $('wsGroupHint').textContent=hint
+   $('wsGroupCount').textContent=count+' 支'
+   control('sutg').disabled=loading||!count||count>128||!$('wsGroupName').value.trim()
+ }
+ function groupPicker(){
+   $('wsGroupName').value=(recipe.name.trim()+' 工具组').slice(0,96)
+   const current={id:'current',name:recipe.name,date:'当前配方',ready:recipe.tip!=='custom'&&!!recipe.name.trim()}
+   const rows=[current,...projects.filter(p=>p.id!==currentVersion)]
+   $('wsMembers').innerHTML=rows.map(p=>`<label class="wsMember" data-tip="${esc(p.ready===false?'先在 CSP 注册笔尖并接回 .sut':p.name)}">
+     <input type="checkbox" value="${esc(p.id)}" aria-label="${esc(p.name+' '+p.date)}"
+       ${p.ready===false?'disabled':p.id==='current'?'checked':''}>
+     <span>${esc(p.name)}</span><small>${esc(p.ready===false?'待接回':p.date)}</small>
+   </label>`).join('')
+   countMembers()
+   $('wsGroup').showPopover();$('wsGroupName').focus();$('wsGroupName').select()
+ }
  async function fileAction(type){
    if(loading||!active)return
    if(!recipe.name.trim()){$('wsName').focus();throw Error('请输入笔刷名称')}
@@ -657,8 +702,10 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
        }
        versions();notify('版本已保存 · '+result.name,'good')
      }else{
-       const format=type==='png'?'png':data.tip==='custom'?'abr':'sut'
-       const result=await api('workshop_export',{recipe:data,png,format})
+       const format=type==='sutg'?'sutg':type==='png'?'png':data.tip==='custom'?'abr':'sut'
+       const extra=type==='sutg'?{groupName:$('wsGroupName').value,selected:selectedMembers()}:{}
+       const result=await api('workshop_export',{recipe:data,png,format,...extra})
+       if(type==='sutg')$('wsGroup').hidePopover()
        prepared=true;notify('已导出 '+result.file,'good')
        control('reveal').dataset.detail=result.folder
        try{await api('workshop_reveal')}catch{toast('文件已保存到 '+result.folder)}
@@ -694,6 +741,13 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(id.startsWith('tab-')){
      tab=id.slice(4);inspector();$('wsInspector').scrollTop=0;return
    }
+   if(id==='group')return groupPicker()
+   if(id==='dismissGroup')return $('wsGroup').hidePopover()
+   if(id==='sutg'){
+     control('sutg').disabled=true
+     try{await fileAction('sutg')}catch(err){$('wsGroupHint').textContent=err.message;control('sutg').disabled=false}
+     return
+   }
    if(id==='save'||id==='export'||id==='png')return fileAction(id)
    if(id==='reveal')return api('workshop_reveal')
    if(id==='undo'||id==='redo'){
@@ -709,6 +763,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(id==='draw'||id==='erase'){eraseTip=id==='erase';actions();return}
    if(id.startsWith('import-')||id==='link'){
      pendingImport=id==='link'?'registered':id.slice(7)
+     $('wsInput').accept=id==='link'?'.sut':'.sut,.sutg'
      $('wsInput').click();return
    }
    if(id==='image'){$('wsBitmap').click();return}
@@ -775,6 +830,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(!active)return false
    const ctrl=e.ctrlKey||e.metaKey,k=e.key.toLowerCase()
    const inside=e.target.closest('.wsPane')
+   if($('wsGroup').matches(':popover-open'))return true
    if(ctrl&&k==='s'){e.preventDefault();if(!e.repeat)act('save').catch(error);return true}
    if(k==='escape'&&panel.dataset.drawer){e.preventDefault();panel.dataset.drawer='';actions();return true}
    if(!inside)return false
@@ -787,6 +843,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  }
  function close(){
    if(!active||loading)return
+   if($('wsGroup').matches(':popover-open'))$('wsGroup').hidePopover()
    active=false;++serial;clearTimeout(waiting);panel.dataset.drawer=''
    pad.leaveWorkshop()
  }

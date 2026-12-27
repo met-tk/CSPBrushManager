@@ -1,4 +1,4 @@
-"""Read a single CSP drawing sub tool, or write a new portable copy.
+"""Read, validate and build CSP drawing sub tools and linked sub tool groups.
 
 The live .todb is never opened for writing. Imported SQL is never used as an
 export template. Material layers and metadata travel as opaque native files.
@@ -24,6 +24,7 @@ from .schema import TABLES, brush_defaults
 MIB = 1024 * 1024
 MAX_FILE = 64 * MIB
 MAX_ASSETS = 256
+MAX_TOOLS = 128
 DRAWING_OPS = {(10, 10), (11, 11)}
 MATERIAL_FILES = ('catalog.zip', 'info.zip', 'thumbnail/thumbnail.png', 'icedata/layerData.xml')
 LAYER = re.compile(r'data/material(?:_\d+)?\.layer')
@@ -189,8 +190,15 @@ def material_row(ref, root, dirs):
     return row
 
 
-def _rows(db, table, limit):
+def _columns(table, group=False):
     columns = TABLES[table]
+    if table == 'MaterialFile' and group:
+        return {**columns, 'NodeIndexForMaterial': 'INTEGER'}
+    return columns
+
+
+def _rows(db, table, limit, *, group=False):
+    columns = _columns(table, group)
     info = db.execute(f'PRAGMA table_xinfo("{table}")').fetchall()
     if not info or len(info) > 640 or any(col['hidden'] for col in info):
         raise ValueError('工具表结构无效')
@@ -203,7 +211,7 @@ def _rows(db, table, limit):
     size = 0
     for i, row in enumerate(db.execute(sql, (limit + 1,))):
         if i >= limit:
-            raise ValueError('仅支持单个子工具，工具组请在 CSP 中拆分导出')
+            raise ValueError('工具、参数或素材数量超出限制')
         result = {}
         for key in names:
             value = row[key]
@@ -227,6 +235,38 @@ def _rows(db, table, limit):
         yield result
 
 
+@dataclass
+class Collection:
+    brushes: list[Source]
+    group: bool = False
+    skipped: int = 0
+
+
+def _ordered(nodes, root):
+    """Follow CSP's sibling links, not row IDs. A tool group has one level."""
+    by_id = {n['NodeUuid']: n for n in nodes}
+    if len(by_id) != len(nodes) or root not in by_id or any(len(uid) != 16 for uid in by_id):
+        raise ValueError('子工具标识重复或缺失')
+    parent = by_id.pop(root)
+    if not by_id:
+        if parent.get('NodeFirstChildUuid', b'\0') != b'\0':
+            raise ValueError('子工具引用不完整')
+        return [parent], False
+    if (parent.get('NodeInputOp'), parent.get('NodeOutputOp')) != (0, 0):
+        raise ValueError('无法识别工具组')
+    link = parent['NodeFirstChildUuid']
+    ordered = []
+    while link != b'\0':
+        child = by_id.pop(link, None)
+        if child is None or child.get('NodeFirstChildUuid', b'\0') != b'\0':
+            raise ValueError('工具组中含有循环、嵌套或缺失的工具')
+        ordered.append(child)
+        link = child.get('NodeNextUuid', b'\0')
+    if by_id or not ordered:
+        raise ValueError('工具组中有未连接的子工具')
+    return ordered, True
+
+
 def _read(db):
     tables = set()
     for kind, name, sql in db.execute('SELECT type,name,sql FROM sqlite_schema LIMIT 12'):
@@ -234,48 +274,66 @@ def _read(db):
             continue
         if (kind != 'table' or name not in TABLES or not sql
                 or not re.match(r'CREATE\s+TABLE\s+', sql, re.I)):
-            raise ValueError('只支持 CSP 单笔刷文件')
+            raise ValueError('只支持 CSP 工具或工具组文件')
         tables.add(name)
     if not {'Node', 'Manager', 'Variant'} <= tables:
         raise ValueError('文件缺少 CSP 工具表')
     manager, = _rows(db, 'Manager', 1)
-    node, = _rows(db, 'Node', 1)
-    if ((node.get('NodeInputOp'), node.get('NodeOutputOp')) not in DRAWING_OPS
-            or manager.get('ToolType', 0) != 0):
-        raise ValueError('请选择钢笔或画笔类子工具')
-    if (len(node.get('NodeUuid', b'')) != 16 or manager.get('RootUuid') != node['NodeUuid']
-            or node.get('NodeFirstChildUuid', b'\0') != b'\0'):
-        raise ValueError('仅支持单笔刷 .sut 文件')
-    node['NodeName'] = clean_name(node.get('NodeName'))
+    if manager.get('ToolType', 0) != 0:
+        raise ValueError('请选择绘制工具组')
+    nodes, group = _ordered(list(_rows(db, 'Node', MAX_TOOLS + 1)), manager['RootUuid'])
     variants = {}
-    for row in _rows(db, 'Variant', 2):
+    for row in _rows(db, 'Variant', len(nodes) * 2):
         vid = row['VariantID']
-        if vid in variants:
-            raise ValueError('工具参数编号重复')
+        if vid in variants or vid <= 0:
+            raise ValueError('工具参数编号无效或重复')
         variants[vid] = row
-    current = variants[node['NodeVariantID']]
-    initial = variants.get(node.get('NodeInitVariantID'), {})
-    if not 0 < current.get('BrushSize', 0) <= 10000:
-        raise ValueError('文件没有可绘制的笔刷参数')
-    materials = {}
+    material_sets = [{} for _ in nodes]
     if 'MaterialFile' in tables:
-        for row in _rows(db, 'MaterialFile', MAX_ASSETS):
+        for row in _rows(db, 'MaterialFile', MAX_ASSETS, group=group):
+            index = row.pop('NodeIndexForMaterial', None) if group else 0
+            if index is None or not 0 <= index < len(nodes):
+                raise ValueError('工具组的素材索引不完整')
+            materials = material_sets[index]
             path = row['OriginalPath']
             if (path in materials or (row.get('CatalogPath') and not CATALOG.fullmatch(row['CatalogPath']))
                     or (row.get('MaterialUuid') and not UUID_TEXT.fullmatch(row['MaterialUuid']))):
                 raise ValueError('重复或无效的素材标识')
             materials[path] = (row, archive_thumbnail(row))
-    for v in (current, initial):
-        for ref in referenced(v):
-            if ref[0] not in materials and 'paint' not in ref[0].lower():
-                raise ValueError('文件缺少笔尖或纹理素材，请从 CSP 重新导出')
-    return Source(node, current, initial, materials, manager.get('Version', 145))
+    result = Collection([], group)
+    for node, materials in zip(nodes, material_sets):
+        if (node.get('NodeInputOp'), node.get('NodeOutputOp')) not in DRAWING_OPS:
+            result.skipped += 1
+            continue
+        node['NodeName'] = clean_name(node.get('NodeName'))
+        current = variants[node['NodeVariantID']]
+        initial = variants.get(node.get('NodeInitVariantID'), {})
+        if not 0 < current.get('BrushSize', 0) <= 10000:
+            raise ValueError('文件没有可绘制的笔刷参数')
+        used = {}
+        for v in (current, initial):
+            for ref in referenced(v):
+                if ref[0] in materials:
+                    used[ref[0]] = materials[ref[0]]
+                elif 'paint' not in ref[0].lower():
+                    raise ValueError('文件缺少笔尖或纹理素材，请从 CSP 重新导出')
+        result.brushes.append(Source(node, current, initial, used, manager.get('Version', 145)))
+    if not result.brushes:
+        raise ValueError('请选择钢笔或画笔类子工具')
+    return result
 
 
 def read(data):
+    collection = read_collection(data)
+    if collection.group:
+        raise ValueError('请使用单个 .sut 笔刷')
+    return collection.brushes[0]
+
+
+def read_collection(data):
     if (not isinstance(data, bytes) or not 512 <= len(data) <= MAX_FILE
             or not data.startswith(b'SQLite format 3\0') or data[18:20] != b'\1\1'):
-        raise ValueError('请选择完整的 .sut 笔刷，最大 64 MiB')
+        raise ValueError('请选择完整的 .sut 或 .sutg 文件，最大 64 MiB')
     db = sqlite3.connect(':memory:')
     try:
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_FILE)
@@ -295,13 +353,13 @@ def read(data):
         return _read(db)
     except (sqlite3.Error, KeyError, TypeError, OSError, tarfile.TarError, SyntaxError,
             Image.DecompressionBombError, OverflowError) as exc:
-        raise ValueError('无法读取该 .sut 的结构或素材') from exc
+        raise ValueError('无法读取该工具文件 的结构或素材') from exc
     finally:
         db.close()
 
 
-def _write_table(db, name, rows):
-    columns = TABLES[name]
+def _write_table(db, name, rows, *, group=False):
+    columns = _columns(name, group)
     sql = ', '.join(f'{key} {affinity} DEFAULT NULL' for key, affinity in columns.items())
     db.execute(f'CREATE TABLE {name}(_PW_ID INTEGER PRIMARY KEY AUTOINCREMENT, {sql})')
     placeholders = ','.join('?' for _ in columns)
@@ -309,53 +367,82 @@ def _write_table(db, name, rows):
                    ([row.get(field) for field in columns] for row in rows))
 
 
-def write(name, node, current, initial, materials, version=145):
-    """Fresh identities and no installed shortcut, hierarchy or account metadata."""
-    name = clean_name(name)
-    uid = uuid.uuid4().bytes
+def _with_defaults(variant, vid):
+    # Never hand CSP a partially initialized current parameter set.
+    # Respect the previous generation when newer fields are missing.
+    values = brush_defaults()
+    values.update({key: val for key, val in variant.items() if val is not None})
+    for new_key, old_key in (('BrushUseWaterColor2', 'BrushUseWaterColor'),
+                             ('BrushPatternOrderType2', 'BrushPatternOrderType'),
+                             ('DualBlendPatternByDarken2', 'DualBlendPatternByDarken')):
+        if variant.get(new_key) is None and variant.get(old_key) is not None:
+            values[new_key] = variant[old_key]
+    return dict(values, VariantID=vid)
+
+
+def _node(name, node, uid, vid, following):
     op = node.get('NodeInputOp')
     if (op, node.get('NodeOutputOp')) not in DRAWING_OPS:
         raise ValueError('仅支持绘制笔刷')
-    manager = dict(ToolType=0, Version=version, RootUuid=uid, CurrentNodeUuid=b'\0',
-                   MaxVariantID=2, CommonVariantID=0, ObjectNodeUuid=b'\0',
-                   SavedCount=1, PressureGraphInitialized=0, UsePressureFile=1)
-    new = dict(NodeName=name, NodeUuid=uid, NodeShortCutKey=0, NodeLock=0,
+    return dict(NodeName=name, NodeUuid=uid, NodeShortCutKey=0, NodeLock=0,
                NodeInputOp=op, NodeOutputOp=op, NodeRangeOp=node.get('NodeRangeOp', 0),
                NodeIcon=node.get('NodeIcon', 112), NodeIconColor=node.get('NodeIconColor', 0),
                NodeHidden=0, NodeInstalledState=0, NodeInstalledVersion=0,
                NodeHideByGrade=0, NodeDefaultIdentifier=0, NodeMaterialIDExists=0,
-               NodeMaterialContentID=0, NodeMaterialUuid='', NodeNextUuid=b'\0',
+               NodeMaterialContentID=0, NodeMaterialUuid='', NodeNextUuid=following,
                NodeFirstChildUuid=b'\0', NodeSelectedUuid=b'\0',
-               NodeVariantID=1, NodeInitVariantID=2, NodeCustomIcon=node.get('NodeCustomIcon'))
-    def with_defaults(variant, vid):
-        # Never hand CSP a partially initialized current parameter set.
-        # Respect the previous generation when newer fields are missing.
-        values = brush_defaults()
-        values.update({key: val for key, val in variant.items() if val is not None})
-        for new_key, old_key in (('BrushUseWaterColor2', 'BrushUseWaterColor'),
-                                 ('BrushPatternOrderType2', 'BrushPatternOrderType'),
-                                 ('DualBlendPatternByDarken2', 'DualBlendPatternByDarken')):
-            if variant.get(new_key) is None and variant.get(old_key) is not None:
-                values[new_key] = variant[old_key]
-        return dict(values, VariantID=vid)
+               NodeVariantID=vid, NodeInitVariantID=vid + 1, NodeCustomIcon=node.get('NodeCustomIcon'))
 
-    rows = [with_defaults(current, 1), with_defaults({**current, **initial}, 2)]
+
+def write(name, node, current, initial, materials, version=145, *, snapshot=False):
+    """Fresh exported identities. Local snapshots have a stable private identity for deduplication."""
+    item = Source(dict(node, NodeName=clean_name(name)), current, initial, version=version)
+    return _serialize([item], materials, False, snapshot)
+
+
+def write_group(brushes, materials):
+    if not 1 <= len(brushes) <= MAX_TOOLS:
+        raise ValueError('每组最多 128 支笔刷')
+    return _serialize(brushes, materials, True, False)
+
+
+def _serialize(brushes, materials, group, snapshot):
+    identities = [uuid.uuid4().bytes for _ in brushes]
+    if snapshot:
+        identities[0] = uuid.uuid5(uuid.NAMESPACE_URL, 'cspbrushmanager:local-snapshot').bytes
+    uid = uuid.uuid4().bytes if group else identities[0]
+    manager = dict(ToolType=0, Version=max(x.version for x in brushes), RootUuid=uid, CurrentNodeUuid=b'\0',
+                   MaxVariantID=len(brushes) * 2, CommonVariantID=0, ObjectNodeUuid=b'\0',
+                   SavedCount=1, PressureGraphInitialized=0, UsePressureFile=1)
+    nodes, rows = [], []
+    if group:
+        root = {k: 0 for k, t in TABLES['Node'].items() if t == 'INTEGER'}
+        root.update(NodeUuid=uid, NodeName='', NodeMaterialUuid='', NodeNextUuid=b'\0',
+                    NodeFirstChildUuid=identities[0], NodeSelectedUuid=identities[0])
+        nodes.append(root)
+    for i, item in enumerate(brushes):
+        vid = i * 2 + 1
+        following = identities[i + 1] if i + 1 < len(brushes) else b'\0'
+        nodes.append(_node(clean_name(item.name), item.node, identities[i], vid, following))
+        rows.extend((_with_defaults(item.current, vid), _with_defaults(item.variant(True), vid + 1)))
     if sum(len(row['FileData']) for row in materials) > MAX_FILE - MIB:
         raise ValueError('笔刷素材总量超过 63 MiB')
     db = sqlite3.connect(':memory:')
     try:
         db.execute('PRAGMA page_size=4096')
         _write_table(db, 'Manager', [manager])
-        _write_table(db, 'Node', [new])
+        _write_table(db, 'Node', nodes)
         _write_table(db, 'Variant', rows)
         if materials:
-            _write_table(db, 'MaterialFile', materials)
+            _write_table(db, 'MaterialFile', materials, group=group)
         db.commit()
         data = db.serialize()
     finally:
         db.close()
     # Read back through exactly the same bounded path as an external file.
-    restored = read(data)
-    if restored.name != name or restored.current.get('BrushSize') != current.get('BrushSize'):
+    restored = read_collection(data)
+    if (restored.group != group or len(restored.brushes) != len(brushes) or
+            any(x.name != y.name or x.current.get('BrushSize') != y.current.get('BrushSize')
+                for x, y in zip(brushes, restored.brushes))):
         raise ValueError('导出校验失败')
     return data
