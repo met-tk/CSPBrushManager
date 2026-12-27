@@ -63,6 +63,19 @@ def memory(data):
 
 
 class Interchange(unittest.TestCase):
+    def test_dual_coverage_matches_native_crossed_ellipse_samples(self):
+        # CSP 5.1, primary 60% density, secondary 35%, 100% opacity.
+        primary = [.6, 0, .6, .6, 0, .6, .6, .2, .6, 0, 0, .2, 1]
+        secondary = [.349, 0, .349, 0, 0, .349, .349, 0, 0, 0, 0, 0, 0]
+        overlap = [.741, .208, .953, .247, .349, .6, .741, .478, .925, 0, 0, .549, .722]
+        for mode, samples in enumerate(zip(primary, secondary, overlap)):
+            for (a, b), expected in zip(((.6, 0), (0, .35), (.6, .35)), samples):
+                with self.subTest(mode=mode, a=a, b=b):
+                    self.assertAlmostEqual(stroke.dual_coverage(mode, a, b), expected, delta=2/255)
+        for mode, a, b, expected in [(9, .8, .7, .714), (10, .8, .7, .498), (11, .3, .8, .4),
+                                      (12, .2, .3, .278), (12, .65, .55, .616), (12, .95, .35, .969)]:
+            self.assertAlmostEqual(stroke.dual_coverage(mode, a, b), expected, delta=2/255)
+
     def test_roundtrip_with_assets_and_separate_initial_settings(self):
         data = fixture(BrushSize=83, BrushFlow=59, BrushRotation=-90)
         x = sut.read(data)

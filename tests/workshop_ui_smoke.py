@@ -108,6 +108,38 @@ def pixels(page, selector):
     }""")
 
 
+def check_crossed_tips(page):
+    # Use the actual pad, including brush preparation, dirty regions and undo.
+    primary = [.6, 0, .6, .6, 0, .6, .6, .2, .6, 0, 0, .2, 1]
+    secondary = [.349, 0, .349, 0, 0, .349, .349, 0, 0, 0, 0, 0, 0]
+    overlap = [.741, .208, .953, .247, .349, .6, .741, .478, .925, 0, 0, .549, .722]
+    canvas = page.locator('#paintCanvas')
+    previous = pixels(page, '#paintCanvas')
+    for mode, expected in enumerate(zip(primary, secondary, overlap)):
+        page.evaluate("""async mode=>{
+            const recipe={base:'round',name:'交叉印记',values:{
+                BrushSize:120,BrushThickness:45,BrushVerticalThicknes:1,BrushFlow:60,
+                BrushAdjustFlowByInterval:0,UseDualBrush:1,DualSize:120,DualFlow:35,
+                DualThickness:45,DualHardness:100,DualBrushCompositeMode:mode},
+                curves:{BrushSizeEffector:{enabled:false},DualSizeEffector:{enabled:false}}}
+            const data=await api('workshop_preview',{recipe})
+            Object.assign(data.brush.secondary,{vertical:false,adjustFlow:false})
+            await paintPad.workshopBrush(data,recipe.name)
+        }""",mode)
+        box = canvas.bounding_box()
+        x, y = round(box['width'] * .45), round(box['height'] * .32)
+        page.mouse.click(box['x'] + x, box['y'] + y)
+        sample = canvas.evaluate("""(c,[x,y])=>{
+            const {width,height}=c.getBoundingClientRect(),g=c.getContext('2d')
+            const read=(dx,dy)=>g.getImageData((x+dx)*c.width/width,(y+dy)*c.height/height,1,1).data[3]/255
+            return [read(42,0),read(0,42),read(0,0)]
+        }""",[x,y])
+        assert all(abs(a-b)<.015 for a,b in zip(sample,expected)), (mode,sample,expected)
+        if pixels(page, '#paintCanvas') != previous:
+            page.locator('[data-act=paintUndo]').click()
+            assert pixels(page, '#paintCanvas') == previous
+
+
 def run(page, folder, url, local):
     from playwright.sync_api import expect
     expect.set_options(timeout=10000)
@@ -151,6 +183,7 @@ def run(page, folder, url, local):
         assert pixels(page, '#wsStrip')[0] > 20
         shot('wide')
         if not local:
+            check_crossed_tips(page)
             expect(page.locator('#ws-BrushSize')).to_have_value('19')
             click('initial')
             expect(page.locator('#ws-BrushSize')).to_have_value('52')

@@ -4389,7 +4389,7 @@ function createPaintPad(){
  function sizes(size){
    const slider=$('paintSize')
    slider.max=studio?Math.max(300,Math.ceil(brush.size)):300
-   slider.min=studio?.1:.5
+   slider.min=studio ? .1 : .5
    const rounded=brush.pixel&&!erase?1:Math.round(clamp(size,+slider.min,+slider.max)*10)/10
    slider.value=rounded
    $('paintSizeValue').textContent=slider.value+' px'
@@ -4879,11 +4879,15 @@ function createPaintPad(){
    const ctx=c.getContext('2d',{willReadFrequently:true})
    ctx.drawImage(img,0,0,c.width,c.height)
    const image=ctx.getImageData(0,0,c.width,c.height),d=image.data
-   let low=255,high=0,alpha=255,sum=0
+   let low=255,high=0,alpha=255,sum=0,colored=0,weight=0
    for(let i=0;i<d.length;i+=4){
      const tone=(d[i]+d[i+1]+d[i+2])/3
      low=Math.min(low,tone);high=Math.max(high,tone);sum+=tone;alpha=Math.min(alpha,d[i+3])
+     weight+=d[i+3]
+     if(Math.max(d[i],d[i+1],d[i+2])-Math.min(d[i],d[i+1],d[i+2])>12)colored+=d[i+3]
    }
+   // Grayscale materials accept the drawing color. Keep genuine RGB tips intact.
+   if(slot%2===0&&colored>weight*.0025){c.colored=true;return c}
    const opaque=alpha>244&&high-low>60&&sum*4/d.length>127
    for(let i=0;i<d.length;i+=4){
      const tone=(d[i]+d[i+1]+d[i+2])/765
@@ -5653,20 +5657,40 @@ function createPaintPad(){
    const change=amount=>(random()*2-1)*amount
    return rgbToHex(...hsvToRgb(h+change(hue),clamp(s+change(saturation)/100),clamp(v+change(brightness)/100)))
  }
- function prepareInk(b,a,color,output,size,random=Math.random){
+ function prepareInk(b,a,color,output,size,random=Math.random,allowColor=true){
    color=varyInk(color,b.jitter?.stroke,random)
-   const tips=a.tips.length?a.tips.map(t=>tint(t,color)):[tint(solidTip(b,color),color)]
+   const tips=a.tips.length?a.tips.map(t=>allowColor&&t.colored?t:tint(t,color)):[tint(solidTip(b,color),color)]
    const pattern=texturePattern(output,b,a)
-   return {b,tips,color,index:0,pattern,size,output,random,p:1}
+   return {b,tips,colored:tips.some(t=>t.colored),color,index:0,pattern,size,output,random,p:1}
  }
- function addSecondary(r,a){
+ function addSecondary(r,a,preview=false){
    if(!r.b.dual||!r.b.secondary||!a.secondary||r.drag||r.clone||r.warp)return
    const b=r.b.secondary,target=r.output?.canvas||canvas
    const surface=make(target.width,target.height)
-   const factor=r.b.dualSync?r.size/Math.max(.1,r.b.size):1
+   const factor=(r.b.dualSync||preview)?r.size/Math.max(.1,r.b.size):1
    const size=clamp(b.size*factor,.1,studio?10000:1000)
-   r.second=prepareInk(b,a.secondary,r.color||fgColor,surface.getContext('2d'),size,r.random)
+   r.second=prepareInk(b,a.secondary,r.color||fgColor,surface.getContext('2d'),size,r.random,r.b.dualColor)
    r.second.mirrors=r.mirrors
+   if(r.mixImage)r.coverage=new Uint8ClampedArray(r.mixImage.width*r.mixImage.height)
+ }
+ // Coverage, not RGB. Verified with pairs of crossed elliptical stamps
+ // at 100/100, 60/35 and intermediate flow settings in CSP 5.1.
+ function dualCoverage(mode,a,b){
+   switch(mode){
+     case 0:case 6:return a+b-a*b
+     case 1:return a*b
+     case 2:return Math.min(1,a+b)
+     case 3:return Math.max(0,a-b)
+     case 4:return Math.min(a,b)
+     case 5:return Math.max(a,b)
+     case 7:return a<.5?2*a*b:1-2*(1-a)*(1-b)
+     case 8:return !a?0:b>=1?1:Math.min(1,a/(1-b))
+     case 9:return a>=1?1:!b?0:Math.max(0,1-(1-a)/b)
+     case 10:return Math.max(0,a+b-1)
+     case 11:return clamp(2*a+b-1)
+     case 12:return a<.5?2*a*(1-b):1-2*(1-a)*b
+     default:return a*b
+   }
  }
  function materialSurface(r,x,y,w,h,target){
    const surface=r.output?.canvas||marks
@@ -5683,28 +5707,19 @@ function createPaintPad(){
    if(r.second){
      const other=materialSurface(r.second,x,y,w,h,r.second.mask??=make())
      const mode=r.b.dualMode
-     g.globalAlpha=1
-     if(mode===0||mode===2||mode===3){
-       // Compare coverage instead of summing the two anti-aliased edges.
-       const a=g.getImageData(0,0,w,h),b=other.surface.getContext('2d').getImageData(other.sx,other.sy,w,h)
-       for(let i=3;i<a.data.length;i+=4){
-         if(mode===0)a.data[i]=Math.min(a.data[i],b.data[i])
-         else if(a.data[i]<b.data[i])for(let j=i-3;j<=i;j++)a.data[j]=b.data[j]
-       }
-       g.putImageData(a,0,0)
+     if(mode===1&&!r.b.dualColor){
+       g.globalAlpha=1;g.globalCompositeOperation='destination-in'
+       g.drawImage(other.surface,other.sx,other.sy,w,h,0,0,w,h)
      }else{
-       if([4,7,12].includes(mode)){
-         const shade=r.second.shade??=make()
-         if(shade.width<w)shade.width=w
-         if(shade.height<h)shade.height=h
-         const ctx=shade.getContext('2d')
-         ctx.clearRect(0,0,w,h);ctx.fillStyle='rgba(0,0,0,.55)';ctx.fillRect(0,0,w,h)
-         ctx.drawImage(other.surface,other.sx,other.sy,w,h,0,0,w,h)
-         g.globalCompositeOperation='destination-in';g.drawImage(shade,0,0,w,h,0,0,w,h)
-       }else{
-         g.globalCompositeOperation=mode===1?'destination-in':'destination-out'
-         g.drawImage(other.surface,other.sx,other.sy,w,h,0,0,w,h)
+       const top=g.getImageData(0,0,w,h),primary=top.data
+       const secondary=other.surface.getContext('2d').getImageData(other.sx,other.sy,w,h).data
+       for(let i=3;i<primary.length;i+=4){
+         const a=primary[i]/255,b=secondary[i]/255
+         if(!a&&!b)continue
+         if(!a||r.b.dualColor&&b>a)for(let j=i-3;j<i;j++)primary[j]=secondary[j]
+         primary[i]=255*dualCoverage(mode,a,b)
        }
+       g.putImageData(top,0,0)
      }
    }
    if(r.clone){
@@ -5721,12 +5736,21 @@ function createPaintPad(){
    const out=background.getContext('2d').getImageData(x,y,w,h),pixels=r.mixImage.data
    for(let j=0;j<h;j++)for(let i=0;i<w;i++){
      const dst=(j*w+i)*4,src=((y+j)*r.mixImage.width+x+i)*4
-     let amount=m[dst+3]/255
-     if([4,7,12].includes(r.b.dualMode))amount=.55+.45*amount
-     else if(![0,1,2,3].includes(r.b.dualMode))amount=1-amount
+     const cover=r.coverage[src>>2]/255,goal=dualCoverage(r.b.dualMode,cover,m[dst+3]/255)
+     const amount=cover>0?Math.min(1,goal/cover):0
      const a=out.data[dst+3]*(1-amount),b=pixels[src+3]*amount
      if(a+b>0)for(let c=0;c<3;c++)out.data[dst+c]=(a*out.data[dst+c]+b*pixels[src+c])/(a+b)
      out.data[dst+3]=a+b
+     if(goal>cover&&r.mix.density>.001){
+       // Extend beyond the first tip without painting a second coat on its overlap.
+       const extra=clamp((goal-cover)/(1-cover)*r.b.opacity*r.mix.density)
+       const under=out.data[dst+3]/255*(1-extra),alpha=under+extra
+       if(alpha>0)for(let c=0;c<3;c++){
+         const channel=r.b.dualColor?m[dst+c]:r.fgRgb[c]
+         out.data[dst+c]=(out.data[dst+c]*under+channel*extra)/alpha
+       }
+       out.data[dst+3]=alpha*255
+     }
    }
    ctx.putImageData(out,x,y)
  }
@@ -5757,7 +5781,7 @@ function createPaintPad(){
      return
    }
    // A solid coat removes RGB rounding seams without flattening color jitter.
-   if(r.color&&!r.erase&&!r.drag&&!r.clone&&!r.b.jitter?.tip){
+   if(r.color&&!r.colored&&!r.erase&&!r.drag&&!r.clone&&!r.b.jitter?.tip){
      ink.save();ink.globalCompositeOperation='source-atop';ink.fillStyle=r.color
      ink.fillRect(x,y,w,h);ink.restore()
    }
@@ -5848,9 +5872,9 @@ function createPaintPad(){
      let w=span*scale,h=span*scale
      if(tip){
        const s=span*scale/Math.max(tip.width,tip.height)
-       w=tip.width*s*(b.vertical?thick:1);h=tip.height*s*(b.vertical?1:thick)
+       w=tip.width*s*(!b.vertical?thick:1);h=tip.height*s*(!b.vertical?1:thick)
      }else{
-       if(b.vertical)w*=thick;else h*=thick
+       if(!b.vertical)w*=thick;else h*=thick
      }
      let dx=x*scale,dy=y*scale
      if(b.spray){
@@ -5970,6 +5994,7 @@ function createPaintPad(){
          }
          const m=clamp(tipA*alpha*opacity,0,1)
          const di=rowOff+px*4,dstA=buf[di+3]/255
+         if(r.coverage){const i=di>>2;r.coverage[i]+=(255-r.coverage[i])*clamp(tipA*alpha)}
          if(blurOnly){
            if(!hasGround&&dstA<=.002)continue
            const wBlur=clamp(m*.38,0,.6)
@@ -6051,7 +6076,7 @@ function createPaintPad(){
      const tip=tipAt(r)
      if(!tip)break
      const size=span*scale/Math.max(tip.width,tip.height)
-     let w=tip.width*size*(b.vertical?thick:1),h=tip.height*size*(b.vertical?1:thick)
+     let w=tip.width*size*(!b.vertical?thick:1),h=tip.height*size*(!b.vertical?1:thick)
      let dx=x*scale,dy=y*scale
      if(b.spray){
        const azimuth=(r.random||Math.random)()*Math.PI*2,dist=scatter(b,width,r.random)
@@ -6066,7 +6091,7 @@ function createPaintPad(){
      tipTransform(output,r,angle)
      if(r.flip)output.scale(1,-1)
      output.globalAlpha=alpha
-     const mark=b.jitter?.tip&&!r.erase?tint(tip,varyInk(r.color,b.jitter.tip,r.random||Math.random),
+     const mark=b.jitter?.tip&&!tip.colored&&!r.erase?tint(tip,varyInk(r.color,b.jitter.tip,r.random||Math.random),
        r.tintBuffer??=make(tip.width,tip.height)):tip
      output.drawImage(mark,-w/2,-h/2,w,h);output.restore()
      r.dirty=bounds(r.dirty,x0,y0,x1,y1)
@@ -7359,7 +7384,7 @@ function createPaintPad(){
      r=prepareMix(b,assets,fgColor,size,underCtx.getImageData(0,0,w,h),true,random)
      r.background=under;r.output=output;r.random=random
    }else r=prepareInk(b,assets,fgColor,output,size,random)
-   addSecondary(r,assets)
+   addSecondary(r,assets,true)
    const count=Math.max(32,Math.round(w/(4*scale))),margin=Math.max(8,Math.min(w*.15,size*scale*.62+8))
    for(let i=0;i<=count;i++){
      const t=i/count,x=margin+(w-margin*2)*t,y=h*(.5-.18*Math.sin((t*2-.12)*Math.PI))

@@ -965,6 +965,7 @@ def paint_settings(params, uid):
         toolType=tool_type, eraser=eraser, compositeMode=mode,
         pixel=item['NodeInputOp'] == 14, dual=dual,
         dualMode=dual_mode if type(dual_mode) is int and 0 <= dual_mode <= 12 else 1,
+        dualColor=dual and bool(v.get('ChangeRGBByDual')),
         dualSync=dual and bool(v.get('SyncDualBrushSize')),
         secondary=_paint_channel(v, *active[2:4], secondary=True) if dual else None,
     )
@@ -1132,8 +1133,8 @@ def imprint(par,rng):
         h,w=frame.shape if frame is not None else (1,1)
         dx=width0[n]*(w/max(h,w))
         dy=width0[n]*(h/max(h,w))
-        if g('VerticalThicknes'):dx*=tu[n]
-        else:dy*=tu[n]
+        if g('VerticalThicknes'):dy*=tu[n]
+        else:dx*=tu[n]
         capx=min(78,(dx+dy)*.56+.9)
         x0=max(0,math.floor(px[n]-capx))
         x1=min(191,ceil(px[n]+capx+1))
@@ -1203,6 +1204,32 @@ def channel(x,dual,rng):
     elif rs:a=imprint(par,rng)
     else:a=simple(x,par,rng)
     return applytex(a,par,rng)
+def dual_coverage(mode, a, b):
+    """Two independent opacity fields. See the equivalent pad function."""
+    if mode in (0, 6):
+        return a + b - a * b
+    if mode == 2:
+        return np.minimum(1, a + b)
+    if mode == 3:
+        return np.maximum(0, a - b)
+    if mode == 4:
+        return np.minimum(a, b)
+    if mode == 5:
+        return np.maximum(a, b)
+    if mode == 7:
+        return np.where(a < .5, 2 * a * b, 1 - 2 * (1 - a) * (1 - b))
+    if mode == 8:
+        return np.minimum(1, a / np.maximum(1e-9, 1 - b))
+    if mode == 9:
+        return np.maximum(0, 1 - (1 - a) / np.maximum(1e-9, b))
+    if mode == 10:
+        return np.maximum(0, a + b - 1)
+    if mode == 11:
+        return np.clip(2 * a + b - 1, 0, 1)
+    if mode == 12:
+        return np.where(a < .5, 2 * a * (1 - b), 1 - 2 * (1 - a) * b)
+    return a * b
+
 def estimate(x,seed=3):
     v=x['v']
     if x['NodeInputOp']==14:
@@ -1212,9 +1239,5 @@ def estimate(x,seed=3):
     a=channel(x,False,rng)
     if v['UseDualBrush']:
         b=channel(x,True,rng)
-        mode=v['DualBrushCompositeMode']
-        if mode in (0,1):a=np.minimum(a,b) if mode==0 else a*b
-        elif mode in (4,7,12):a*=.55+.45*b
-        elif mode in (2,3):a=np.maximum(a,b)
-        else:a*=(1-b)
+        a=dual_coverage(v['DualBrushCompositeMode'],a,b)
     return np.clip(a*opacity(v,rng),0,1)

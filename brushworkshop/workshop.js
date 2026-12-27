@@ -38,7 +38,7 @@ function controls(section,state){
   ['Opacity','不透明度',0,100,1,'%'],['BrushFlow','笔刷浓度',0,100,1,'%'],
   ['AntiAlias','抗锯齿',['无','弱','中','强']],['BrushAtLeast1Pixel','至少 1 像素'],
   '笔尖形状',['BrushHardness','硬度',1,100,1,'%'],['BrushThickness','厚度',1,1000,1,'%',200],
-  ['BrushVerticalThicknes','改变水平方向的厚度'],
+  ['BrushVerticalThicknes','改变垂直方向的厚度'],
   [spray?'BrushRotationInSpray':'BrushRotation','角度',-360,360,.1,'°'],
   ['rotationMode','方向',angleModes],
   [spray?'BrushRotationRandomInSpray':'BrushRotationRandomScale','随机强度',0,100,1,'%'],
@@ -62,7 +62,8 @@ function controls(section,state){
   ['TextureForPlot','逐个笔尖应用纹理'],['TextureCompositeMode','合成模式',0,9,1,'']]
  case 'color':return [['BrushChangePatternColor','每个笔尖改变颜色'],...colorRows('Brush'),
   '每条笔画',['BrushChangeStrokeColor','每次落笔改变颜色'],...colorRows('BrushStroke')]
- case 'dual':return [['UseDualBrush','启用双重笔刷'],['DualBrushCompositeMode','合成模式',0,12,1,''],
+ case 'dual':return [['UseDualBrush','启用双重笔刷'],['DualBrushCompositeMode','合成模式',[
+  '正常','正片叠底','添加（发光）','减去','变暗','变亮','滤色','叠加','颜色减淡','颜色加深','线性加深','实色混合','高度（线性）']],
   ['SyncDualBrushSize','与主笔径联动'],['ChangeRGBByDual','应用第二笔尖的颜色'],
   '第二笔尖',['DualSize','笔刷尺寸',.1,10000,.1,'px',300],['DualFlow','笔刷浓度',0,100,1,'%'],
   ['DualHardness','硬度',1,100,1,'%'],['DualThickness','厚度',1,1000,1,'%',200],
