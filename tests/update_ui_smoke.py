@@ -26,7 +26,7 @@ def run(page):
                 steps=[], redo=0, conflict=False, warnings=[], test=True, restore=None, preview="mock")
     missing = True
     state = dict(phase="idle", current="1.5.0", version="", notes="", received=0, total=0,
-                 error="", auto=True, canInstall=True, installBlock="")
+                 error="", auto=True, canInstall=True, installBlock="", channel="installed", mirrors=False)
     notes = '改进笔触预览 <b id="unsafe">测试</b> & <img src="wrong" onerror="window.unsafe=true">'
     release = dict(version="1.6.0", notes=notes, total=16 * 1024 * 1024)
 
@@ -57,6 +57,9 @@ def run(page):
         elif cmd == "update_auto":
             assert type(msg.get("enabled")) is bool
             state["auto"] = msg["enabled"]
+        elif cmd == "update_mirrors":
+            assert type(msg.get("enabled")) is bool
+            state.update(mirrors=msg["enabled"], phase="idle")
         elif cmd == "update_download":
             assert state["phase"] in ("available", "error") and state["canInstall"]
             assert msg.get("version") == release["version"]
@@ -111,6 +114,12 @@ def run(page):
     expect(page.locator("#rows")).to_contain_text("找不到工具库")
     open_panel()
     expect(auto).to_be_checked()
+    expect(panel).to_contain_text("安装版")
+    mirrors = page.locator("#mirrorUpdate")
+    expect(mirrors).not_to_be_checked()
+    with response_for("update_mirrors"):
+        mirrors.check()
+    expect(mirrors).to_be_checked()
     with response_for("update_auto"):
         auto.uncheck()
     expect(auto).not_to_be_checked()
@@ -131,10 +140,11 @@ def run(page):
     assert commands.count("update_check") == 1
     invoke("update_check")
     expect(button("update_cancel")).to_be_enabled()
-    state.update(phase="available", **release)
+    state.update(phase="available", source="mirrors", **release)
     expect(button("update_download")).to_be_enabled()
     expect(panel).to_contain_text(release["version"])
     expect(panel).to_contain_text(notes)
+    expect(panel).to_contain_text("第三方镜像交叉校验")
     expect(panel.locator("#unsafe, img[src=wrong]")).to_have_count(0)
     assert not page.evaluate("window.unsafe === true")
     for width in (1220, 400, 320):
@@ -146,6 +156,7 @@ def run(page):
     expect(progress).to_have_js_property("position", 0.25)
     state.update(received=state["total"] // 2)
     expect(progress).to_have_js_property("position", 0.5)
+    expect(mirrors).to_be_disabled()
     invoke("update_cancel")
     expect(button("update_download")).to_be_enabled()
     expect(progress).not_to_be_visible()

@@ -116,7 +116,7 @@ def compile_variant(base, exe, env, chrome):
     require(compiler.is_file(), "Local .NET Framework compiler missing")
     subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
                     "/codepage:65001", "/reference:System.Windows.Forms.dll", "/out:" + str(exe),
-                    str(variant)], cwd=base, env=env, check=True, timeout=45,
+                    str(variant), str(ROOT / "installer/Distribution.cs")], cwd=base, env=env, check=True, timeout=45,
                    creationflags=subprocess.CREATE_NO_WINDOW)
     checked(exe)
 
@@ -332,13 +332,38 @@ class Session:
         return image.name
 
 
+def installed_variant(base, exe, env):
+    # Route the two Known Folder lookups into an isolated profile. Do not expose a
+    # shipping command-line switch which could redirect an installation or its data.
+    stub = base / "KnownFolder.cs"
+    stub.write_text('using System;\n'
+                    '[assembly: System.Reflection.AssemblyVersion("' + package.VERSION + '.0")]\n'
+                    'internal static class SandboxIntegration { internal static string LocalDirectory() { '
+                    'return Environment.GetEnvironmentVariable("LOCALAPPDATA"); } }', encoding="utf-8")
+    compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
+                    "/codepage:65001", "/reference:System.Windows.Forms.dll", "/define:INSTALLER_TEST",
+                    "/out:" + str(exe), str(ROOT / "Launcher.cs"), str(ROOT / "installer/Distribution.cs"),
+                    str(stub)], cwd=base, env=env, check=True, timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
+    app = exe.parent
+    record = dict(appId="io.github.met-tk.CSPBrushManager", installed=True, version=package.VERSION)
+    (app / "installed.json").write_text(json.dumps(record, separators=(",", ":")), encoding="utf-8")
+    (app / "Uninstall.exe").touch()
+    service = app / "server.py"
+    redirect = ("import os, pathlib, updater\n_local = pathlib.Path(os.environ['LOCALAPPDATA'])\n"
+                "updater.install_paths = lambda: (_local / 'Programs/CSPBrushManager', _local / 'CSPBrushManager')\n")
+    service.write_text(redirect + service.read_text("utf8"), encoding="utf8")
+
+
 def run_case(root, source, entries, chrome, name, static):
     base = root / name
-    app = base / "app"
-    app.mkdir(parents=True)
-    (app / "data").mkdir()
-    (app / "data/update-settings.json").write_text('{"auto":false}', encoding="utf-8")
     env = environment(base)
+    local = Path(env["LOCALAPPDATA"])
+    app = local / "Programs/CSPBrushManager" if name == "installed" else base / "app"
+    storage = local / "CSPBrushManager" if name == "installed" else app
+    app.mkdir(parents=True)
+    (storage / "data").mkdir(parents=True)
+    (storage / "data/update-settings.json").write_text('{"auto":false}', encoding="utf-8")
     db, baseline = fixture(env)
     exe = app / "CSPBrushManager.exe"
     for relative, digest in entries.items():
@@ -348,7 +373,9 @@ def run_case(root, source, entries, chrome, name, static):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / relative, target)
         require(package.digest(target.read_bytes()) == digest, "Package source changed: " + relative)
-    if name == "fallback":
+    if name == "installed":
+        installed_variant(base, exe, env)
+    elif name == "fallback":
         compile_variant(base, exe, env, chrome)
     else:
         shutil.copyfile(source, exe)
@@ -363,13 +390,17 @@ def run_case(root, source, entries, chrome, name, static):
     if static:
         print("PASS", name, "staged", sha(exe), "(no processes launched except compiler)", flush=True)
         return
+    fallback = name in ("fallback", "stalled")
     with Session(exe, env) as session:
-        browser = session.run(name != "release", chrome)
-    if name != "release":
+        browser = session.run(fallback, chrome)
+    if name == "installed":
+        require((storage / ".browser").is_dir(), "Installed browser data is missing")
+        require(not (app / "data").exists() and not list(app.glob(".browser*")), "Data leaked to program directory")
+    if fallback:
         require((app / ".browser").is_dir() and (app / ".browser-chrome").is_dir(),
                 "Expected an attempted Edge launch before the separate Chrome profile")
     require(sha(db) == baseline, "The private database copy changed")
-    require(not (app / "data/draft.json").exists(), "Unexpected draft")
+    require(not (storage / "data/draft.json").exists(), "Unexpected draft")
     print("PASS", name, browser, "startup, duplicate launch, close, unchanged fixture", flush=True)
 
 
@@ -377,7 +408,7 @@ def main():
     parser = argparse.ArgumentParser(description="Private-desktop launcher checks")
     parser.add_argument("--check", action="store_true", help="Check staging and compile only, without GUI")
     parser.add_argument("--exe", type=Path, default=ROOT / "CSPBrushManager.exe")
-    parser.add_argument("--case", choices=("release","fallback","stalled"))
+    parser.add_argument("--case", choices=("release","installed","fallback","stalled"))
     args = parser.parse_args()
     require(os.name == "nt" and C.sizeof(HANDLE) == 8, "64-bit Windows required")
     exe = args.exe.absolute()
@@ -392,7 +423,7 @@ def main():
         root = Path(work)
         require(root.parent.resolve() == QA and root.name.startswith("launch-"), "Unsafe staging path")
         checked(root, directory=True)
-        for name in ([args.case] if args.case else ("release", "fallback", "stalled")):
+        for name in ([args.case] if args.case else ("release", "installed", "fallback", "stalled")):
             run_case(root, exe, entries, chrome, name, args.check)
 
 

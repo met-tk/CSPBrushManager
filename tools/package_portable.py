@@ -7,9 +7,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
-import sys
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -174,6 +175,28 @@ def release_feed(folder: Path, hashes: dict[str, str], notes: str) -> dict:
     return feed
 
 
+def publish(folder: Path, names: tuple[str, ...]) -> None:
+    """Publish the feed last and restore prior artifacts if an output is locked."""
+    previous = folder / "previous"
+    previous.mkdir()
+    for name in names:
+        if os.path.lexists(DIST / name):
+            checked(DIST / name)
+            shutil.copyfile(DIST / name, previous / name)
+    replaced = []
+    try:
+        for name in names:
+            os.replace(folder / name, DIST / name)
+            replaced.append(name)
+    except OSError:
+        for name in reversed(replaced):
+            if (previous / name).exists():
+                os.replace(previous / name, DIST / name)
+            else:
+                (DIST / name).unlink()
+        raise
+
+
 def build(entries: dict[str, bytes], notes: str = "", *, installer=False) -> None:
     DIST.mkdir(exist_ok=True)
     checked(DIST, directory=True)
@@ -192,11 +215,8 @@ def build(entries: dict[str, bytes], notes: str = "", *, installer=False) -> Non
         feed = release_feed(folder, hashes, notes)
         (folder / FEED_NAME).write_bytes((json.dumps(feed, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
         outputs = (*hashes, FEED_NAME)
+        publish(folder, outputs)
         for name in outputs:
-            if os.path.lexists(DIST / name):
-                checked(DIST / name)
-        for name in outputs:
-            os.replace(folder / name, DIST / name)
             print(DIST / name)
         print(f"{len(entries)} verified files")
         print(sums.decode("ascii").rstrip())

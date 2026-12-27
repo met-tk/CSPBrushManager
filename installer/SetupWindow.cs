@@ -15,7 +15,7 @@ internal sealed class SetupWindow : Form
     private static readonly Color Teal = Color.FromArgb(136, 213, 186);
     private readonly ToolTip tips = new ToolTip { InitialDelay = 280, ReshowDelay = 80 };
     private readonly CheckBox desktop = new CheckBox();
-    private readonly Label heading, detail, state;
+    private readonly Label heading, detail, note, state;
     private readonly IconButton action = new IconButton();
     private readonly bool remove;
     private bool busy, blocked;
@@ -52,7 +52,7 @@ internal sealed class SetupWindow : Form
         desktop.TabIndex = 0;
         desktop.FlatStyle = FlatStyle.Standard;
         Controls.Add(desktop);
-        var note = Caption(50, 90, 376, 28, Ink);
+        note = Caption(50, 90, 376, 28, Ink);
         note.Text = remove ? "保留草稿、备份和设置" : desktop.AccessibleName;
         if (remove) note.Left = 25;
         else note.Click += delegate { if (desktop.Enabled) desktop.Checked = !desktop.Checked; };
@@ -179,7 +179,14 @@ internal sealed class SetupWindow : Form
                 {
                     Succeeded = true;
                     heading.Text = remove ? "卸载完成" : "已安装 v" + Distribution.Version;
-                    state.Text = remove ? "用户数据已保留" : "可以启动管理器了";
+                    if (remove)
+                    {
+                        detail.Text = @"%LOCALAPPDATA%\CSPBrushManager";
+                        detail.AccessibleDescription = Distribution.Storage;
+                        tips.SetToolTip(detail, Distribution.Storage);
+                        note.Text = "草稿、备份和设置已保留";
+                    }
+                    state.Text = remove ? "" : "可以启动管理器了";
                     state.ForeColor = Teal;
                     SetAction(remove ? "done" : "launch", remove ? "完成" : "启动管理器", Teal);
                     AcceptButton = action;
@@ -216,8 +223,11 @@ internal sealed class SetupWindow : Form
     {
         base.OnPaint(e);
         var g = e.Graphics;
-        g.ScaleTransform(ClientSize.Width / 456f, ClientSize.Height / 206f);
-        g.DrawIcon(Icon, new Rectangle(24, 24, 48, 48));
+        float scale = ClientSize.Width / 456f;
+        int side = (int)Math.Round(48 * scale);
+        int inset = (int)Math.Round(24 * scale);
+        g.DrawIcon(Icon, new Rectangle(inset, inset, side, side));
+        g.ScaleTransform(scale, ClientSize.Height / 206f);
         using (var backdrop = new SolidBrush(Color.FromArgb(34, 35, 38))) g.FillRectangle(backdrop, 0, 130, 456, 76);
         using (var line = new SolidBrush(Color.FromArgb(24, 25, 27))) g.FillRectangle(line, 0, 129, 456, 1);
         if (progress > 0)

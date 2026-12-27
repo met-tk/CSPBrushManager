@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -60,6 +61,28 @@ class PortableReleaseTests(unittest.TestCase):
                          f"{checksum}  {package.ZIP_NAME}\n".encode("ascii"))
         package.build(entries)
         self.assertEqual(first, path.read_bytes())
+
+    def test_locked_feed_restores_all_published_artifacts(self):
+        entries = package.manifest()
+        package.build(entries, "old")
+        before = {p.name: p.read_bytes() for p in self.dist.iterdir()}
+        (self.root / "README.md").write_bytes(b"new contents")
+        real = os.replace
+        def locked(source, target):
+            if target.name == package.FEED_NAME:
+                raise PermissionError("locked feed")
+            real(source, target)
+        with patch.object(package.os, "replace", side_effect=locked), self.assertRaises(PermissionError):
+            package.build(package.manifest(), "new")
+        self.assertEqual({p.name: p.read_bytes() for p in self.dist.iterdir()}, before)
+
+    def test_portable_only_build_cannot_drop_existing_setup_from_feed(self):
+        entries = package.manifest()
+        self.dist.mkdir()
+        (self.dist / package.SETUP_NAME).write_bytes(b"prior setup")
+        with self.assertRaisesRegex(ValueError, "--release"):
+            package.build(entries)
+        self.assertEqual([p.name for p in self.dist.iterdir()], [package.SETUP_NAME])
 
     def test_stale_launcher_or_changed_runtime_blocks_release(self):
         self.version.return_value = "0.0.0.0"
