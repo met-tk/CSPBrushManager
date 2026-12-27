@@ -112,6 +112,7 @@ function createLiquifyWarp(source,{mode=0,hardness=.5,antiAlias=true,referDragge
 }
 
 const paths={
+ workshop:'M13 4 5 12l-1.5 7.5L11 18l8-8-6-6Zm-6 9 3 3m-6 4 4-4M15 3l2-1 5 5-2 2M19 14v8m-4-4h8',
  marquee:'M3 8V4h4m4 0h2m4 0h4v4m0 3v2m0 3v4h-4m-4 0h-2m-4 0H3v-4m0-3v-2',
  selEllipse:'M4 8q2-3 5-3m5 0q4 0 6 3m1 4v1m-1 3q-2 3-6 3m-5 0q-4 0-5-3m-1-3v-1',
  selAdd:'M4 8V4h5m4 0h4v6M4 12v5h6m6-1h6m-3-3v6',
@@ -789,7 +790,7 @@ function renderBar(){
  btn('archive','备份与恢复笔刷配置','snapshot',false,snapshotActive()?'on':'')+
  btn('tray','草稿与备份  Ctrl S','review',false,dirty?'has':'')+
  btn('save',S.writeBlock?'核对草稿与写入限制':S.conflict?'核对布局冲突':S.running?'核对草稿并通过 CSP 应用':'预览并应用到 CSP','review',!dirty&&!S.conflict,'main')+sep+
- paintPad.trigger()+btn('right','显示或收起笔刷详情','right')
+ btn('workshop','笔刷工坊  Ctrl Shift B','workshop')+paintPad.trigger()+btn('right','显示或收起笔刷详情','right')
  $('pending').textContent=S.conflict?'草稿待核对':dirty?S.steps.length+' 步草稿已保存':'无待应用变更'
  $('pending').className=dirty?'dirty':''
  $('warning').hidden=!S.conflict&&!S.warnings.length
@@ -881,7 +882,7 @@ function openGroup(id,focus,select=false){
 function inspect(){
  const n=by.get(focusId)
  paintPad.selection(n)
- $('inspectbar').innerHTML=btn('target',follow?'停止跟随 CSP 当前笔刷':'定位并跟随 CSP 当前笔刷','locate',!by.has(S.current),follow?'on':'')+btn('x','收起详情','right')
+ $('inspectbar').innerHTML=btn('workshop','复制到笔刷工坊','workshop')+btn('target',follow?'停止跟随 CSP 当前笔刷':'定位并跟随 CSP 当前笔刷','locate',!by.has(S.current),follow?'on':'')+btn('x','收起详情','right')
  if(!n){$('inspector').innerHTML='<div class="waiting">'+icon('brush')+'未选择笔刷</div>';return}
  const fact=(label,v,pct)=>'<div class="fact"><span>'+label+'</span>'+
    (pct==null?'':'<meter min="0" max="100" aria-label="'+label+'" value="'+esc(pct)+'"></meter>')+'<b>'+esc(v)+'</b></div>'
@@ -1377,9 +1378,25 @@ function pickAll(v){
  selected=new Set(v?visible.filter(editable).map(n=>n.id):[])
  syncPick()
 }
+let workshopModule,workshopPanel
+async function openWorkshop(){
+ if(!S||busy||workshopPanel?.active)return
+ try{
+   if(!workshopModule){
+     workshopModule=import('./workshop.js')
+     const style=document.createElement('link')
+     style.rel='stylesheet';style.href='workshop.css';document.head.append(style)
+   }
+   const module=await workshopModule
+   workshopPanel??=module.mount({pad:paintPad,api,btn,paths,icon,esc,toast,
+     library:()=>({nodes:S.nodes,current:focusId,selected:[...selected],preview:S.preview})})
+   await workshopPanel.open()
+ }catch(err){workshopModule=null;toast(err.message||'笔刷工坊载入失败')}
+}
 function doAct(act,el){
  if(act.startsWith('win'))return windowHost.action(act)
  if(updateData?.phase==='installing')return
+ if(!busy&&act==='workshop')return openWorkshop()
  if(!busy&&act.startsWith('paint'))return paintPad.action(act,el)
  if(!busy&&(act==='updates'||act.startsWith('update_')))return updateAction(act)
  if(act==='close'&&!nativeBusy&&!writing&&$('dialog').open&&!confirmFn)return $('dialog').close()
@@ -1506,7 +1523,13 @@ $('query').oninput=()=>{
 }
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&!$('tooltip').hidden&&!$('dialog').open){e.preventDefault();hideTip();return}
- if(!e.isComposing&&!busy&&!$('dialog').open&&paintPad.shortcut(e))return
+ if(!e.isComposing&&!busy&&!$('dialog').open){
+   if(workshopPanel?.active&&workshopPanel.shortcut(e))return
+   if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='b'){
+     e.preventDefault();if(!e.repeat)openWorkshop();return
+   }
+   if(paintPad.shortcut(e)||workshopPanel?.active)return
+ }
  if(!S||e.isComposing||busy)return
  const k=e.key.toLowerCase(),ctrl=e.metaKey||e.ctrlKey
  if($('dialog').open){
@@ -4180,7 +4203,8 @@ function createPaintPad(){
  const pressed=(el,v)=>{if(el){el.classList.toggle('on',v);el.setAttribute('aria-pressed',String(v))}}
  function label(el,text){if(el){el.dataset.tip=text;el.setAttribute('aria-label',text)}}
  const trigger=()=>btn('pad','试画板  Ctrl P','paint',false,panel.hidden?'':'on')
- const current=()=>by?.get(focusId)
+ let studio=null
+ const current=()=>studio?.node||by?.get(focusId)
  const key=()=>[S?.preview,current()?.id].join('/')
  const full=()=>panel.classList.contains('expanded')
  const mixActive=()=>!brush.eraser&&!erase&&!transparentInk&&!viewTools.includes(tool())&&!effects.includes(tool())&&tool()!=='eyedropper'&&(mixOverride!==null?mixOverride:!!brush.mix)
@@ -4744,7 +4768,7 @@ function createPaintPad(){
    $('paintName').textContent=navOverride?toolNames[t]:n?.name||'试画板'
    $('paintName').dataset.tip=$('paintName').textContent
    const missing=brush.tips>assets.tips.length||brush.texture&&!assets.texture
-   const approximation=brush.dual||brush.ribbon||missing
+   const approximation=brush.dual||brush.jitter?.tip||brush.jitter?.stroke||brush.ribbon||missing
    const hint={fill:'单击填充同色区域，拖过多个区域可连续填充。按住 Shift 临时切换参照范围。',
      autoSelect:'点选同色区域。Shift 追加，Alt 减去，Shift + Alt 取交集。',
      lassoFill:'沿轮廓拖动，松开后闭合填涂。透明色可擦除。',
@@ -4774,7 +4798,7 @@ function createPaintPad(){
      eyedropper:'单击或拖动取色。',curve:'先拖动确定两端，再移动调整弯曲并单击确认。',eraser:'使用当前橡皮的笔尖和压力擦除试画笔迹。'}[t]
    const detail=hint||(selecting(t)?'Shift 追加，Alt 减去，Shift + Alt 取交集。按 Ctrl 拖动选区内容。':
     isPath(t)?'单击加点，双击结束，点起点闭合。Delete 退一点，Esc 取消。':
-    n&&!canPaint(n)?'此工具暂时只能查看。':!profile.brush?'使用基础圆笔试画。':approximation?'使用主笔尖近似试画，部分素材或特效未参与模拟。':'按当前笔刷的笔尖、间距、混色和笔压参数模拟。')
+    n&&!canPaint(n)?'此工具暂时只能查看。':!profile.brush?'使用基础圆笔试画。':approximation?'基于可用笔尖和纹理模拟，特效与 CSP 实际绘制可能有差异。':'按当前笔刷的笔尖、间距、混色和笔压参数模拟。')
    $('paintName').dataset.detail=detail+' 试画不会写入 CSP。'
    const curve=$('paintCurve')
    curve.dataset.source=!calibrated?'raw':profile.source
@@ -4810,9 +4834,9 @@ function createPaintPad(){
    controls()
  }
  // Convert the library's same-origin thumbnails to alpha masks once per selection.
- async function material(base,slot,index,reverse=false){
+ async function material(base,slot,index,reverse=false,channel=null){
    const img=new Image()
-   img.src=base+'/'+slot+'/'+index
+   img.src=Array.isArray(base)?base[slot][index]:base+'/'+slot+'/'+index
    await img.decode()
    const f=Math.min(1,384/Math.max(img.naturalWidth,img.naturalHeight))
    const c=make(Math.max(1,Math.round(img.naturalWidth*f)),Math.max(1,Math.round(img.naturalHeight*f)))
@@ -4827,16 +4851,19 @@ function createPaintPad(){
    const opaque=alpha>244&&high-low>60&&sum*4/d.length>127
    for(let i=0;i<d.length;i+=4){
      const tone=(d[i]+d[i+1]+d[i+2])/765
-     if(slot===1)d[i+3]*=reverse?1-tone:tone
+     if(slot%2===1){
+       const value=clamp((tone-.5)*Math.pow(2,(channel?.textureContrast||0)/75)+.5+(channel?.textureBrightness||0)*.005)
+       d[i+3]*=reverse?1-value:value
+     }
      else if(opaque)d[i+3]*=1-tone
      d[i]=d[i+1]=d[i+2]=255
    }
    ctx.putImageData(image,0,0)
    return c
  }
- async function loadAssets(b,base){
-   const tips=Array.from({length:Math.min(64,b.tips||0)},(_,i)=>material(base,0,i).catch(()=>null))
-   const texture=b.texture?material(base,1,0,b.textureReverse).catch(()=>null):null
+ async function loadAssets(b,base,start=0){
+   const tips=Array.from({length:Math.min(64,b.tips||0)},(_,i)=>material(base,start,i).catch(()=>null))
+   const texture=b.texture?material(base,start+1,0,b.textureReverse,b).catch(()=>null):null
    const tex=await texture
    let texAlpha=null
    if(tex){
@@ -4845,11 +4872,12 @@ function createPaintPad(){
      for(let i=0,j=3;i<arr.length;i++,j+=4)arr[i]=td[j]
      texAlpha={w:tex.width,h:tex.height,data:arr}
    }
-   return {tips:(await Promise.all(tips)).filter(Boolean),texture:tex,texAlpha}
+   const secondary=start===0&&b.dual&&b.secondary?await loadAssets(b.secondary,base,2):null
+   return {tips:(await Promise.all(tips)).filter(Boolean),texture:tex,texAlpha,secondary}
  }
  async function readSettings(){
    clearTimeout(timer)
-   if(panel.hidden)return
+   if(panel.hidden||studio)return
    const id=++requestID,desired=key(),n=current(),uid=canPaint(n)?n.id:null
    const change=applied!==desired
    if(change){loading=true;canvas.setAttribute('aria-busy','true');display()}
@@ -4901,7 +4929,7 @@ function createPaintPad(){
    navOverride='';erase=false;eyedropMode=false;movingSelection=false
  }
  function selection(n){
-   if(panel.hidden)return
+   if(panel.hidden||studio)return
    if(deform&&applied!==key())finishTransform(false)
    if(editing&&applied!==key())finishType(true,false)
    if(applied!==key()&&firstRay){firstRay=null;redrawRules()}
@@ -5572,6 +5600,109 @@ function createPaintPad(){
    }
    r.timer=setTimeout(()=>holdWarp(r),42)
  }
+ // The workshop strip and the live pad use the same coverage, distance
+ // resampling and pressure functions. Each channel keeps its own dab cursor.
+ function texturePattern(ctx,b,a){
+   if(!a.texture)return null
+   const p=ctx.createPattern(a.texture,'repeat')
+   p.setTransform(new DOMMatrix().rotate(b.textureRotation||0).scale(clamp(b.textureScale,.05,8)*scale))
+   return p
+ }
+ function varyInk(color,values,random){
+   if(!values?.some(Boolean))return color
+   const [hue,saturation,brightness,sub]=values
+   const rgb=hexToRgb(color),other=hexToRgb(bgColor),f=random()*sub/100
+   const [h,s,v]=rgbToHsv(...rgb.map((c,i)=>c+(other[i]-c)*f))
+   const change=amount=>(random()*2-1)*amount
+   return rgbToHex(...hsvToRgb(h+change(hue),clamp(s+change(saturation)/100),clamp(v+change(brightness)/100)))
+ }
+ function prepareInk(b,a,color,output,size,random=Math.random){
+   color=varyInk(color,b.jitter?.stroke,random)
+   const tips=a.tips.length?a.tips.map(t=>tint(t,color)):[tint(solidTip(b,color),color)]
+   const pattern=texturePattern(output,b,a)
+   return {b,tips,color,index:0,pattern,size,output,random,p:1}
+ }
+ function addSecondary(r,a){
+   if(!r.b.dual||!r.b.secondary||!a.secondary||r.drag||r.clone||r.warp)return
+   const b=r.b.secondary,target=r.output?.canvas||canvas
+   const surface=make(target.width,target.height)
+   const factor=r.b.dualSync?r.size/Math.max(.1,r.b.size):1
+   const size=clamp(b.size*factor,.1,1000)
+   r.second=prepareInk(b,a.secondary,r.color||fgColor,surface.getContext('2d'),size,r.random)
+   r.second.mirrors=r.mirrors
+ }
+ function materialSurface(r,x,y,w,h,target){
+   const surface=r.output?.canvas||marks
+   if(!r.pattern&&!r.clone&&!r.second)return {surface,sx:x,sy:y}
+   if(target.width<w)target.width=w
+   if(target.height<h)target.height=h
+   const g=target.getContext('2d',{willReadFrequently:true})
+   g.save();g.clearRect(0,0,w,h);g.drawImage(surface,x,y,w,h,0,0,w,h)
+   if(r.pattern){
+     g.globalCompositeOperation='destination-out';g.fillStyle=r.pattern
+     g.globalAlpha=clamp(r.b.textureDensity*response(r.b.pressure.texture,r.p))
+     g.translate(-x,-y);g.fillRect(x,y,w,h);g.translate(x,y)
+   }
+   if(r.second){
+     const other=materialSurface(r.second,x,y,w,h,r.second.mask??=make())
+     const mode=r.b.dualMode
+     g.globalAlpha=1
+     if(mode===0||mode===2||mode===3){
+       // Compare coverage instead of summing the two anti-aliased edges.
+       const a=g.getImageData(0,0,w,h),b=other.surface.getContext('2d').getImageData(other.sx,other.sy,w,h)
+       for(let i=3;i<a.data.length;i+=4){
+         if(mode===0)a.data[i]=Math.min(a.data[i],b.data[i])
+         else if(a.data[i]<b.data[i])for(let j=i-3;j<=i;j++)a.data[j]=b.data[j]
+       }
+       g.putImageData(a,0,0)
+     }else{
+       if([4,7,12].includes(mode)){
+         const shade=r.second.shade??=make()
+         if(shade.width<w)shade.width=w
+         if(shade.height<h)shade.height=h
+         const ctx=shade.getContext('2d')
+         ctx.clearRect(0,0,w,h);ctx.fillStyle='rgba(0,0,0,.55)';ctx.fillRect(0,0,w,h)
+         ctx.drawImage(other.surface,other.sx,other.sy,w,h,0,0,w,h)
+         g.globalCompositeOperation='destination-in';g.drawImage(shade,0,0,w,h,0,0,w,h)
+       }else{
+         g.globalCompositeOperation=mode===1?'destination-in':'destination-out'
+         g.drawImage(other.surface,other.sx,other.sy,w,h,0,0,w,h)
+       }
+     }
+   }
+   if(r.clone){
+     g.globalAlpha=1;g.globalCompositeOperation='source-in'
+     g.drawImage(sheet,-x-Math.round(r.clone.x*scale),-y-Math.round(r.clone.y*scale))
+   }
+   g.restore()
+   return {surface:target,sx:0,sy:0}
+ }
+ function mergeMixed(r,ctx,x,y,w,h,background){
+   if(!r.second){ctx.putImageData(r.mixImage,0,0,x,y,w,h);return}
+   const other=materialSurface(r.second,x,y,w,h,r.second.mask??=make())
+   const m=other.surface.getContext('2d').getImageData(other.sx,other.sy,w,h).data
+   const out=background.getContext('2d').getImageData(x,y,w,h),pixels=r.mixImage.data
+   for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+     const dst=(j*w+i)*4,src=((y+j)*r.mixImage.width+x+i)*4
+     let amount=m[dst+3]/255
+     if([4,7,12].includes(r.b.dualMode))amount=.55+.45*amount
+     else if(![0,1,2,3].includes(r.b.dualMode))amount=1-amount
+     const a=out.data[dst+3]*(1-amount),b=pixels[src+3]*amount
+     if(a+b>0)for(let c=0;c<3;c++)out.data[dst+c]=(a*out.data[dst+c]+b*pixels[src+c])/(a+b)
+     out.data[dst+3]=a+b
+   }
+   ctx.putImageData(out,0,0)
+ }
+ function prepareMix(b,a,color,size,image,native=true){
+   const mix={amount:native?b.mixAmount:.62,density:native?b.mixDensity:.8,
+     stretch:native?b.mixStretch:.62,blur:native?b.mixBlur:0,
+     perceptual:native?b.mixPerceptual:true,linearity:native?b.mixLinearity:1}
+   const rad=(b.textureRotation||0)*Math.PI/180,f=clamp(b.textureScale||1,.05,8)*scale
+   return {b,mix,mixImage:image,fgRgb:hexToRgb(color),carry:{init:false,r:0,g:0,b:0,a:0},
+     rawTips:a.tips.length?a.tips:null,whiteTip:tint(solidTip(b,'#ffffff'),'#ffffff'),
+     texAlpha:a.texAlpha,texCos:Math.cos(-rad),texSin:Math.sin(-rad),texInv:1/Math.max(.05,f),
+     index:0,size,color,p:1}
+ }
  function present(){
    if(frame)cancelAnimationFrame(frame)
    frame=0
@@ -5583,42 +5714,21 @@ function createPaintPad(){
    const [x,y,x1,y1]=r.dirty,w=x1-x,h=y1-y
    r.dirty=null
    if(r.mixImage){
-     onScreen.putImageData(r.mixImage,0,0,x,y,w,h)
+     mergeMixed(r,onScreen,x,y,w,h,sheet)
      clippedRegion(x,y,w,h)
      return
    }
-   const src=[x,y,w,h,x,y,w,h]
-   // Overlapping anti-aliased tips can leave one-unit RGB seams even
-   // where the resulting coverage is opaque. Apply the solid ink once
-   // to that coverage, so zero-tolerance selections stay connected.
-   if(r.color&&!r.erase&&!r.drag&&!r.clone){
+   // A solid coat removes RGB rounding seams without flattening color jitter.
+   if(r.color&&!r.erase&&!r.drag&&!r.clone&&!r.b.jitter?.tip){
      ink.save();ink.globalCompositeOperation='source-atop';ink.fillStyle=r.color
      ink.fillRect(x,y,w,h);ink.restore()
    }
-   let surface=marks
-   if(r.pattern||r.clone){
-     if(mask.width<w)mask.width=w
-     if(mask.height<h)mask.height=h
-     const g=mask.getContext('2d')
-     g.save();g.clearRect(0,0,w,h);g.drawImage(marks,x,y,w,h,0,0,w,h)
-     if(r.pattern){
-       g.globalCompositeOperation='destination-out';g.fillStyle=r.pattern
-       g.globalAlpha=clamp(r.b.textureDensity*response(r.b.pressure.texture,r.p))
-       g.translate(-x,-y);g.fillRect(x,y,w,h);g.translate(x,y)
-     }
-     if(r.clone){
-       // Read only the committed sheet, even when the source overlaps this stroke.
-       g.globalAlpha=1;g.globalCompositeOperation='source-in'
-       g.drawImage(sheet,-x-Math.round(r.clone.x*scale),-y-Math.round(r.clone.y*scale))
-     }
-     g.restore()
-     surface=mask;src[0]=src[1]=0
-   }
+   const {surface,sx,sy}=materialSurface(r,x,y,w,h,mask)
    onScreen.save();onScreen.clearRect(x,y,w,h)
    onScreen.drawImage(sheet,x,y,w,h,x,y,w,h)
    onScreen.globalCompositeOperation=r.erase?'destination-out':'source-over'
    onScreen.globalAlpha=clamp(r.b.opacity)
-   onScreen.drawImage(surface,...src);onScreen.restore()
+   onScreen.drawImage(surface,sx,sy,w,h,x,y,w,h);onScreen.restore()
    clippedRegion(x,y,w,h)
  }
  function tipAt(r){
@@ -5627,12 +5737,12 @@ function createPaintPad(){
    if(n===1)return tips[0]
    if(k===1){const j=i%(2*n-2);return tips[j<n?j:2*n-2-j]}
    if(k===2)return tips[Math.min(i,n-1)]
-   if(k===3)return tips[Math.floor(Math.random()*n)]
+   if(k===3)return tips[Math.floor((r.random||Math.random)()*n)]
    if(k===5){
      if(!r.order){
        r.order=tips.slice()
        for(let j=n-1;j>0;j--){
-         const a=Math.floor(Math.random()*(j+1)),tmp=r.order[a]
+         const a=Math.floor((r.random||Math.random)()*(j+1)),tmp=r.order[a]
          r.order[a]=r.order[j];r.order[j]=tmp
        }
      }
@@ -5643,8 +5753,8 @@ function createPaintPad(){
  function tipTransform(g,r,angle){
    const b=r.b,n=(r.rawTips||r.tips)?.length||1
    const reverse=b.patternOrder===1&&n>1&&(r.index-1)%(2*n-2)>=n
-   const flip=k=>k===1||k===2&&Math.random()<.5||k===3&&reverse?-1:1
-   const rotation=b.rotation+(b.rotationRandom||0)*(Math.random()*2-1)
+   const flip=k=>k===1||k===2&&(r.random||Math.random)()<.5||k===3&&reverse?-1:1
+   const rotation=b.rotation+(b.rotationRandom||0)*((r.random||Math.random)()*2-1)
    g.rotate(rotation*Math.PI/180+(b.followDirection?angle:0))
    if(b.flipX||b.flipY)g.scale(flip(b.flipX),flip(b.flipY))
    g.imageSmoothingEnabled=!b.pixel
@@ -5653,8 +5763,8 @@ function createPaintPad(){
    const b=r.b
    return clamp(b.spraySize*(b.spraySync?r.size/Math.max(.1,b.size):1)*fx('spraySize'),.3,300)
  }
- function scatter(b,width){
-   return width*scale*.5*Math.pow(Math.random(),.5*Math.pow(2,(b.sprayBias||0)/65))
+ function scatter(b,width,random=Math.random){
+   return width*scale*.5*Math.pow(random(),.5*Math.pow(2,(b.sprayBias||0)/65))
  }
  function pigmentByte(error,i,value){
    // Signed sub-byte carry, local to this stroke. The backing image stays
@@ -5684,7 +5794,7 @@ function createPaintPad(){
    const alpha=b.adjustFlow===false?density:1-Math.pow(1-effFlow,clamp(stepRatio*2.8,.12,1))
    const mixStep=clamp(stepRatio*(.85+1.9*mixAmount),.05,.65)
    const opacity=clamp(b.opacity,0,1)
-   const buf=r.mixImage.data,cw=canvas.width,ch=canvas.height
+   const buf=r.mixImage.data,cw=r.mixImage.width,ch=r.mixImage.height
    // Keep the fractional coverage within the current stroke. With narrow
    // gaps a low-flow wash can add less than half an 8-bit step per dab.
    if(!pureSmudge&&!r.mixError&&alpha*opacity*mixDensity<.04&&mixDensity>0)
@@ -5706,7 +5816,7 @@ function createPaintPad(){
      }
      let dx=x*scale,dy=y*scale
      if(b.spray){
-       const az=Math.random()*Math.PI*2,dist=scatter(b,width)
+       const az=(r.random||Math.random)()*Math.PI*2,dist=scatter(b,width,r.random)
        dx+=Math.cos(az)*dist;dy+=Math.sin(az)*dist
      }
      const radius=Math.ceil(Math.hypot(w,h)*.5)+2
@@ -5887,6 +5997,7 @@ function createPaintPad(){
  }
  function singleDab(r,x,y,p,angle){
    if(r.mixImage)return dabMix(r,x,y,p,angle)
+   const output=r.output||ink
    const b=r.b,fx=name=>response(b.pressure[name],p)
    const pressureSize=r.force?p:fx('size')
    const width=Math.max(b.minPixel?1:0,r.size*pressureSize)
@@ -5904,19 +6015,20 @@ function createPaintPad(){
      let w=tip.width*size*(b.vertical?thick:1),h=tip.height*size*(b.vertical?1:thick)
      let dx=x*scale,dy=y*scale
      if(b.spray){
-       const azimuth=Math.random()*Math.PI*2,dist=scatter(b,width)
+       const azimuth=(r.random||Math.random)()*Math.PI*2,dist=scatter(b,width,r.random)
        dx+=Math.cos(azimuth)*dist;dy+=Math.sin(azimuth)*dist
      }
      if(b.pixel){dx=Math.round(dx);dy=Math.round(dy);w=Math.max(1,Math.round(w));h=Math.max(1,Math.round(h))}
      const radius=Math.ceil(Math.hypot(w,h)*.5)+2
      const x0=Math.max(0,Math.floor(dx-radius)),y0=Math.max(0,Math.floor(dy-radius))
-     const x1=Math.min(canvas.width,Math.ceil(dx+radius)),y1=Math.min(canvas.height,Math.ceil(dy+radius))
+     const x1=Math.min(output.canvas.width,Math.ceil(dx+radius)),y1=Math.min(output.canvas.height,Math.ceil(dy+radius))
      if(x1<=x0||y1<=y0)continue
-     ink.save();ink.translate(dx,dy)
-     tipTransform(ink,r,angle)
-     if(r.flip)ink.scale(1,-1)
-     ink.globalAlpha=alpha
-     ink.drawImage(tip,-w/2,-h/2,w,h);ink.restore()
+     output.save();output.translate(dx,dy)
+     tipTransform(output,r,angle)
+     if(r.flip)output.scale(1,-1)
+     output.globalAlpha=alpha
+     const mark=b.jitter?.tip&&!r.erase?tint(tip,varyInk(r.color,b.jitter.tip,r.random||Math.random)):tip
+     output.drawImage(mark,-w/2,-h/2,w,h);output.restore()
      r.dirty=bounds(r.dirty,x0,y0,x1,y1)
      r.bounds=bounds(r.bounds,x0,y0,x1,y1)
    }
@@ -5945,9 +6057,23 @@ function createPaintPad(){
        }
      }else warpDab(r,x,y,0,0,p,e.altKey)
      r.last={x,y,p}
-   }else plot(r,x,y,p)
+   }else{
+     if(r.last&&r.b.stabilization&&!e.release){
+       const gain=1/(1+Math.max(0,r.b.stabilization-2)*.022)
+       plot(r,r.last.x+(x-r.last.x)*gain,r.last.y+(y-r.last.y)*gain,p)
+     }else plot(r,x,y,p)
+   }
  }
  function plot(r,x,y,p){
+   r.p=p
+   if(r.second){
+     plot(r.second,x,y,p)
+     if(r.second.dirty){
+       r.dirty=bounds(r.dirty,...r.second.dirty)
+       r.bounds=bounds(r.bounds,...r.second.dirty)
+       r.second.dirty=null
+     }
+   }
    const prev=r.last
    if(!prev)r.until=dab(r,x,y,p,0)
    else{
@@ -6522,34 +6648,15 @@ function createPaintPad(){
    }else if(useMix){
      const sheetCtx=sheet.getContext('2d',{willReadFrequently:true})
      const mixImage=sheetCtx.getImageData(0,0,canvas.width,canvas.height)
-     const fromBrush=brush.mix&&mixOverride===null
-     const mix={
-       amount:fromBrush?brush.mixAmount:.62,
-       density:fromBrush?brush.mixDensity:.8,
-       stretch:fromBrush?brush.mixStretch:.62,
-       blur:fromBrush?brush.mixBlur:0,
-       perceptual:fromBrush?brush.mixPerceptual:true,
-       linearity:fromBrush?brush.mixLinearity:1,
-     }
-     const rad=(b.textureRotation||0)*Math.PI/180
-     const f=clamp(b.textureScale||1,.05,8)*scale
+     const size=Number($('paintSize').value)
      record={id:e.pointerId,pen:device==='pen',erase:false,force:forceSize,box,
-       b,mix,mixImage,fgRgb:hexToRgb(fgColor),carry:{init:false,r:0,g:0,b:0,a:0},
-       rawTips:assets.tips.length?assets.tips:null,whiteTip:solidTip(b,'#ffffff'),
-       texAlpha:assets.texAlpha,texCos:Math.cos(-rad),texSin:Math.sin(-rad),texInv:1/Math.max(.05,f),
-       index:0,curve:calibrated?profile.points:line,size:Number($('paintSize').value)}
+       ...prepareMix(b,assets,fgColor,size,mixImage,brush.mix&&mixOverride===null),
+       curve:calibrated?profile.points:line}
    }else{
-     const color=fgColor
-     const tips=toolErase||!assets.tips.length?[solidTip(b,color)]:assets.tips.map(t=>tint(t,color))
-     let pattern=null
-     if(!toolErase&&assets.texture){
-       pattern=ink.createPattern(assets.texture,'repeat')
-       const f=clamp(b.textureScale,.05,8)*scale
-       pattern.setTransform(new DOMMatrix().rotate(b.textureRotation||0).scale(f))
-     }
+     const source=toolErase?{tips:[]}:assets
      ink.clearRect(0,0,marks.width,marks.height)
      record={id:e.pointerId,pen:device==='pen',erase:erasing,force:forceSize,box,
-       b,tips,color,index:0,pattern,curve:calibrated?profile.points:line,size:Number($('paintSize').value)}
+       ...prepareInk(b,source,fgColor,ink,Number($('paintSize').value)),curve:calibrated?profile.points:line}
      if(t==='clone'){
        record.clone=cloneOffset||{x:clonePoint.x-pt.x,y:clonePoint.y-pt.y}
        if(aligned)cloneOffset=record.clone
@@ -6567,6 +6674,7 @@ function createPaintPad(){
      record.mirrors=symmetryForStroke()
      if(record.mirrors&&record.carry)record.carries=record.mirrors.map(()=>({...record.carry}))
    }
+   if(!toolErase)addSecondary(record,assets)
    sample(record,e);feedback(record.p);present();positionCursor(e);display()
  }
  function positionCursor(e){
@@ -6732,7 +6840,7 @@ function createPaintPad(){
      if(Math.abs(curX-r.last.x)>.01||Math.abs(curY-r.last.y)>.01){
        // A button release reports zero pressure. Don't turn it into a pressure
        // spike on inverted curves, or bridge a lost device to a synthetic (0,0).
-       if(e.clientX||e.clientY)sample(r,{clientX:e.clientX,clientY:e.clientY,pressure:r.raw,altKey:e.altKey})
+       if(e.clientX||e.clientY)sample(r,{clientX:e.clientX,clientY:e.clientY,pressure:r.raw,release:true,altKey:e.altKey})
      }
    }
    present();record=null
@@ -6770,7 +6878,7 @@ function createPaintPad(){
  }
  function dragHandle(handle,resizing){
    handle.onpointerdown=e=>{
-     if(e.button!==0||placement||record||gesture||full())return
+     if(e.button!==0||placement||record||gesture||studio||full())return
      e.preventDefault()
      handle.setPointerCapture(e.pointerId)
      placement={id:e.pointerId,x:e.clientX,y:e.clientY,box:panel.getBoundingClientRect()}
@@ -6784,6 +6892,7 @@ function createPaintPad(){
    handle.onlostpointercapture=()=>{placement=null}
  }
  function action(act,el){
+   if(studio&&['paint','paintClose','paintExpand'].includes(act)){workshopPanel.close();return}
    if(act.startsWith('paintTransform')){transformAction(act);return}
    if(deform&&!['paintViewReset','paintPressure'].includes(act)){
      finishTransform(false)
@@ -6912,6 +7021,7 @@ function createPaintPad(){
    t:['text','balloon','balloonTail'],y:['removeDust','dustPen','dustSelect'],o:['object']
  }
  function switchByKey(k){
+   if(studio)return false
    const kinds=switchGroups[k],now=current()?.toolType,at=kinds.indexOf(now)
    for(let i=1;i<=kinds.length;i++){
      const type=kinds[(at+i)%kinds.length]
@@ -7023,7 +7133,7 @@ function createPaintPad(){
    e.preventDefault();return true
  }
  // Build toolbar controls (strictly icon-only buttons with SVG, aria-label and data-tip).
- $('paintWindow').innerHTML=btn('quickMask','快速蒙版  Q','paintQuick')+btn('lightSheet','透光桌参考','paintShowLight')+btn('ruleMark','尺规和网格','paintRulers')+btn('layers','临时图层','paintLayers')+btn('expand','放大试画板','paintExpand')+btn('x','收起试画板','paintClose')
+ $('paintWindow').innerHTML=btn('workshop','打开笔刷工坊','workshop')+btn('quickMask','快速蒙版  Q','paintQuick')+btn('lightSheet','透光桌参考','paintShowLight')+btn('ruleMark','尺规和网格','paintRulers')+btn('layers','临时图层','paintLayers')+btn('expand','放大试画板','paintExpand')+btn('x','收起试画板','paintClose')
  control('ShowLight').hidden=true
  frameBox.innerHTML=btn('prevCel','上一帧  Page Up','paintPrevCel')+'<output aria-label="当前帧和帧数"></output>'+
    btn('nextCel','下一帧  Page Down','paintNextCel')
@@ -7135,7 +7245,109 @@ function createPaintPad(){
    spaceDown=altDown=ctrlDown=hoveringPad=false;updatePaperCursorMode()
  })
  document.addEventListener('visibilitychange',()=>{if(document.hidden)finish();else refreshEdges()})
- return {trigger,selection,reselect,action,shortcut}
+ function enterWorkshop(){
+   if(studio)return
+   if(deform)finishTransform(false)
+   if(editing)finishType(true,false)
+   if(quick)leaveQuick(true)
+   cancelChain();cancelDraft();dropObject();finish()
+   for(const box of [pop,layerBox,optionBox])if(box.matches?.(':popover-open'))box.hidePopover()
+   clearTimeout(timer);requestID++
+   studio={hidden:panel.hidden,full:full(),focus:document.activeElement,request:0,
+     node:{id:'workshop',kind:'brush',name:'笔刷工坊',toolType:'brush'},
+     previous:{view,forceSize,erase,mixOverride,navOverride,transparentInk,eyedropMode,applied}}
+   panel.hidden=false;panel.classList.add('workshop')
+   panel.classList.remove('expanded')
+   for(const el of document.querySelectorAll('body > header,body > main,body > footer'))el.inert=true
+   loading=true;forceSize=false;erase=false;transparentInk=false;eyedropMode=false;mixOverride=null
+   navOverride='';applied='';resetView();sizePaper();refreshEdges()
+   studio.profile=api('paint_settings',{uid:null}).catch(()=>fallback)
+   display()
+ }
+ function leaveWorkshop(){
+   if(!studio)return
+   if(deform)finishTransform(false)
+   if(editing)finishType(true,false)
+   if(quick)leaveQuick(true)
+   finish();cancelChain();cancelDraft()
+   for(const box of [pop,layerBox,optionBox])if(box.matches?.(':popover-open'))box.hidePopover()
+   const old=studio;studio=null;requestID++
+   panel.classList.remove('workshop')
+   panel.hidden=old.hidden;panel.classList.toggle('expanded',old.full)
+   for(const el of document.querySelectorAll('body > header,body > main,body > footer'))el.inert=false
+   ;({view,forceSize,erase,mixOverride,navOverride,transparentInk,eyedropMode}=old.previous)
+   loading=false;applied='';canvas.removeAttribute('aria-busy')
+   if(!panel.hidden){reposition();sizePaper();applyView();refreshEdges();readSettings()}
+   else{if(antFrame)cancelAnimationFrame(antFrame);controls()}
+   const target=old.focus?.isConnected&&old.focus!==document.body?old.focus:document.querySelector('[data-act="workshop"]')
+   target?.focus({preventScroll:true})
+ }
+ async function workshopBrush(data,name,png){
+   if(!studio)return false
+   const state=studio,id=++state.request
+   const b={...basic,...data.brush}
+   const sources=data.assets.map(items=>items.map(u=>u==='custom'?png:u))
+   const signature=[...sources.map(items=>items.length),...sources.flat(),b.textureReverse,b.textureContrast,b.textureBrightness,
+     b.secondary?.textureReverse,b.secondary?.textureBrightness,b.secondary?.textureContrast,b.dual]
+   const same=state.signature?.length===signature.length&&signature.every((k,i)=>k===state.signature[i])
+   const [images,adjustment]=await Promise.all([same?assets:loadAssets(b,sources),state.profile])
+   if(studio!==state||state.request!==id)return false
+   if(record||gesture)finish()
+   state.signature=signature
+   state.node.name=name||'笔刷工坊'
+   profile={...adjustment,brush:b};brush=b;assets=images
+   loading=false;canvas.removeAttribute('aria-busy')
+   mixOverride=null;applied=key();sizes(b.size);display()
+   return true
+ }
+ function workshopStrip(dest){
+   if(!studio||loading)return
+   const w=Math.max(1,Math.round(dest.clientWidth*scale)),h=Math.max(1,Math.round(dest.clientHeight*scale))
+   if(w<5||h<5)return
+   dest.width=w;dest.height=h
+   const g=dest.getContext('2d',{willReadFrequently:true})
+   const layer=make(w,h),output=layer.getContext('2d',{willReadFrequently:true})
+   const b=brush,size=clamp(b.size,1,Math.min(76,h*.55/scale))
+   let seed=98317
+   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+   let r
+   if(b.mix){
+     const under=make(w,h),underCtx=under.getContext('2d',{willReadFrequently:true})
+     underCtx.fillStyle='#9caeb9';underCtx.fillRect(w*.46,0,w*.08,h)
+     r=prepareMix(b,assets,fgColor,size,underCtx.getImageData(0,0,w,h))
+     r.background=under;r.output=output;r.random=random
+   }else r=prepareInk(b,assets,fgColor,output,size,random)
+   addSecondary(r,assets)
+   const count=Math.max(32,Math.round(w/(4*scale))),margin=Math.max(8,Math.min(w*.15,size*scale*.62+8))
+   for(let i=0;i<=count;i++){
+     const t=i/count,x=margin+(w-margin*2)*t,y=h*(.5-.18*Math.sin((t*2-.12)*Math.PI))
+     const p=Math.max(.015,Math.sin(t*Math.PI)**.85)
+     plot(r,x/scale,y/scale,calibrated?response(profile.points,p):p)
+   }
+   if(r.mixImage)mergeMixed(r,g,0,0,w,h,r.background)
+   else{
+     const result=materialSurface(r,0,0,w,h,make(w,h))
+     g.globalAlpha=clamp(b.opacity);g.drawImage(result.surface,0,0,w,h,0,0,w,h)
+   }
+ }
+ function workshopCapture(){
+   if(record||gesture)finish()
+   const w=canvas.width,h=canvas.height,region=maskAt(marquee,w,h)
+   const im=referenceImage({multiple:true,excludePaper:true}),d=im.data
+   let l=w,t=h,r=-1,b=-1
+   for(let i=0;i<w*h;i++){
+     if(region)d[i*4+3]=Math.round(d[i*4+3]*region[i]/255)
+     if(!d[i*4+3])continue
+     const x=i%w,y=Math.floor(i/w)
+     l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
+   }
+   if(r<l)throw Error(region?'选区中没有可见笔迹':'请先在画板上画出笔尖')
+   const crop=make(r-l+1,b-t+1)
+   crop.getContext('2d').putImageData(im,-l,-t)
+   return crop
+ }
+ return {trigger,selection,reselect,action,shortcut,enterWorkshop,leaveWorkshop,
+   workshopBrush,workshopCapture,workshopStrip}
 }
 const paintPad=createPaintPad()
 document.querySelectorAll('[data-i]').forEach(el=>el.innerHTML=icon(el.dataset.i))

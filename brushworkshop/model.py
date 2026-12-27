@@ -6,7 +6,7 @@ import struct
 
 import stroke
 from . import sut
-from .schema import TABLES
+from .schema import TABLES, brush_defaults
 
 
 # Groups partition fields rather than interpolating opaque CSP effectors.
@@ -64,8 +64,10 @@ LIMITS = {
     'TextureContrast': (-100, 100), 'TextureBrightness': (-100, 100), 'TextureCompositeMode': (0, 9),
     'BrushWaterColor': (0, 2), 'BrushMixColor': (0, 100), 'BrushMixAlpha': (0, 100),
     'BrushMixColorExtension': (0, 100), 'BrushBlur': (0, 200), 'BrushLMSLinearity': (0, 4),
-    'BrushWaterEdgeRadius': (.1, 10), 'BrushWaterEdgeAlphaPower': (0, 100),
-    'BrushHueChange': (0, 100), 'BrushSaturationChange': (0, 100), 'BrushValueChange': (0, 100),
+    'BrushWaterEdgeRadius': (.1, 20), 'BrushWaterEdgeAlphaPower': (0, 100),
+    'BrushHueChange': (-180, 360), 'BrushSaturationChange': (-100, 100), 'BrushValueChange': (-100, 100),
+    'BrushStrokeHueChange': (0, 180), 'BrushStrokeSaturationChange': (0, 100),
+    'BrushStrokeValueChange': (0, 100), 'BrushStrokeSubColor': (0, 100),
     'BrushSubColor': (0, 100), 'FlickerReduction': (0, 100), 'BrushRevision': (0, 100),
     'DualSize': (.1, 10000), 'DualBrushCompositeMode': (0, 12), 'DualFlow': (0, 100),
     'DualThickness': (1, 1000), 'DualRotation': (-360, 360), 'DualInterval': (.1, 2000),
@@ -132,19 +134,8 @@ def pressure_edit(old, edit):
 
 def blank():
     node = dict(NodeName='圆形笔尖', NodeInputOp=10, NodeOutputOp=10, NodeRangeOp=0, NodeIcon=112)
-    v = dict(BrushSize=32., BrushSizeUnit=0, AntiAlias=2, Opacity=100, CompositeMode=0,
-             BrushFlow=100, BrushHardness=100, BrushAutoIntervalType=2, BrushInterval=10.,
-             BrushAdjustFlowByInterval=0, BrushUsePatternImage=0, BrushPatternNameVersion=1,
-             BrushThickness=100, BrushRotation=0., BrushRotationEffector=3, BrushRotationRandomScale=100,
-             BrushRotationEffectorInSpray=3, BrushRotationRandomInSpray=100, BrushUseSpray=0,
-             BrushSpraySize=6., BrushSpraySizeUnit=0, BrushSprayDensity=5, BrushSprayBias=0,
-             BrushEnableSnap=1, TextureScale2=100., TextureDensity=50, BrushUseWaterColor2=0,
-             BrushMixColor=50, BrushMixAlpha=50, BrushMixColorExtension=10, BrushBlur=5.,
-             BrushRevision=10, BrushWaterEdgeRadius=3., BrushWaterEdgeAlphaPower=20,
-             UseDualBrush=0, DualBrushCompositeMode=1, DualSize=30., DualFlow=100,
-             DualHardness=100, DualThickness=100, DualInterval=10., DualAutoIntervalType=2,
-             DualAntiAlias=2, DualRotationEffector=3, DualRotationRandomScale=100,
-             BrushSizeEffector=pressure_edit(None, dict(enabled=True, points=LINE)))
+    v = brush_defaults()
+    v['BrushSizeEffector'] = pressure_edit(v['BrushSizeEffector'], dict(enabled=True, points=LINE))
     return sut.Source(node, v, v.copy())
 
 

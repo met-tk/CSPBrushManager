@@ -77,3 +77,49 @@ def _columns(text):
 TABLES = {name: _columns(columns) for name, columns in (
     ("Manager", MANAGER), ("Node", NODE), ("Variant", VARIANT), ("MaterialFile", MATERIALFILE),
 )}
+
+
+def brush_defaults():
+    """A complete round drawing tool. CSP expects values even for disabled groups.
+
+    Types and control IDs come from registering our own synthetic ABR in CSP.
+    Construct the records explicitly so no library brush or file is bundled.
+    """
+    import struct
+    values = {key: 0 for key, kind in TABLES['Variant'].items()
+              if kind in ('INTEGER', 'REAL') and key != 'VariantID'}
+    values.update(
+        Opacity=100, AntiAlias=2, FlickerReduction=2, FlickerReductionBySpeed=1,
+        FlickerReductionBySpeedType=1, TextureScale2=100., TextureDensity=50,
+        BrushSize=32., BrushFlow=100, BrushHardness=100, BrushInterval=10.,
+        BrushAutoIntervalType=2, BrushThickness=100, BrushRotationEffector=3,
+        BrushRotationRandomScale=100, BrushRotationEffectorInSpray=1,
+        BrushRotationRandomInSpray=100, BrushPatternNameVersion=1, BrushMixColor=30,
+        BrushMixAlpha=50, BrushMixColorExtension=10, BrushBlur=5., BrushChangeColorTarget=1,
+        BrushSpraySize=2., BrushSprayDensity=5, BrushRevision=10, BrushRevisionBySpeed=1,
+        BrushRevisionByViewScale=1, BrushInOutBySpeed=1, BrushUseIn=1, BrushInLength=20.,
+        BrushInRatio=30., BrushUseOut=1, BrushOutLength=20., BrushOutRatio=30.,
+        BrushWaterEdgeRadius=3., BrushWaterEdgeAlphaPower=20, BrushWaterEdgeStrength=100,
+        BrushWaterEdgeVividness=50, BrushVectorEraserReferAllLayer=1, BrushEnableSnap=1,
+        BrushVectorMagnetPower=30, BrushAdjustVelocity=1, DualBrushCompositeMode=1,
+        DualAntiAlias=2, DualSize=30., DualFlow=100, DualAdjustFlowByInterval=1,
+        DualHardness=100, DualInterval=10., DualAutoIntervalType=2, DualThickness=100,
+        DualRotationEffector=3, DualRotationRandomScale=100, DualRotationEffectorInSpray=1,
+        DualRotationRandomInSpray=100, DualTextureScale=100., DualTextureDensity=50,
+        DualSpraySize=2., DualSprayDensity=1, FillExpandLength=10., FillExpandType=2,
+        FillColorMargin=10.,
+    )
+    # Size, opacity, density and stabilization on the tool properties palette.
+    shown = (1000, 10, 1020, 40)
+    values['VariantShowParam'] = struct.pack('>3I', 12, len(shown), 4) + struct.pack('>4I', *shown)
+    targets = (112, 1001, 1021, 1041, 1051, 1082, 1084, 1093, 1100, 1104, 1106,
+               1108, 1132, 1134, 50112, 51001, 51021, 51041, 51051, 51132, 51134)
+    values['BrushInOutTarget'] = struct.pack('>3I', 12, len(targets), 12) + b''.join(
+        struct.pack('>3I', key, 0, 0) for key in targets)
+    for key, typ in TABLES['Variant'].items():
+        if typ == 'BLOB' and key.endswith('Effector'):
+            color = key in ('BrushHueChangeEffector', 'BrushSaturationChangeEffector',
+                            'BrushValueChangeEffector')
+            values[key] = struct.pack('>6Ii5I', 48, 240, 128 if color else 0, 0, 100, 0,
+                                      -100 if color else 0, 0, 0, 0, 500, 0)
+    return values

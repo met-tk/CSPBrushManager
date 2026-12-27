@@ -18,7 +18,7 @@ import uuid
 from PIL import Image
 import safeio
 import stroke
-from .schema import TABLES
+from .schema import TABLES, brush_defaults
 
 
 MIB = 1024 * 1024
@@ -327,7 +327,19 @@ def write(name, node, current, initial, materials, version=145):
                NodeMaterialContentID=0, NodeMaterialUuid='', NodeNextUuid=b'\0',
                NodeFirstChildUuid=b'\0', NodeSelectedUuid=b'\0',
                NodeVariantID=1, NodeInitVariantID=2, NodeCustomIcon=node.get('NodeCustomIcon'))
-    rows = [dict(current, VariantID=1), dict(initial, VariantID=2)]
+    def with_defaults(variant, vid):
+        # Never hand CSP a partially initialized current parameter set.
+        # Respect the previous generation when newer fields are missing.
+        values = brush_defaults()
+        values.update({key: val for key, val in variant.items() if val is not None})
+        for new_key, old_key in (('BrushUseWaterColor2', 'BrushUseWaterColor'),
+                                 ('BrushPatternOrderType2', 'BrushPatternOrderType'),
+                                 ('DualBlendPatternByDarken2', 'DualBlendPatternByDarken')):
+            if variant.get(new_key) is None and variant.get(old_key) is not None:
+                values[new_key] = variant[old_key]
+        return dict(values, VariantID=vid)
+
+    rows = [with_defaults(current, 1), with_defaults({**current, **initial}, 2)]
     if sum(len(row['FileData']) for row in materials) > MAX_FILE - MIB:
         raise ValueError('笔刷素材总量超过 63 MiB')
     db = sqlite3.connect(':memory:')

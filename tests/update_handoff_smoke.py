@@ -67,7 +67,7 @@ def test_in(base):
             if name == exe.name:
                 data = exe.read_bytes()
             else:
-                data = (ROOT / name).read_bytes()
+                data = package.source_path(name).read_bytes()
                 target = root / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)

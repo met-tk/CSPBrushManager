@@ -913,6 +913,18 @@ def paint_settings(params, uid):
         dualSync=dual and bool(v.get('SyncDualBrushSize')),
         secondary=_paint_channel(v, *active[2:4], secondary=True) if dual else None,
     )
+    if tool_type == 'brush':
+        primary['stabilization'] = _paint_number(v, 'FlickerReduction', 0)
+        primary['jitter'] = {
+            name: [_paint_number(v, prefix + channel, 0,
+                                 -high if name == 'tip' and channel != 'SubColor' else 0,
+                                 360 if name == 'tip' and channel == 'HueChange' else high)
+                   for channel, high in [('HueChange', 180), ('SaturationChange', 100),
+                                         ('ValueChange', 100), ('SubColor', 100)]]
+            for name, flag, prefix in [('tip', 'BrushChangePatternColor', 'Brush'),
+                                       ('stroke', 'BrushChangeStrokeColor', 'BrushStroke')]
+            if v.get(flag)
+        }
     primary['snap'] = bool(_paint_number(v, 'BrushEnableSnap', _paint_number(v, 'ShapeEnableSnap', 1)))
     _tool_settings(primary, v)
     return primary

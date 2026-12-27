@@ -26,6 +26,7 @@ class PortableReleaseTests(unittest.TestCase):
         }
         for name, data in {
             **dict.fromkeys(package.APPLICATION, b"# stub"),
+            **dict.fromkeys(package.BUNDLED.values(), b"# module"),
             **self.runtime,
             "CSPBrushManager.exe": b"launcher", "VERSION": package.VERSION.encode("ascii"),
             "ui/index.html": b"<main></main>",
@@ -49,7 +50,7 @@ class PortableReleaseTests(unittest.TestCase):
         path = self.dist / package.ZIP_NAME
         first = path.read_bytes()
         with zipfile.ZipFile(path) as archive:
-            expected = [*package.APPLICATION, *sorted(self.runtime)]
+            expected = [*package.APPLICATION, *package.BUNDLED, *sorted(self.runtime)]
             self.assertEqual(archive.namelist(), [package.PREFIX + name for name in expected])
             self.assertFalse(any(archive.read(name) == b"private" for name in archive.namelist()))
         checksum = hashlib.sha256(first).hexdigest()

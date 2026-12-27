@@ -371,7 +371,7 @@ def run_case(root, source, entries, chrome, name, static):
             continue
         target = app / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / relative, target)
+        shutil.copyfile(package.source_path(relative), target)
         require(package.digest(target.read_bytes()) == digest, "Package source changed: " + relative)
     if name == "installed":
         installed_variant(base, exe, env)

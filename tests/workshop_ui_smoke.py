@@ -1,0 +1,290 @@
+"""Exercise the real workshop transport, pad, and revision store in a temporary directory.
+
+Use python -B -X utf8 tests/workshop_ui_smoke.py. Pass --local to read an
+isolated copy of the installed library in place of the synthetic tools.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+QA = ROOT / '.qa'
+
+
+def serve(folder, local):
+    sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
+    import library
+    import safeio
+    import server
+    from test_workshop import fixture as preset, png_data
+    from test_layout import fixture
+
+    if folder.resolve().parent != QA.resolve() or not folder.name.startswith('workshop-'):
+        raise ValueError('Invalid workshop test root')
+    source = folder / 'sample.todb'
+    if local:
+        data = safeio.read_stable(library.DB)
+    else:
+        data = fixture("""
+            ALTER TABLE Variant ADD COLUMN BrushSize REAL DEFAULT 19;
+            ALTER TABLE Variant ADD COLUMN BrushSizeUnit INTEGER DEFAULT 0;
+            ALTER TABLE Variant ADD COLUMN BrushUsePatternImage INTEGER DEFAULT 0;
+            ALTER TABLE Variant ADD COLUMN UseDualBrush INTEGER DEFAULT 0;
+            ALTER TABLE Variant ADD COLUMN BrushThickness INTEGER DEFAULT 100;
+            ALTER TABLE Variant ADD COLUMN BrushFlow INTEGER DEFAULT 90;
+            ALTER TABLE Variant ADD COLUMN BrushHardness INTEGER DEFAULT 100;
+            ALTER TABLE Variant ADD COLUMN BrushInterval REAL DEFAULT 12;
+            ALTER TABLE Variant ADD COLUMN Opacity INTEGER DEFAULT 100;
+            ALTER TABLE Variant ADD COLUMN AntiAlias INTEGER DEFAULT 2;
+            ALTER TABLE Variant ADD COLUMN BrushRotation REAL DEFAULT 0;
+            UPDATE Node SET NodeCustomIcon=NULL;
+            UPDATE Variant SET BrushSize=44,BrushThickness=27,BrushRotation=35 WHERE VariantID=10;
+            UPDATE Variant SET BrushSize=52 WHERE VariantID=109;
+            UPDATE Node SET NodeName='青墨钢笔' WHERE NodeVariantID=9;
+            UPDATE Node SET NodeName='干笔侧锋' WHERE NodeVariantID=10;
+        """)
+    source.write_bytes(data)
+    (folder / 'one.sut').write_bytes(preset('a', BrushSize=44., BrushInterval=95., BrushThickness=80))
+    (folder / 'two.sut').write_bytes(preset('b', BrushSize=37., BrushInterval=40., BrushRotation=35.))
+    (folder / 'tip.png').write_bytes(png_data())
+    lib = library.Library(path=source, home=folder / 'data', **({} if local else
+                          dict(cache=folder / 'no-preview', catalog=folder / 'no-catalog')))
+    def forbidden(*args, **kwargs):
+        raise AssertionError('The workshop must not install a tool database')
+    safeio.install = forbidden
+    app = server.start(lib)
+    app.workshop.reveal = lambda: dict(file=app.workshop.last_export.name)
+    try:
+        print(app.url, flush=True)
+        sys.stdin.readline()
+    finally:
+        app.shutdown()
+        app.server_close()
+        assert data == source.read_bytes()
+
+
+@contextlib.contextmanager
+def sandbox(local):
+    if QA.is_symlink() or QA.is_junction():
+        raise RuntimeError('Refusing redirected test folder')
+    QA.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=QA, prefix='workshop-') as outer:
+        folder = Path(outer)
+        original = {k:os.getenv(k) for k in ('TEMP', 'TMP', 'TMPDIR')}
+        os.environ.update({k:outer for k in original})
+        try:
+            cmd = [ROOT / '.runtime/python.exe', '-B', '-X', 'utf8', Path(__file__).resolve(),
+                   '--serve', folder] + (['--local'] if local else [])
+            with subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  encoding='utf-8') as process:
+                try:
+                    url = process.stdout.readline().strip()
+                    assert url.startswith('http://127.0.0.1:')
+                    yield folder, url
+                finally:
+                    process.communicate('stop\n', timeout=20)
+                    assert process.returncode == 0
+        finally:
+            for key, value in original.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+
+def pixels(page, selector):
+    return page.locator(selector).evaluate("""c => {
+        const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data
+        let count=0,hash=0
+        for(let i=3;i<data.length;i+=4)if(data[i]){count++;hash=(Math.imul(hash,37)+data[i]+i)>>>0}
+        return [count,hash]
+    }""")
+
+
+def run(page, folder, url, local):
+    from playwright.sync_api import expect
+    expect.set_options(timeout=10000)
+    page.set_default_timeout(10000)
+    errors = []
+    page.on('pageerror', lambda err: errors.append(str(err)))
+    page.on('console', lambda msg: errors.append(msg.text) if msg.type=='error' and '409' not in msg.text else None)
+    before = hashlib.sha256((folder / 'sample.todb').read_bytes()).hexdigest()
+    page.goto(url, wait_until='networkidle')
+    def shot(name):
+        page.screenshot(path=QA / ('workshop-' + name + '.png'))
+    def button(act):
+        return page.locator('[data-act="ws-' + act + '"]')
+    def click(act):
+        button(act).click()
+    def gesture(selector, a, b):
+        box = page.locator(selector).bounding_box()
+        def at(pair):
+            return (box['x'] + box['width'] * pair[0], box['y'] + box['height'] * pair[1])
+        page.mouse.move(*at(a))
+        page.mouse.down()
+        page.mouse.move(*at(b), steps=12)
+        page.mouse.up()
+    def settle():
+        page.wait_for_timeout(240)
+        assert not errors, errors
+    def load_file(act, name):
+        with page.expect_file_chooser() as choice:
+            click(act)
+        choice.value.set_files(folder / name)
+        settle()
+
+    def ready():
+        page.locator('#bar [data-act=workshop]').click()
+        expect(page.locator('#wsBar')).to_be_visible()
+        expect(page.locator('#ws-BrushSize')).to_be_visible()
+        settle()
+
+    try:
+        ready()
+        assert pixels(page, '#wsStrip')[0] > 20
+        shot('wide')
+        if not local:
+            expect(page.locator('#ws-BrushSize')).to_have_value('19')
+            click('initial')
+            expect(page.locator('#ws-BrushSize')).to_have_value('52')
+            click('initial')
+            expect(page.locator('#ws-BrushSize')).to_have_value('19')
+            page.locator('#ws-partner').select_option('0' * 31 + 'a')
+            expect(page.locator('#ws-BrushThickness')).to_have_value('27')
+            click('b-size')
+            expect(page.locator('#ws-BrushSize')).to_have_value('44')
+            click('lock-size')
+            click('shuffle')
+            expect(button('b-size')).to_have_attribute('aria-pressed', 'true')
+            click('restore')
+            expect(page.locator('#ws-BrushSize')).to_have_value('19')
+        load_file('import-base','one.sut')
+        expect(page.locator('#ws-BrushSize')).to_have_value('44')
+        load_file('import-partner','two.sut')
+        click('tips')
+        expect(page.locator('#wsMaterials img')).to_have_count(2)
+        click('tab-pressure')
+        expect(page.locator('#wsCurve')).to_be_visible()
+        click('curveSoft')
+        gesture('#wsCurve',(.42,.53),(.5,.38))
+        page.locator('#wsFloor').focus()
+        page.keyboard.press('ArrowRight')
+        settle()
+        shot('pressure')
+        click('dual')
+        expect(page.locator('#ws-DualSize')).to_have_value('37')
+        click('tab-shape')
+        page.locator('#ws-BrushSize').fill('69')
+        page.locator('#ws-BrushSize').press('Tab')
+        page.locator('#wsName').fill('双笔尖 · 测试')
+        settle()
+        gesture('#paintCanvas',(.15,.28),(.82,.6))
+        assert pixels(page, '#paintCanvas')[0] > 10
+        click('save')
+        expect(page.locator('#wsDirty')).to_have_text('已保存')
+        click('export')
+        expect(page.locator('#wsStatus')).to_contain_text('已导出')
+        exports = folder / 'data/brush-workshop/exports'
+        path, = exports.glob('*/*.sut')
+        assert path.name == '双笔尖 · 测试.sut'
+        with contextlib.closing(sqlite3.connect(':memory:')) as db:
+            db.deserialize(path.read_bytes())
+            assert db.execute('SELECT BrushSize,UseDualBrush FROM Variant LIMIT 1').fetchone() == (69,1)
+            assert db.execute('SELECT count(*) FROM MaterialFile').fetchone()[0] == 2
+        click('tip')
+        click('capture')
+        settle()
+        assert pixels(page, '#wsTipCanvas')[0] > 0
+        click('clear')
+        gesture('#wsTipCanvas',(.2,.3),(.75,.8))
+        settle()
+        assert pixels(page, '#wsTipCanvas')[0] > 500
+        expect(page.locator('#wsFormat')).to_have_text('ABR')
+        click('undo')
+        settle()
+        assert not pixels(page, '#wsTipCanvas')[0]
+        click('redo')
+        settle()
+        assert pixels(page, '#wsTipCanvas')[0] > 100
+        load_file('image','tip.png')
+        click('scatter')
+        settle()
+        shot('tip')
+        click('png')
+        expect(page.locator('#wsStatus')).to_contain_text('.png')
+        click('export')
+        expect(page.locator('#wsStatus')).to_contain_text('.abr')
+        abr_file, = exports.glob('*/*.abr')
+        assert abr_file.read_bytes().startswith(b'\0\6\0\1' + b'8BIMsamp')
+        click('save')
+        expect(page.locator('#wsDirty')).to_have_text('已保存')
+        load_file('link','one.sut')
+        expect(page.locator('#wsFormat')).to_have_text('SUT')
+        click('export')
+        expect(page.locator('#wsStatus')).to_contain_text('已导出')
+        assert len(list(exports.glob('*/*.sut'))) == 2
+        click('new')
+        expect(page.locator('#wsName')).to_have_value('自定义笔刷')
+        page.locator('#wsVersions').select_option(index=1)
+        expect(page.locator('#wsFormat')).to_have_text('ABR')
+        expect(page.locator('#wsName')).to_have_value('双笔尖 · 测试')
+        click('tab-shape')
+        settle()
+        for w,h in [(1050,700),(900,620),(700,620),(465,740)]:
+            page.set_viewport_size(dict(width=w,height=h))
+            settle()
+            shot(str(w))
+            if w < 1030:
+                click('origins')
+                expect(page.locator('#wsOrigins')).to_be_visible()
+                page.keyboard.press('Escape')
+            if w < 810:
+                click('properties')
+                expect(page.locator('#wsSettings')).to_be_visible()
+                shot(str(w)+'-properties')
+                page.keyboard.press('Escape')
+            assert page.evaluate("""()=>[...document.querySelectorAll('.wsPane')]
+                .filter(x=>x.offsetWidth).every(x=>x.scrollWidth<=x.clientWidth+1)"""), w
+        assert page.locator('.wsPane button').evaluate_all("""els=>els.every(el=>
+            el.getAttribute('aria-label') && el.dataset.tip && !el.textContent.trim() &&
+            el.querySelector('svg path')?.getAttribute('d')!=='undefined')""")
+        click('close')
+        expect(page.locator('#wsBar')).to_be_hidden()
+        page.set_viewport_size(dict(width=1280,height=800))
+        page.keyboard.press('Control+Shift+b')
+        expect(page.locator('#wsBar')).to_be_visible()
+        click('close')
+        assert hashlib.sha256((folder / 'sample.todb').read_bytes()).hexdigest() == before
+        assert not (folder / 'data/draft.json').exists()
+        assert not errors, errors
+    except BaseException:
+        print('ERRORS', errors[:12], page.locator('#wsStatus').all_text_contents(), flush=True)
+        shot('failure')
+        raise
+
+
+def main():
+    from playwright.sync_api import sync_playwright
+    local = '--local' in sys.argv
+    with sandbox(local) as (folder, url), sync_playwright() as driver:
+        browser = driver.chromium.launch(channel='msedge', headless=True, args=['--disable-background-networking'])
+        try:
+            page = browser.new_page(viewport=dict(width=1350,height=850), device_scale_factor=1)
+            run(page, folder, url, local)
+        finally:
+            browser.close()
+    print('PASS workshop: import, hybrid groups, dual tips, pressure, pad, undo, revision snapshots, exports, narrow layouts')
+
+
+if __name__ == '__main__':
+    if '--serve' in sys.argv:
+        serve(Path(sys.argv[2]), '--local' in sys.argv)
+    else:
+        main()

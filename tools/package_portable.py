@@ -76,12 +76,25 @@ def launcher_version(exe: Path) -> str:
     return f"{info[2] >> 16}.{info[2] & 65535}.{info[3] >> 16}.{info[3] & 65535}"
 
 
+# 1.10 and earlier replace the complete runtime directory atomically but
+# only recognize a fixed set of top-level files. Ship this application package
+# on Python's existing module path, separately from the pinned interpreter.
+BUNDLED = {'.runtime/brushworkshop/' + name: 'brushworkshop/' + name for name in (
+    '__init__.py', 'schema.py', 'sut.py', 'abr.py', 'model.py', 'workshop.js', 'workshop.css',
+)}
+
+
+def source_path(name: str) -> Path:
+    return ROOT / BUNDLED.get(name, name)
+
+
 def manifest() -> dict[str, bytes]:
     checked(ROOT, directory=True)
     checked(ROOT / "ui", directory=True)
     entries = {}
-    for name in APPLICATION:
-        path = ROOT / name
+    checked(ROOT / "brushworkshop", directory=True)
+    for name in (*APPLICATION, *BUNDLED):
+        path = source_path(name)
         checked(path)
         data = path.read_bytes()
         if not data:
@@ -110,7 +123,7 @@ def write_zip(path: Path, entries: dict[str, bytes]) -> str:
     with path.open("x+b") as stream:
         with zipfile.ZipFile(stream, "w") as archive:
             for name, expected in entries.items():
-                source = ROOT / name
+                source = source_path(name)
                 checked(source)
                 data = source.read_bytes()
                 if digest(data) != expected:
