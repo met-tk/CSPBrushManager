@@ -30,6 +30,17 @@
 
 工坊提供 33 种墨水合成模式。「混色」与「模糊」会暂时停用合成模式，切换到「指尖」或关闭「混合底色」后可重新使用。在同一笔画内，笔刷浓度影响每个印记，不透明度控制整笔与画布的合成。
 
+### 试画颜色变化
+
+打开选色板，下方两个色块分别编辑主色和副色。点色块后可拖动取色或输入十六进制色值。按 **X** 互换主副色。试画颜色只保留在当前会话，配方和 `.sut` 保存变化规则。
+
+- **一笔内换色**　从圆笔开始，主色设为 `#B43C5A`，在「颜色变化」开启「每个笔尖改变颜色」，变化对象选主色，色相设为 120°。点色相旁的动态图标，选择随机并设下限 −100%。拖动时能看见各笔尖换色。关闭随机和其他动态后，该设置会稳定画出 `#5AB43C`。
+- **每笔换色**　关闭逐笔尖变化，开启「每次落笔改变颜色」，将色相设为 120°。抬笔后再画几笔。底部并排显示三次落笔，使用固定的试样顺序，方便调参前后比较。两种开关也可同时启用。
+- **副色与素材**　先将副色设为 `#14A0DC`。圆笔设为只改变副色时，调高「与副色混合」才能看见变化。灰度笔尖的黑部用主色、白部用副色。彩色图像笔尖通常保留素材颜色。黑白灰主色只调整色相时变化可能不明显。
+- **导回 CSP**　保存版本后导出 `.sut` 或 `.sutg`，在 CSP 选择对应子工具再试画。两边需使用相同的主副色、笔径、分辨率和底色。普通画板读取工具库中已保存的笔刷，工坊中尚未导入 CSP 的配方可在工坊中央试画。
+
+参见 CSP 官方手册的[颜色变化](https://help.clip-studio.com/zh-tw/manual_tc/810_subtools/18.htm)、[墨水与混色](https://help.clip-studio.com/en-us/manual_en/810_subtools/I.htm)及[喷散与起收笔](https://help.clip-studio.com/en-us/manual_en/810_subtools/S.htm)。
+
 ### 杂交与多笔尖
 
 - 先选两支笔刷，或把两个 `.sut` 一起拖入工坊。也可把文件拖到指定的 A 或 B 槽位。在“工坊版本”中选择已保存的配方，可以继续多代杂交。
@@ -114,6 +125,7 @@
 - 每帧最多 8 个临时图层，最多 12 帧，实际数量受画板尺寸与内存限制。关闭管理器后清空，不能保存为 `.clip`。只读子工具可以试用，不参与工具库批量编辑。
 - 画板按本机预设模拟。渐层提交为位图，局部像素编辑或选区变换可能把文字、对象和矢量线栅格化。字体替换、网点印刷效果、复杂交点、动画、尺规和文字排版可能与 CSP 有差异。
 - 极细线、半透明边缘、闭合间隙、磁性吸附和等高线依赖画板分辨率。复制贴图读取当前笔开始前的画面。液化位移、感知混色和图形填充均为近似计算。
+- 画板根据笔尖预览图判断固定色和双色灰度。缺少素材的原始表现色信息时，纯黑白或接近灰色的彩色素材可能误判。随机序列、感知混色的亮度校正、笔压采样和手抖修正与 CSP 可能存在差异。
 - 试画时主笔和第二笔各使用最多 256 个可用笔尖和第一张纹理。双重笔刷、连续图案、混色、倾斜、速度和喷散效果可能有差异。常规试画笔径范围为 0.5 至 300 像素，工坊可输入 0.1 至 10000，毫米换算采用试画分辨率。
 
 操作参考 CELSYS 的[填充](https://help.clip-studio.com/en-us/manual_en/420_fill/Fill_Tool.htm)、[选区](https://help.clip-studio.com/en-us/manual_en/330_selection/Selection_area.htm)、[自动选择](https://help.clip-studio.com/en-us/manual_en/330_selection/Auto_select_tool.htm)、[等高线](https://help.clip-studio.com/en-us/manual_en/420_fill/Freeform_gradient.htm)、[复制贴图](https://help.clip-studio.com/en-us/manual_en/240_brushes/Special_brushes.htm)、[渐层](https://help.clip-studio.com/en-us/manual_en/420_fill/Gradient_Tool.htm)、[液化](https://help.clip-studio.com/en-us/manual_en/360_transform/Liquify_tool.htm)和[视图快捷键](https://help.clip-studio.com/en-us/manual_en/780_shortcuts/Shortcuts_usable_during_operation.htm)说明。工具库字段按本机版本 145 的副本核对。
@@ -217,6 +229,12 @@
 .\.runtime\python.exe -B -X utf8 -m unittest discover -s tests -v
 python -B -X utf8 tests/ui_smoke.py
 python -B -X utf8 tests/paint_ui_smoke.py
+python -B -X utf8 tests/workshop_color_smoke.py
+python -B -X utf8 tests/pad_color_smoke.py
+python -B -X utf8 tests/vector_color_smoke.py
+python -B -X utf8 tests/brush_native_smoke.py
+python -B -X utf8 tests/correction_smoke.py
+.\.runtime\python.exe -B -X utf8 tests\workshop_parity_audit.py --local
 python -B -X utf8 tests/workshop_ui_smoke.py
 python -B -X utf8 tests/workshop_ui_smoke.py --local
 python -B -X utf8 tests/workshop_ui_smoke.py --portable
