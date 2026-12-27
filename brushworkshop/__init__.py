@@ -24,9 +24,11 @@ FILE_ID = re.compile(r'(sut-[a-f0-9]{64})(?:\.(0|[1-9]\d{0,2}))?')
 TIP_ID = re.compile(r'[a-f0-9]{64}')
 LOCAL_ID = re.compile('[a-f0-9]{32}')
 PROJECT_ID = re.compile(r'\d{8}-\d{6}-\d{6}-[0-9a-f]{8}')
+ATTACHMENTS = ('registered', 'paperSource', 'dualTipSource', 'dualPaperSource')
+PALETTE_PAGE = 24
 FIELDS = {'name', 'base', 'partner', 'initial', 'tip', 'combine', 'groups', 'rotationMode',
-          'noTexture', 'values', 'curves', 'inputs', 'locks', 'registered', 'tipOrder', 'dualTipOrder',
-          'dualRotationMode', 'taper', 'previewDpi'}
+          'noTexture', 'noDualTexture', 'values', 'curves', 'inputs', 'locks', 'tipOrder', 'dualTipOrder',
+          'dualRotationMode', 'taper', 'previewDpi', *ATTACHMENTS}
 
 
 def _reference_name(name):
@@ -71,6 +73,8 @@ class Workshop:
         self._revision = None
         self._stock = {}
         self._stock_revision = None
+        self._index_revision = None
+        self._index = None
 
     def _dir(self, area, create=False):
         path = self.home / area
@@ -263,6 +267,15 @@ class Workshop:
     def image(self, key):
         return self._images[key]
 
+    def _attachments(self, recipe):
+        result = []
+        for key in ATTACHMENTS:
+            uid = recipe.get(key)
+            if uid is not None and (not isinstance(uid, str) or not FILE_ID.fullmatch(uid)):
+                raise ValueError('替换素材须使用已注册的 .sut 文件')
+            result.append(self.source(uid) if uid else None)
+        return tuple(result)
+
     def _recipe(self, recipe):
         if (not isinstance(recipe, dict) or not set(recipe) <= FIELDS or len(safeio.encode(recipe)) > 128 * 1024
                 or not isinstance(recipe.get('locks', []), list)
@@ -274,17 +287,27 @@ class Workshop:
         a = self.source(recipe.get('base'))
         b = self.source(recipe['partner']) if recipe.get('partner') else None
         v = model.compose(a, b, recipe)
-        imported = recipe.get('registered')
-        if imported:
-            if (not isinstance(imported, str) or not FILE_ID.fullmatch(imported)
-                    or recipe.get('tip') != 'source' or recipe.get('combine') == 'tips'):
-                raise ValueError('接回笔尖须使用已注册的 .sut 文件')
-            donor = self.source(imported)
-            blob = donor.current.get('BrushPatternImageArray')
-            if not donor.current.get('BrushUsePatternImage') or not sut.refs(blob):
-                raise ValueError('这个 .sut 没有已注册的图像笔尖')
-            v.update(BrushUsePatternImage=1, BrushPatternImageArray=blob,
-                     BrushPatternNameVersion=donor.current.get('BrushPatternNameVersion', 1))
+        for slot, donor in enumerate(self._attachments(recipe)):
+            if donor is None:
+                continue
+            blob = donor.current.get(stroke.cols[slot % 2])
+            records = sut.refs(blob)
+            if slot % 2 == 0:
+                if not donor.current.get('BrushUsePatternImage') or not records:
+                    raise ValueError('这个 .sut 没有已注册的图像笔尖')
+                if slot == 0:
+                    if recipe.get('tip') != 'source' or recipe.get('combine') == 'tips':
+                        raise ValueError('接回笔尖须使用已注册的 .sut 文件')
+                    v['BrushPatternNameVersion'] = donor.current.get('BrushPatternNameVersion', 1)
+                v['DualUsePatternImage' if slot else 'BrushUsePatternImage'] = 1
+            elif len(records) != 1:
+                raise ValueError('请选择一张纸张纹理')
+            v[stroke.cols[slot]] = blob
+        for slot, flag in ((1, 'noTexture'), (3, 'noDualTexture')):
+            if type(recipe.get(flag, False)) is not bool:
+                raise ValueError('纹理开关无效')
+            if recipe.get(flag):
+                v[stroke.cols[slot]] = None
         # Indices refer to the untouched donor sequence, never to paths from
         # the browser. Duplicates intentionally repeat a tip in the stroke.
         for field, prefix in (('tipOrder', 'Brush'), ('dualTipOrder', 'Dual')):
@@ -300,9 +323,9 @@ class Workshop:
         return a, b, v
 
     @staticmethod
-    def _owners(a, b, registered=None):
+    def _owners(a, b, attachments=()):
         owners = {}
-        for source in (a, b, registered):
+        for source in (a, b, *attachments):
             if not source:
                 continue
             for var in (source.current, source.initial):
@@ -325,8 +348,7 @@ class Workshop:
         if recipe.get('tip') == 'custom':
             raise ValueError('先将自绘笔尖接回 .sut，再作为杂交来源')
         a, b, v = self._recipe(recipe)
-        registered = self.source(recipe['registered']) if recipe.get('registered') else None
-        data = self._package(recipe['name'], a, b, v, v, registered, snapshot=True)
+        data = self._package(recipe['name'], a, b, v, v, self._attachments(recipe), snapshot=True)
         source = sut.read(data)
         return self._summary(self._store_source(data, source), source)
 
@@ -368,7 +390,9 @@ class Workshop:
             fixed.update(('tip', 'dual'))
         if recipe.get('tip', 'source') != 'source' or recipe.get('tipOrder') or recipe.get('registered'):
             fixed.add('tip')
-        if recipe.get('dualTipOrder'):
+        if recipe.get('paperSource') or recipe.get('noTexture'):
+            fixed.add('texture')
+        if recipe.get('dualTipOrder') or recipe.get('dualTipSource') or recipe.get('dualPaperSource') or recipe.get('noDualTexture'):
             fixed.add('dual')
         if recipe.get('taper'):
             fixed.add('correction')
@@ -397,10 +421,122 @@ class Workshop:
             variants.append(dict(groups=variant['groups'], changed=keys))
         return dict(variants=variants)
 
+    def _local_materials(self, kind):
+        """Index existing native references only. A search never enumerates files."""
+        revision = (getattr(self.lib, 'key', None), getattr(self.lib, 'preview_key', None))
+        if self._index_revision != revision:
+            index = ({}, {})
+            titles = {n['id']: n['name'] for n in (getattr(self.lib, 'live', None) or {}).get('nodes', [])}
+            for uid, brush in self.lib.params.items():
+                for slot, col in enumerate(stroke.cols):
+                    try:
+                        refs = sut.refs(brush.get('v', {}).get(col))
+                    except ValueError:
+                        continue
+                    for ref in refs:
+                        names = index[slot % 2].setdefault(ref[0], (ref, set()))[1]
+                        if uid in titles:
+                            names.add(titles[uid])
+            owner = sut.Source({}, {}, {}, local=True)
+            self._index = tuple({
+                path: (safeio.sha(safeio.encode([revision, i, path]))[:32], owner, ref, ' '.join(sorted(names)))
+                for path, (ref, names) in items.items()} for i, items in enumerate(index))
+            self._index_revision = revision
+        return self._index[kind]
+
+    def _material_choices(self, recipe, slot):
+        if type(slot) is not int or not 0 <= slot < len(stroke.cols):
+            raise ValueError('请选择笔尖或纹理')
+        a, b, v = self._recipe(recipe)
+        attached, kind = self._attachments(recipe), slot % 2
+        owners = self._owners(a, b, attached)
+        result = {}
+        # Put the chosen brush pair and their registered images first. Tokens
+        # are resolved again against this recipe when the user confirms.
+        for field, source in zip(('base', 'partner', *ATTACHMENTS), (a, b, *attached)):
+            if not source:
+                continue
+            for variant in (source.current, source.initial):
+                for col in stroke.cols[kind::2]:
+                    for ref in sut.refs(variant.get(col)):
+                        token = safeio.sha(safeio.encode([recipe[field], kind, ref[0]]))[:32]
+                        result.setdefault(ref[0], (token, owners[ref[0]], ref, source.name))
+        for path, entry in self._local_materials(kind).items():
+            result.setdefault(path, entry)
+        return v, owners, result.values()
+
+    def palette(self, recipe, slot, query='', offset=0):
+        if not isinstance(query, str) or len(query) > 128 or type(offset) is not int or offset < 0:
+            raise ValueError('素材筛选条件无效')
+        v, _, choices = self._material_choices(recipe, slot)
+        q = query.strip().casefold()
+        found = [x for x in choices if not q or q in x[2][2].casefold() or q in x[3].casefold()]
+        items = []
+        for key, source, ref, _ in found[offset:offset + PALETTE_PAGE]:
+            try:
+                src = self._picture(source, ref)
+            except (ValueError, KeyError, OSError, SyntaxError):
+                src = None
+            name = ref[2].strip() or ('未命名纹理' if slot % 2 else '未命名笔尖')
+            items.append(dict(key=key, name=name, src=src))
+        count = len(sut.refs(v.get(stroke.cols[slot]))) if slot % 2 == 0 and stroke.active(v, slot) else 0
+        return dict(items=items, total=len(found), limit=PALETTE_PAGE, current=count)
+
+    def apply_materials(self, recipe, slot, keys, append=False):
+        v, owners, choices = self._material_choices(recipe, slot)
+        if (type(append) is not bool or not isinstance(keys, list) or not 1 <= len(keys) <= sut.MAX_ASSETS
+                or any(not isinstance(k, str) or not LOCAL_ID.fullmatch(k) for k in keys)
+                or (slot % 2 and (append or len(keys) != 1))):
+            raise ValueError('请选择一张纹理或最多 256 个笔尖')
+        lookup = {key: (owner, ref) for key, owner, ref, _ in choices}
+        selected = []
+        if append:
+            refs = sut.refs(v.get(stroke.cols[slot])) if stroke.active(v, slot) else []
+            if not refs or len(refs) + len(keys) > sut.MAX_ASSETS:
+                raise ValueError('请在已有图像笔尖后追加，总数最多 256 个')
+            selected.extend((owners[ref[0]], ref) for ref in refs)
+        for key in keys:
+            if key not in lookup:
+                raise ValueError('素材列表已变化，请重新选择')
+            selected.append(lookup[key])
+
+        # Freeze a small, standalone donor at selection time. This retains
+        # multi-file catalogs and keeps all future edits independent of the
+        # originating brush, installed library, and selection order.
+        materials, total = {}, 0
+        for owner, ref in selected:
+            if ref[0] in materials:
+                continue
+            row = self._material(owner, ref, True)
+            total += len(row['FileData'])
+            if total > sut.MAX_FILE - sut.MIB:
+                raise ValueError('选中的原生素材过大，请减少数量')
+            materials[ref[0]] = row
+        seed = model.blank()
+        value = dict(seed.current)
+        value[stroke.cols[slot % 2]] = sut.encode_refs([ref for _, ref in selected])
+        if not slot % 2:
+            value['BrushUsePatternImage'] = 1
+        data = sut.write('纹理' if slot % 2 else '笔尖', seed.node, value, value,
+                         list(materials.values()), snapshot=True)
+        result = dict(recipe)
+        result[ATTACHMENTS[slot]] = self._store_source(data, sut.read(data))
+        if slot == 0:
+            result['tip'] = 'source'
+            if result.get('combine') == 'tips':
+                result['combine'] = 'groups'
+        if slot >= 2:
+            result['values'] = dict(result.get('values', {}), UseDualBrush=1)
+        if slot % 2:
+            result.pop('noDualTexture' if slot == 3 else 'noTexture', None)
+        else:
+            result.pop('dualTipOrder' if slot else 'tipOrder', None)
+        self._recipe(result)
+        return dict(recipe=result)
+
     def preview(self, recipe):
         a, b, v = self._recipe(recipe)
-        registered = self.source(recipe['registered']) if recipe.get('registered') else None
-        owners = self._owners(a, b, registered)
+        owners = self._owners(a, b, self._attachments(recipe))
         assets, names, missed = [], [], 0
         sequences = {}
         for slot, col in enumerate(stroke.cols):
@@ -436,8 +572,8 @@ class Workshop:
                     baseName=a.name, partnerName=b.name if b else '',
                     hasInitial=bool(a.initial.get('BrushSize')), **model.panel(v))
 
-    def _collect(self, materials, a, b, v, initial, registered=None):
-        owners = self._owners(a, b, registered)
+    def _collect(self, materials, a, b, v, initial, attachments=()):
+        owners = self._owners(a, b, attachments)
         total = sum(len(x['FileData']) for x in materials.values())
         for variant in (v, initial):
             for ref in sut.referenced(variant):
@@ -454,9 +590,9 @@ class Workshop:
                     raise ValueError('笔尖或纹理总量超限，请减少素材数量')
                 materials[key] = row
 
-    def _package(self, name, a, b, v, initial, registered=None, *, snapshot=False):
+    def _package(self, name, a, b, v, initial, attachments=(), *, snapshot=False):
         materials = {}
-        self._collect(materials, a, b, v, initial, registered)
+        self._collect(materials, a, b, v, initial, attachments)
         return sut.write(name, a.node, v, initial, list(materials.values()),
                          max(a.version, b.version if b else 0), snapshot=snapshot)
 
@@ -472,11 +608,11 @@ class Workshop:
             if item.get('tip') == 'custom':
                 raise ValueError('先将自绘笔尖接回 .sut，再加入工具组')
             a, b, v = self._recipe(item)
-            registered = self.source(item['registered']) if item.get('registered') else None
+            attachments = self._attachments(item)
             # CSP indexes material rows per child. Shared tips must be repeated
             # for each child or they become circles on a clean installation.
             part = {}
-            self._collect(part, a, b, v, v, registered)
+            self._collect(part, a, b, v, v, attachments)
             size += sum(len(row['FileData']) for row in part.values())
             if size > sut.MAX_FILE - sut.MIB or len(materials) + len(part) > sut.MAX_ASSETS:
                 raise ValueError('工具组素材总量超限，请减少笔刷数量')
@@ -502,8 +638,7 @@ class Workshop:
         elif kind == 'sut':
             if custom:
                 raise ValueError('先将自绘笔尖作为 ABR 载入 CSP，再导出 .sut 并接回笔尖')
-            registered = self.source(recipe['registered']) if recipe.get('registered') else None
-            data = self._package(name, a, b, v, v, registered)
+            data = self._package(name, a, b, v, v, self._attachments(recipe))
         elif kind in ('abr', 'png') and custom:
             mask = _source_png(png)
             if kind == 'abr':
@@ -541,8 +676,7 @@ class Workshop:
             tip_key = safeio.sha(raw)
             self._persist(tip_key + '.png', raw)
         # A saved recipe must reopen even if a live brush is moved or removed.
-        registered = self.source(recipe['registered']) if recipe.get('registered') else None
-        for field, source in (('base', a), ('partner', b), ('registered', registered)):
+        for field, source in (('base', a), ('partner', b), *zip(ATTACHMENTS, self._attachments(recipe))):
             if source and (source.local or any(ref[0] not in source.materials
                                                for var in (source.current, source.initial)
                                                for ref in sut.referenced(var))):
@@ -616,6 +750,10 @@ class Workshop:
             return self.project_source(body.get('id'))
         if cmd == 'workshop_variations':
             return self.variations(recipe)
+        if cmd == 'workshop_palette':
+            return self.palette(recipe, body.get('slot'), body.get('query', ''), body.get('offset', 0))
+        if cmd == 'workshop_materials':
+            return self.apply_materials(recipe, body.get('slot'), body.get('keys'), body.get('append', False))
         if cmd == 'workshop_preview':
             return self.preview(recipe)
         if cmd == 'workshop_save':

@@ -593,6 +593,102 @@ class RecipeStore(unittest.TestCase):
             self.work.export(dict(base=base, name='原样'), 'sut')
             self.assertEqual(sut.read(self.work.last_export.read_bytes()).current['CompositeMode'], mode)
 
+    def test_palette_uses_four_native_slots_independently_through_save_and_group_export(self):
+        seed = model.blank()
+        tip, row = asset('a')
+        paper, sheet = asset('c')
+        paper2, sheet2 = asset('d')
+        v = dict(seed.current, BrushUsePatternImage=1, BrushPatternImageArray=sut.encode_refs([tip]),
+                 TextureImage=sut.encode_refs([paper]), DualTextureImage=sut.encode_refs([paper2]))
+        third = self.work.import_sut(sut.write('三种素材', seed.node, v, v, [row, sheet, sheet2]))['id']
+        r = dict(self.r, base=third, combine='tips', tipOrder=[1, 0, 1], values=dict(
+            BrushSize=56.25, BrushThickness=67, BrushRotation=15, TextureDensity=81, DualTextureScale=43))
+        original = self.work.preview(r)
+        tips = self.work.command(dict(cmd='workshop_palette', recipe=r, slot=0))
+        self.assertEqual((tips['total'], tips['current']), (2, 3))
+        self.assertTrue(all(len(i['key']) == 32 and self.work.image(i['src'].split('/')[1]) for i in tips['items']))
+        a, b = [i['key'] for i in tips['items']]
+        c, d = [i['key'] for i in self.work.palette(r, 1)['items']]
+        self.assertEqual(self.work.palette(r, 2, '三种')['items'], tips['items'][:1])
+        out = self.work.command(dict(cmd='workshop_materials', recipe=r, slot=0, keys=[a], append=True))['recipe']
+        self.assertEqual(out['combine'], 'groups')
+        self.assertNotIn('tipOrder', out)
+        out = self.work.apply_materials(out, 1, [d])['recipe']
+        out = self.work.apply_materials(out, 2, [a, b])['recipe']
+        out = self.work.apply_materials(out, 3, [c])['recipe']
+        expected = [['笔尖 b', '笔尖 a', '笔尖 b', '笔尖 a'], ['笔尖 d'], ['笔尖 a', '笔尖 b'], ['笔尖 c']]
+        self.assertEqual(self.work.preview(out)['labels'], expected)
+        self.assertEqual(self.work.preview(r), original)
+        hidden = self.work.preview(dict(out, noTexture=True, noDualTexture=True))
+        self.assertEqual(hidden['labels'][1::2], [[], []])
+        saved = self.work.save(out, None)['id']
+        other = Workshop(self.lib, self.lib.home / 'offline')
+        restored = other.open(saved)['recipe']
+        self.assertEqual(other.preview(restored)['labels'], expected)
+        other.export(restored, 'sutg', selected=[saved, 'current'], group_name='笔尖与纸张')
+        brushes = sut.read_collection(other.last_export.read_bytes()).brushes
+        self.assertEqual(len(brushes), 2)
+        for brush in brushes:
+            for variant in (brush.current, brush.initial):
+                self.assertEqual([[x[2] for x in sut.refs(variant[col])] for col in stroke.cols], expected)
+                self.assertEqual({k: variant[k] for k in r['values']}, r['values'])
+            self.assertEqual(len(brush.materials), 4)
+            for code in 'abcd':
+                ref, entry = asset(code)
+                self.assertEqual(brush.materials[ref[0]][0]['FileData'], entry['FileData'])
+
+    def test_palette_local_material_is_frozen_before_original_library_disappears(self):
+        ref, _ = asset('a')
+        folder = self.work.material_root / '14' / '26' / ('a' * 36)
+        (folder / 'data').mkdir(parents=True)
+        (folder / 'thumbnail').mkdir()
+        layer = folder / 'data/material_0.layer'
+        layer.write_bytes(b'local-native-sample')
+        (folder / 'thumbnail/thumbnail.png').write_bytes(png_data())
+        self.lib.live = dict(nodes=[dict(id='host', name='Pencil 2B')])
+        self.lib.params['host'] = dict(v=dict(BrushPatternImageArray=sut.encode_refs([ref, ref])))
+        self.lib.key = 'private'
+        r = dict(base='round', name='任意笔尖', values=dict(BrushSize=43))
+        menu = self.work.palette(r, 0, 'pencil')
+        self.assertEqual(menu['total'], 1)
+        self.assertTrue(menu['items'][0]['src'])
+        key = menu['items'][0]['key']
+        one = self.work.apply_materials(r, 0, [key])['recipe']
+        two = self.work.apply_materials(r, 0, [key])['recipe']
+        self.assertEqual(one, two)
+        self.assertEqual(len(list((self.work.home / 'sources').glob('*.sut'))), 3)
+        self.lib.params.clear()
+        self.lib.key = 'outdated'
+        self.assertFalse(self.work.palette(r, 0)['items'])
+        with self.assertRaisesRegex(ValueError, '重新选择'):
+            self.work.apply_materials(r, 0, [key])
+        self.assertEqual(layer.read_bytes(), b'local-native-sample')
+        offline = Workshop(self.lib, self.lib.home / 'unavailable')
+        offline.export(one, 'sut')
+        restored = sut.read(offline.last_export.read_bytes())
+        self.assertEqual(restored.current['BrushSize'], 43)
+        self.assertIn(b'local-native-sample', restored.materials[ref[0]][0]['FileData'])
+
+    def test_palette_rejects_wrong_kinds_client_paths_and_unbounded_requests(self):
+        key = self.work.palette(self.r, 0)['items'][0]['key']
+        for bad in [[], ['../source.sut'], ['a' * 32], [None], key, [key] * 257]:
+            with self.assertRaises(ValueError):
+                self.work.apply_materials(self.r, 0, bad)
+        for slot in (True, 4, -1, '1', None):
+            with self.assertRaises(ValueError):
+                self.work.palette(self.r, slot)
+        with self.assertRaises(ValueError):
+            self.work.apply_materials(self.r, 1, [key])
+        for bad in (dict(offset=-1), dict(query='q' * 129), dict(offset=True)):
+            with self.assertRaises(ValueError):
+                self.work.palette(self.r, 0, **bad)
+        for field in ('registered', 'paperSource', 'dualTipSource', 'dualPaperSource'):
+            with self.assertRaises(ValueError):
+                self.work.preview(dict(self.r, **{field: '../source.sut'}))
+        with self.assertRaises(ValueError):
+            self.work.apply_materials(dict(self.r, tip='custom'), 0, [key], append=True)
+        self.assertEqual(len(list((self.work.home / 'sources').glob('*.sut'))), 2)
+
     def test_register_tip_keeps_hand_edited_parameters(self):
         r = dict(base='round', name='接回笔尖', tip='source', registered=self.one,
                  values={'BrushSize': 99, 'BrushMixColor': 45, 'BrushRotation': 18.5})
