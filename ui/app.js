@@ -156,6 +156,7 @@ const paths={
  pressSize:'M4 19c8 0 5-14 16-14-6 4-2 14-16 14Z',
  sliders:'M3 6h4m4 0h10M3 12h11m4 0h3M3 18h5m4 0h9M7 4h4v4H7zM14 10h4v4h-4zM8 16h4v4H8z',
  update:'M4 12a8 8 0 1 1 3 6.2M4 17v4h4M12 7v10m-4-4 4 4 4-4',
+ chevronLeft:'M15 5 8 12l7 7',
  restart:'M5 8a8 8 0 1 1-1 7M5 3v5h5M12 9v6m-3-3 3-3 3 3',
  pencil:'m3 21 2-6L17 3q1-1 2 0l2 2q1 1 0 2L9 19zM5 15l4 4m6-14 4 4M7 17 17 7',
  marker:'m4 16 3-1 10-12 4 4L9 17l-1 3-5 1zM7 15l2 2M14 7l3 3',
@@ -907,7 +908,7 @@ function modal(title,html,buttons='',ok=null){
  hideTip()
  reviewing=false;pendingWrite=''
  $('title').textContent=title
- $('close').innerHTML=btn('x','关闭','close')
+ $('close').innerHTML=settingsDraft?btn('chevronLeft','返回设置','update_back'):btn('x','关闭','close')
  $('content').innerHTML=html+'<div id="problem" role="alert"></div>'
  $('dialogbuttons').innerHTML=buttons
  $('dialogbuttons').hidden=!buttons
@@ -1338,6 +1339,7 @@ async function updateRequest(cmd='update_status',args={}){
  }
 }
 function updateAction(act){
+ if(act==='update_back'&&settingsDraft)return restoreSettings()
  if(act==='updates'){
    modal('软件更新','<div id="updatePanel" role="status">正在读取版本…</div>')
    return updateRequest()
@@ -1396,7 +1398,7 @@ async function openWorkshop(){
 }
 const themes={graphite:'石墨',ocean:'深海',forest:'松林',system:'跟随系统',paper:'暖纸',mist:'雾蓝',sage:'青瓷',rose:'藕粉'}
 const systemLight=matchMedia('(prefers-color-scheme: light)')
-let savedTheme='graphite',settingsPending=false,settingsOpening=false
+let savedTheme='graphite',settingsPending=false,settingsOpening=false,settingsDraft=null
 function applyTheme(name){
  const theme=name==='system'?(systemLight.matches?'paper':'graphite'):name
  document.documentElement.dataset.theme=theme
@@ -1407,7 +1409,7 @@ function applyTheme(name){
  document.querySelector('meta[name="theme-color"]').content=token('panel')
  windowHost.theme(scheme,token('panel'),token('base'),token(scheme==='light'?'line':'subtle'))
 }
-systemLight.addEventListener('change',()=>applyTheme($('dialog').open&&$('preferencesPanel')?.dataset.theme||savedTheme))
+systemLight.addEventListener('change',()=>applyTheme($('dialog').open&&($('preferencesPanel')?.dataset.theme||settingsDraft?.theme)||savedTheme))
 function previewTheme(name){
  const panel=$('preferencesPanel')
  panel.dataset.theme=name
@@ -1432,6 +1434,24 @@ function pathStatus(state,key){
  status.classList.toggle('missing',!pending&&!state.found[key])
  field.title=value||field.placeholder
 }
+function checkFromSettings(panel){
+ if(settingsDraft||updatePending)return
+ // Keep the live inputs, path validation and save token until the user comes back.
+ const parts=['title','close','content','dialogbuttons'].map(id=>[$(id),[...$(id).childNodes]])
+ settingsDraft={parts,scroll:$('content').scrollTop,theme:panel.dataset.theme}
+ modal('软件更新','<div id="updatePanel" role="status">正在检查更新…</div>')
+ const active=['checking','downloading','ready'].includes(updateData?.phase)
+ return updateRequest(active?'update_status':'update_check')
+}
+function restoreSettings(){
+ hideTip()
+ const {parts,scroll}=settingsDraft
+ settingsDraft=null
+ for(const [container,nodes] of parts)container.replaceChildren(...nodes)
+ $('dialogbuttons').hidden=false
+ $('content').scrollTop=scroll
+ $('close').querySelector('[data-act="pref-updates"]').focus({preventScroll:true})
+}
 async function showSettings(){
  if(settingsOpening||$('dialog').open||workshopPanel?.active)return
  settingsOpening=true
@@ -1454,6 +1474,8 @@ async function showSettings(){
      </section>`,`<a id="creatorCredit" href="${esc(state.creatorUrl)}" target="_blank" rel="noopener noreferrer"
        data-tip="在默认浏览器中打开 Taketo 的哔哩哔哩主页">AI-driven by Taketo${icon('externalLink')}</a>`+
        btn('check','保存设置','pref-save',false,'main'))
+   $('close').insertAdjacentHTML('afterbegin','<small id="prefVersion" data-tip="当前版本">v'+esc(state.current)+'</small>'+
+     btn('update','检查更新','pref-updates')+sep)
    $('creatorCredit').onclick=e=>{
      e.preventDefault()
      if(!settingsPending)api('settings_creator').catch(notifyError)
@@ -1476,6 +1498,7 @@ async function settingAction(act){
  if(!panel||!$('dialog').open||settingsPending)return
  const [,op,key]=act.split('-')
  if(op==='theme')return previewTheme(key)
+ if(op==='updates')return checkFromSettings(panel)
  const field=$('pref-'+key)
  if(op==='auto'){field.value='';field.oninput();field.focus();return}
  settingsPending=true
@@ -1879,10 +1902,13 @@ document.addEventListener('pointerout',e=>{
 },true)
 for(const type of ['focusout','scroll','dragstart','pointerdown'])document.addEventListener(type,hideTip,true)
 for(const type of ['blur','resize'])window.addEventListener(type,hideTip)
-$('dialog').oncancel=e=>{if(settingsPending||nativeBusy||writing||updateData?.phase==='installing'||updatePending&&!$('close').childElementCount)e.preventDefault()}
+$('dialog').oncancel=e=>{
+ if(settingsPending||nativeBusy||writing||updateData?.phase==='installing'||updatePending&&!$('close').childElementCount)e.preventDefault()
+ else if(settingsDraft){e.preventDefault();restoreSettings()}
+}
 $('dialog').onclose=()=>{
  if($('dialog').open)return
- if($('preferencesPanel')){applyTheme(savedTheme);$('content').replaceChildren()}
+ if($('preferencesPanel')||settingsDraft){settingsDraft=null;applyTheme(savedTheme);$('content').replaceChildren()}
  if(!snapshotActive()||snapshotData.job.action!=='plan')snapshotPlanId=''
  confirmFn=null;reviewing=false;pendingWrite='';hideTip();document.body.appendChild($('tooltip'))
  if(!nativeBusy&&!busy)poll()

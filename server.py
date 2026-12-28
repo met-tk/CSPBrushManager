@@ -6,7 +6,7 @@ from library import Library, ROOT
 from preferences import Preferences, choose_file
 import brushworkshop
 from safeio import encode
-from updater import Manager as UpdateManager, distribution
+from updater import Manager as UpdateManager, distribution, VERSION
 
 ASSETS={'':'text/html; charset=utf-8','app.js':'text/javascript; charset=utf-8',
         'app.css':'text/css; charset=utf-8','mark.svg':'image/svg+xml'}
@@ -59,7 +59,7 @@ class LocalHTTP(ThreadingHTTPServer):
                 raise ValueError('正在更新并重启管理器')
             if cmd=='settings':
                 if body.get('detect'):self.preferences.detect()
-                return dict(self.preferences.info(self.lib),creatorUrl=CREATOR_URL)
+                return dict(self.preferences.info(self.lib),creatorUrl=CREATOR_URL,current=VERSION)
             if cmd=='settings_reveal':
                 return self.preferences.reveal(self.lib,body.get('key'))
             if cmd=='settings_save':

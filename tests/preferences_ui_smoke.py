@@ -1,4 +1,5 @@
 """Run with system Python and Playwright. The HTTP service uses only synthetic brushes."""
+from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 from pad_color_smoke import sandbox
 
@@ -28,7 +29,11 @@ def check(page, url):
     page.locator('.brand b').click()
     panel = page.locator('#preferencesPanel')
     expect(panel).to_be_visible()
-    assert panel.locator('button').evaluate_all(
+    version = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
+    expect(page.locator('#prefVersion')).to_have_text('v' + version)
+    expect(page.locator('#updates small')).to_have_text('v' + version)
+    expect(page.locator('#close button[data-act=pref-updates]')).to_have_attribute('data-tip', '检查更新')
+    assert page.locator('#dialog button').evaluate_all(
         'els=>els.every(b=>!b.innerText.trim() && b.hasAttribute("aria-label") && b.hasAttribute("data-tip"))')
     root = page.locator('html')
     dialog = page.locator('#dialog')

@@ -203,7 +203,7 @@ dialog::backdrop{background:#080b0f9c}
 #dialogbuttons{border-bottom:none;border-top:1px solid var(--line);justify-content:flex-end}
 #dialogbuttons button{width:35px;height:33px}
 #content{padding:17px 20px;overflow-wrap:anywhere}
-#content:has(#snapshotPanel){overflow:auto}
+#content:has(#snapshotPanel,#updatePanel){overflow:auto}
 #content label{display:grid;gap:6px;margin-bottom:13px;font-size:12px;color:var(--secondary,#c4cbd4)}
 #content input,#content select{width:100%;min-width:0;line-height:1.6;padding:7px 10px;color:var(--primary,#ecf1f6);background:var(--field,#202226);border:1px solid var(--stroke,#484e57);border-radius:5px;caret-color:var(--blue);font-size:14px}
 #content p{margin:.5em 0;line-height:1.7}
@@ -529,6 +529,10 @@ body.busy,body.busy *{cursor:progress!important}
 .brand:hover b,.brand:focus-within b{color:var(--blue)}
 .brand button:focus-visible:after{content:"";position:absolute;inset:0;border-radius:5px;outline:2px solid var(--blue)}
 #dialog:has(#preferencesPanel){width:min(556px,94vw);background:var(--panel)}
+#dialog:has(#preferencesPanel) :is(#title,#close){display:flex;align-items:center;gap:6px}
+#dialog:has(#preferencesPanel) #title::before{content:"";width:24px;height:24px;background:url(mark.svg) center/contain no-repeat;margin-right:3px}
+#prefVersion{font:12px/1.5 var(--mono);color:var(--dim);user-select:text}
+#close .sep{height:16px;margin:0 1px}
 #creatorCredit{display:inline-flex;align-items:center;gap:5px;margin-right:auto;padding:5px 0;color:var(--dim);font:12px/1.5 var(--mono);text-decoration:none;text-underline-offset:3px}
 #creatorCredit svg{width:14px;height:14px}
 #creatorCredit:is(:hover,:focus-visible){color:var(--blue);text-decoration:underline;outline-offset:3px}

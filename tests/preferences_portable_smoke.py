@@ -28,6 +28,9 @@ def check(page, url, step, default, custom):
         expect(page.locator('#pref-database')).to_have_value(str(custom) if step == 1 else '')
         expect(page.locator('#pref-database')).to_have_attribute('placeholder', str(default))
         page.locator('[data-act=pref-auto-database]').click()
+    expect(page.locator('#prefVersion')).to_have_text('v' + (ROOT / 'VERSION').read_text().strip())
+    expect(page.locator('#updates small')).to_have_text(page.locator('#prefVersion').inner_text())
+    expect(page.locator('[data-act=pref-updates]')).to_be_enabled()
     expect(page.get_by_role('link', name='AI-driven by Taketo', exact=True)).to_have_attribute(
         'href', 'https://space.bilibili.com/24340298')
     page.locator('[data-act=pref-save]').click()

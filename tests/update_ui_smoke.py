@@ -51,6 +51,10 @@ def run(page):
             if cmd == "poll":
                 return route.fulfill(json=dict(rev=live["rev"], running=False))
             return route.fulfill(json=live)
+        if cmd == "settings":
+            return route.fulfill(json=dict(current=state["current"], theme="graphite", follow=False,
+                database="", program="", source="", token="draft", creatorUrl="#", warning="",
+                detected=dict(database="", program=""), found=dict(database=False, program=False)))
         if cmd == "update_check":
             assert state["phase"] in ("idle", "error", "current", "available")
             state.update(phase="checking", version="", notes="", total=0, received=0, error="")
@@ -112,6 +116,39 @@ def run(page):
     auto = page.locator("#autoUpdate")
     progress = panel.locator("progress")
     expect(page.locator("#rows")).to_contain_text("找不到工具库")
+    # The settings shortcut must work even if the library is missing. Opening it is offline.
+    page.keyboard.press("Control+,")
+    expect(page.locator("#prefVersion")).to_have_text("v" + state["current"])
+    shortcut = button("pref-updates")
+    expect(shortcut).to_have_accessible_name("检查更新")
+    assert "update_check" not in commands
+    button("pref-theme-mist").click()
+    page.locator("#prefFollow").check()
+    page.locator("#pref-database").fill("unsaved.todb")
+    with response_for("update_check"):
+        shortcut.press("Enter")
+    expect(panel).to_contain_text("正在检查更新")
+    check_controls()
+    page.keyboard.press("Escape")
+    expect(shortcut).to_be_focused()
+    expect(page.locator("#pref-database")).to_have_value("unsaved.todb")
+    expect(page.locator("#prefFollow")).to_be_checked()
+    expect(page.locator("html")).to_have_attribute("data-theme", "mist")
+    with response_for("update_status"):
+        shortcut.click()
+    expect(panel).to_contain_text("正在检查更新")
+    assert commands.count("update_check") == 1
+    state.update(phase="current")
+    expect(panel).to_contain_text("已是最新版本")
+    button("update_back").click()
+    expect(shortcut).to_be_focused()
+    page.locator("#pref-database").fill("")
+    expect(page.locator("#status-database")).to_have_text("未找到")
+    dismiss()
+    expect(page.locator("html")).to_have_attribute("data-theme", "graphite")
+    assert "settings_save" not in commands and "update_download" not in commands
+    commands.clear()
+
     open_panel()
     expect(auto).to_be_checked()
     expect(panel).to_contain_text("安装版")
@@ -185,6 +222,12 @@ def run(page):
     expect(progress).to_be_visible()
     state.update(phase="ready", received=state["total"])
     expect(button("update_install")).to_be_enabled()
+    dismiss()
+    page.keyboard.press("Control+,")
+    with response_for("update_status"):
+        shortcut.click()
+    expect(button("update_install")).to_be_enabled()
+    expect(page.locator("#prefVersion")).to_have_count(0)
     check_controls()
     assert "update_install" not in commands
     invoke("update_install")
@@ -192,7 +235,7 @@ def run(page):
     expect(page.locator('[data-act="update_install"]:enabled')).to_have_count(0)
     assert commands.count("update_install") == 1 and commands.count("update_download") == 3
     assert not errors, errors
-    print("PASS updates without a library, manual checks, persisted preference, escaped release notes, "
+    print("PASS settings draft and footer updates without a library, manual checks, persisted preference, escaped release notes, "
           "narrow layout, progress, cancellation, validation failure, source lock and explicit restart")
 
 
