@@ -36,7 +36,11 @@ function New-ManagerIcon {
     param([string] $Stage)
     $encoder = Join-Path $Stage 'AppIcon.exe'
     $icon = Join-Path $Stage 'Manager.ico'
-    New-ManagerExecutable -Stage $Stage -Output $encoder -Source (Join-Path $PSScriptRoot 'AppIcon.cs') -Target exe
-    & $encoder $icon
+    $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+    $references = foreach ($assembly in 'System.Xml', 'System.Xml.Linq', 'WPF\WindowsBase', 'WPF\PresentationCore') {
+        "/reference:$framework\$assembly.dll"
+    }
+    New-ManagerExecutable -Stage $Stage -Output $encoder -Source (Join-Path $PSScriptRoot 'AppIcon.cs') -Target exe -Extra $references
+    & $encoder $icon (Join-Path (Split-Path -Parent $PSScriptRoot) 'ui\mark.svg')
     if ($LASTEXITCODE -ne 0) { throw 'Icon encoding failed.' }
 }

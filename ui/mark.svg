@@ -1,5 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
-  <path fill="#bad7fe" d="M5 22C5 17 10 15 15 16L27 3c1-1 3-1 4 0l2 2c1 1 1 3 0 4L20 21c1 7-6 11-18 9 2-2 3-5 3-8z"/>
-  <path stroke="#303135" stroke-width="2.2" d="m13 14 9 9m-4-12 7 7"/>
-  <path fill="#fff" d="M3 29q6-1 8-6 2 6-8 6"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="paint" gradientUnits="userSpaceOnUse" x1="32" y1="9" x2="80" y2="120">
+      <stop offset="0" stop-color="#23C8AC"/>
+      <stop offset="0.52" stop-color="#0FB8BC"/>
+      <stop offset="1" stop-color="#1667BA"/>
+    </linearGradient>
+    <linearGradient id="glaze" gradientUnits="userSpaceOnUse" x1="30" y1="90" x2="120" y2="68">
+      <stop offset="0" stop-color="#11C5BE"/>
+      <stop offset="1" stop-color="#71F3CB"/>
+    </linearGradient>
+    <linearGradient id="brass" gradientUnits="userSpaceOnUse" x1="53" y1="51" x2="75" y2="72">
+      <stop offset="0" stop-color="#F29738"/>
+      <stop offset="0.4" stop-color="#FFDA7C"/>
+      <stop offset="1" stop-color="#F48432"/>
+    </linearGradient>
+  </defs>
+  <!-- An open brushstroke. Both the centre and the outer corners remain transparent. -->
+  <path fill="url(#paint)" d="M86 10C47 8 17 40 22 72C27 104 69 114 98 86C108 76 116 65 121 51C125 89 98 122 61 122C29 122 5 97 5 65C5 25 43 -5 86 10Z"/>
+  <path fill="url(#glaze)" d="M22 72C27 104 69 114 98 86C108 76 116 65 121 51C115 80 94 109 62 109C40 109 24 94 22 72Z"/>
+  <!-- The edge belongs to the brush itself, so it stays legible on pale paper. -->
+  <path fill="#142D47" d="M43 55C60 39 94 10 107 5C119 0 128 11 121 22C114 35 86 65 71 81C66 95 45 99 26 88C43 82 31 67 43 55Z"/>
+  <path fill="#FFFCF1" d="M64 44C80 31 102 12 111 10C117 9 119 14 116 19C109 29 91 47 82 59Z"/>
+  <path fill="#AED6E2" d="M76 54C88 44 110 26 116 19C109 29 91 47 82 59Z"/>
+  <path fill="url(#brass)" d="M59 48L78 64L70 73L51 57Z"/>
+  <path fill="#FFFCF1" d="M47 62C40 70 46 79 35 87C47 93 63 88 66 78Z"/>
+  <path fill="#85E1D5" d="M35 87C46 89 57 83 60 73L66 78C63 88 47 93 35 87Z"/>
 </svg>
