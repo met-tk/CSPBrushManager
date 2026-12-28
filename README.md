@@ -1,8 +1,8 @@
-# CSP 笔刷管理器
+# <img src="ui/mark.svg" width="36" height="36" alt=""> CSP 笔刷管理器
 
 在 Windows 上整理 CLIP STUDIO PAINT 笔刷，试画不同笔触，或把两支喜欢的笔刷组合成一支新笔刷。工坊配方独立保存，导出后可拖入 CSP 的子工具面板。
 
-**Windows x64**　[下载安装版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.12.2/CSPBrushManager-1.12.2-setup-win-x64.exe) · [下载便携版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.12.2/CSPBrushManager-1.12.2-portable.zip) · [最新版本与校验文件](https://github.com/met-tk/CSPBrushManager/releases/latest)
+**Windows x64**　[下载安装版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.12.3/CSPBrushManager-1.12.3-setup-win-x64.exe) · [下载便携版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.12.3/CSPBrushManager-1.12.3-portable.zip) · [最新版本与校验文件](https://github.com/met-tk/CSPBrushManager/releases/latest)
 
 ![笔刷工坊。左侧选择两支来源笔刷，中央试画四种笔触，右侧调节颜色变化，底部对比笔压试样](docs/images/cover.png)
 
@@ -39,7 +39,9 @@
 
 单击主窗口左上角的图标或「CSP 笔刷管理器」，也可以按 `Ctrl + ,`。第一排是石墨、深海、松林和跟随系统，第二排是暖纸、雾蓝、青瓷和藕粉。单击色板即可预览，窗口外框会一起切换。点右下角对勾保存，按 `Esc` 取消预览。勾选「启动时跟随」后，管理器会跟随 CSP 已保存的当前笔刷，搜索和多选期间会暂停跟随。
 
-![青瓷主题的设置窗口。笔刷工具库和 CSP 程序各有独立的选择、定位和自动识别图标](docs/images/preferences.png)
+![青瓷主题的设置窗口。右上角显示当前版本和检查更新图标，下方可选择主题及定位笔刷工具库和 CSP 程序](docs/images/preferences.png)
+
+设置右上角显示当前版本。点版本旁的更新图标即可检查更新，按 `Esc` 或点返回箭头继续编辑设置。未保存的主题、路径和跟随选项都会保留。
 
 设置窗口左下角的 [AI-driven by Taketo](https://space.bilibili.com/24340298) 可在默认浏览器中打开制作人的哔哩哔哩主页。
 
@@ -176,7 +178,7 @@
 
 ## 软件更新
 
-启动后和每隔 6 小时，管理器会检查 GitHub 正式发布版本。右下角的更新面板显示当前版本和安装方式，可关闭自动检查、手动检查或启用备用镜像。网络不可用时仍可使用本地功能。
+管理器默认在启动时和之后每隔 6 小时检查 GitHub 正式版。想立即检查，可以点设置中版本号旁的更新图标。主窗口右下角的更新入口仍然保留。两个入口共用同一面板，可查看安装方式、关闭自动检查或启用备用镜像。网络不可用时仍可使用本地功能。
 
 新版本可用时，点下载图标，等待大小、SHA-256 和版本校验通过，再点重启图标。安装版只接收同项目的 x64 安装程序，便携版只接收 ZIP。下载可以取消，直接关闭管理器会放弃未确认的更新。备份或恢复进行中不能安装更新。重启会清空临时试画内容。
 
@@ -262,6 +264,8 @@
 .\build-launcher.ps1
 .\.runtime\python.exe -B -X utf8 tools\package_portable.py --check
 ```
+
+主窗口、设置和 Windows 应用图标共用 [ui/mark.svg](ui/mark.svg)。构建脚本从这份透明矢量图生成 16 到 256 像素的 10 种尺寸，嵌入启动器、安装和卸载程序。
 
 发版时修改 `VERSION`，重新编译启动器，再运行 `.\.runtime\python.exe -B -X utf8 tools\package_portable.py --release --notes RELEASE_NOTES.md`。在 `dist` 里取出同版本的安装程序、便携 ZIP、SHA256SUMS 和 `CSPBrushManager-updates.json`。四个文件应随同一个 `v主版本.次版本.修订号` 正式版本一起发布。详细步骤见源码仓库的 [构建与更新说明](https://github.com/met-tk/CSPBrushManager/blob/main/installer/README.md)。
 
