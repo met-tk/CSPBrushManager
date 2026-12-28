@@ -47,7 +47,7 @@ def verify():
     p.checked(qa, True)
     with tempfile.TemporaryDirectory(dir=qa) as work:
         legacy = Path(work) / "updater.py"
-        for tag in ("v1.5.0", "v1.6.0", "v1.7.0", "v1.8.0", "v1.9.0", "v1.9.1", "v1.10.0", "v1.11.0", "v1.11.1", "v1.12.0"):
+        for tag in ("v1.5.0", "v1.6.0", "v1.7.0", "v1.8.0", "v1.9.0", "v1.9.1", "v1.10.0", "v1.11.0", "v1.11.1", "v1.12.0", "v1.12.1"):
             prefix = "refs/tags/" + tag + ":"
             for name in ("updater.py", "VERSION"):
                 code = subprocess.check_output(["git", "show", prefix + name], cwd=ROOT)
@@ -58,7 +58,7 @@ def verify():
                 raise ValueError(tag + " client selected an unexpected artifact")
             client["verify_package"](p.DIST / p.ZIP_NAME, selected)
             print("PASS", tag, "->", p.VERSION, "portable")
-            if tag in ("v1.10.0", "v1.11.0", "v1.11.1", "v1.12.0"):
+            if tag in ("v1.10.0", "v1.11.0", "v1.11.1", "v1.12.0", "v1.12.1"):
                 installed = client["select_release"](feed, tag[1:], "installed")
                 if installed["sha256"] != sums[p.SETUP_NAME]:
                     raise ValueError("Installed client did not select the new installer")
