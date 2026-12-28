@@ -1,5 +1,5 @@
 """Single-user loopback transport. Only the updater contacts external release sources."""
-import json, secrets, sys, re, threading, traceback
+import json, os, secrets, sys, re, threading, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from library import Library, ROOT
@@ -11,6 +11,7 @@ from updater import Manager as UpdateManager, distribution
 ASSETS={'':'text/html; charset=utf-8','app.js':'text/javascript; charset=utf-8',
         'app.css':'text/css; charset=utf-8','mark.svg':'image/svg+xml'}
 PICTURE=re.compile(r'img/([a-f0-9]{24})/([a-f0-9]{32})(?:/([0-3])/(\d{1,4}))?')
+CREATOR_URL='https://space.bilibili.com/24340298'
 
 # On Windows a customised dynamic port range can include ports that
 # WebView2 and Chromium refuse even on loopback (Fetch: port blocking).
@@ -46,12 +47,19 @@ class LocalHTTP(ThreadingHTTPServer):
             return self.updates.command(body)
         if cmd=='settings_browse':
             return choose_file(body.get('key'))
+        if cmd=='settings_creator':
+            # WebView2 blocks new windows. Never use a client-provided URL here.
+            try:
+                os.startfile(CREATOR_URL)
+            except OSError as err:
+                raise ValueError('无法打开默认浏览器，请访问 '+CREATOR_URL) from err
+            return {}
         with self.lib.lock:
             if self.updates.phase=='installing':
                 raise ValueError('正在更新并重启管理器')
             if cmd=='settings':
                 if body.get('detect'):self.preferences.detect()
-                return self.preferences.info(self.lib)
+                return dict(self.preferences.info(self.lib),creatorUrl=CREATOR_URL)
             if cmd=='settings_reveal':
                 return self.preferences.reveal(self.lib,body.get('key'))
             if cmd=='settings_save':

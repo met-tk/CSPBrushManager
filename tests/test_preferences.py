@@ -95,6 +95,18 @@ class PreferencesTest(unittest.TestCase):
         self.assertEqual(token, self.send('settings')['token'])
         self.assertEqual(self.send('settings')['theme'], 'ocean')
 
+    def test_creator_link_uses_only_the_published_profile(self):
+        profile = 'https://space.bilibili.com/24340298'
+        with patch.object(server.os, 'startfile') as launch:
+            self.assertEqual(self.send('settings')['creatorUrl'], profile)
+            launch.assert_not_called()
+            self.assertEqual(self.send('settings_creator', url='https://example.invalid'), {})
+            launch.assert_called_once_with(profile)
+            launch.side_effect = OSError()
+            with self.assertRaisesRegex(ValueError, '默认浏览器'):
+                self.send('settings_creator')
+        self.assertFalse((self.home/'preferences.json').exists())
+
     def test_missing_explicit_database_is_not_redirected(self):
         self.save(database=str(self.other))
         self.other.unlink()

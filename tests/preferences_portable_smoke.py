@@ -28,6 +28,8 @@ def check(page, url, step, default, custom):
         expect(page.locator('#pref-database')).to_have_value(str(custom) if step == 1 else '')
         expect(page.locator('#pref-database')).to_have_attribute('placeholder', str(default))
         page.locator('[data-act=pref-auto-database]').click()
+    expect(page.get_by_role('link', name='AI-driven by Taketo', exact=True)).to_have_attribute(
+        'href', 'https://space.bilibili.com/24340298')
     page.locator('[data-act=pref-save]').click()
     expect(page.locator('#dialog')).not_to_be_visible()
     expect(page.locator('#rows .row').first).to_be_visible()

@@ -201,6 +201,7 @@ const paths={
  wrapType:'M3 5h18M3 11h14a4 4 0 1 1 0 8h-4l3-3m-3 3 3 3M3 17h5',
  left:'M3 4h18v16H3zM9 4v16',right:'M3 4h18v16H3zM15 4v16',
  folder:'M3 6v13h18V7h-9l-2-3H3z',
+ externalLink:'M14 4h6v6M20 4 10 14M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5',
  folderadd:'M12 19H3V5h7l2 3h9v4M18 14v8m-4-4h8',
  move:'M3 19h9M3 19V5h7l2 3h9v4M13 17h9m-4-4 4 4-4 4',
  write:'M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4',
@@ -1450,7 +1451,13 @@ async function showSettings(){
      ${settingPath(state,'database','笔刷工具库','EditImageTool.todb')}
      ${settingPath(state,'program','CSP 程序','CLIPStudioPaint.exe')}
      <small>可粘贴文件或文件夹路径。留空自动识别。切换工具库时，草稿按库分别保留。</small>
-     </section>`,btn('check','保存设置','pref-save',false,'main'))
+     </section>`,`<a id="creatorCredit" href="${esc(state.creatorUrl)}" target="_blank" rel="noopener noreferrer"
+       data-tip="在默认浏览器中打开 Taketo 的哔哩哔哩主页">AI-driven by Taketo${icon('externalLink')}</a>`+
+       btn('check','保存设置','pref-save',false,'main'))
+   $('creatorCredit').onclick=e=>{
+     e.preventDefault()
+     if(!settingsPending)api('settings_creator').catch(notifyError)
+   }
    previewTheme(state.theme)
    const panel=$('preferencesPanel')
    panel.dataset.token=state.token

@@ -14,6 +14,16 @@ def check(page, url):
         };
     })()""")
     page.set_default_timeout(8000)
+    creator_clicks = []
+
+    def capture_profile(route):
+        if route.request.post_data_json.get('cmd') == 'settings_creator':
+            creator_clicks.append(route.request.post_data_json)
+            route.fulfill(json={})
+        else:
+            route.continue_()
+
+    page.route(url+'api', capture_profile)
     page.goto(url, wait_until='networkidle')
     page.locator('.brand b').click()
     panel = page.locator('#preferencesPanel')
@@ -22,6 +32,21 @@ def check(page, url):
         'els=>els.every(b=>!b.innerText.trim() && b.hasAttribute("aria-label") && b.hasAttribute("data-tip"))')
     root = page.locator('html')
     dialog = page.locator('#dialog')
+
+    credit = dialog.get_by_role('link', name='AI-driven by Taketo', exact=True)
+    expect(credit).to_have_attribute('href', 'https://space.bilibili.com/24340298')
+    assert not creator_clicks
+    for key in ('click', 'Enter'):
+        with page.expect_response(lambda res: res.url == url+'api' and
+                                  res.request.post_data_json.get('cmd') == 'settings_creator'):
+            if key == 'click':
+                credit.click()
+            else:
+                credit.focus()
+                credit.press(key)
+        expect(dialog).to_be_visible()
+        assert page.url == url
+    assert len(creator_clicks) == 2 and all('url' not in body for body in creator_clicks)
 
     def check_frame(scheme, panel):
         msg, bg, line = page.evaluate("""() => {
@@ -81,6 +106,8 @@ def check(page, url):
     expect(page.locator('#prefFollow')).to_be_checked()
     assert panel.evaluate('p=>p.scrollWidth<=p.clientWidth')
     assert dialog.evaluate('d=>d.offsetHeight<=innerHeight && d.offsetWidth<=innerWidth')
+    expect(credit).to_be_in_viewport()
+    assert credit.bounding_box()['x'] + credit.bounding_box()['width'] < page.locator('[data-act=pref-save]').bounding_box()['x']
     page.locator('[data-choice=system]').click()
     page.emulate_media(color_scheme='dark')
     expect(root).to_have_attribute('data-theme', 'graphite')

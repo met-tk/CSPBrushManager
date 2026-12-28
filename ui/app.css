@@ -529,6 +529,9 @@ body.busy,body.busy *{cursor:progress!important}
 .brand:hover b,.brand:focus-within b{color:var(--blue)}
 .brand button:focus-visible:after{content:"";position:absolute;inset:0;border-radius:5px;outline:2px solid var(--blue)}
 #dialog:has(#preferencesPanel){width:min(556px,94vw);background:var(--panel)}
+#creatorCredit{display:inline-flex;align-items:center;gap:5px;margin-right:auto;padding:5px 0;color:var(--dim);font:12px/1.5 var(--mono);text-decoration:none;text-underline-offset:3px}
+#creatorCredit svg{width:14px;height:14px}
+#creatorCredit:is(:hover,:focus-visible){color:var(--blue);text-decoration:underline;outline-offset:3px}
 #content:has(#preferencesPanel){overflow:auto}
 .prefLabel,#content #prefFollowRow,.prefEntry{display:flex;gap:8px;align-items:center}
 .prefLabel{font-weight:600}
