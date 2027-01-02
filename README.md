@@ -2,7 +2,7 @@
 
 在 Windows 上整理 CLIP STUDIO PAINT 笔刷，试画不同笔触，或把两支喜欢的笔刷组合成一支新笔刷。工坊配方独立保存，导出后可拖入 CSP 的子工具面板。
 
-**Windows x64**　[下载安装版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.12.3/CSPBrushManager-1.12.3-setup-win-x64.exe) · [下载便携版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.12.3/CSPBrushManager-1.12.3-portable.zip) · [最新版本与校验文件](https://github.com/met-tk/CSPBrushManager/releases/latest)
+**Windows x64**　[下载安装版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.13.0/CSPBrushManager-1.13.0-setup-win-x64.exe) · [下载便携版](https://github.com/met-tk/CSPBrushManager/releases/download/v1.13.0/CSPBrushManager-1.13.0-portable.zip) · [最新版本与校验文件](https://github.com/met-tk/CSPBrushManager/releases/latest)
 
 ![笔刷工坊。左侧选择两支来源笔刷，中央试画四种笔触，右侧调节颜色变化，底部对比笔压试样](docs/images/cover.png)
 
@@ -37,11 +37,11 @@
 
 ## 主题与笔刷位置
 
-单击主窗口左上角的图标或「CSP 笔刷管理器」，也可以按 `Ctrl + ,`。第一排是石墨、深海、松林和跟随系统，第二排是暖纸、雾蓝、青瓷和藕粉。单击色板即可预览，窗口外框会一起切换。点右下角对勾保存，按 `Esc` 取消预览。勾选「启动时跟随」后，管理器会跟随 CSP 已保存的当前笔刷，搜索和多选期间会暂停跟随。
+单击主窗口左上角的图标或「CSP 笔刷管理器」，也可以按 `Ctrl + ,`。第一排是石墨、深海、松林和跟随系统，第二排是暖纸、雾蓝、青瓷和藕粉。单击色板即可预览，窗口外框会一起切换。下方提供界面语言切换，支持简体中文、日本語、English 和 한국어，点选即可实时预览，按 `Esc` 取消回滚，点右下角对勾保存并持久化，主窗口、工具属性、试画板、笔刷工坊及窗口标题会立即同步更新。勾选「启动时跟随」后，管理器会跟随 CSP 已保存的当前笔刷，搜索和多选期间会暂停跟随。
 
-![青瓷主题的设置窗口。右上角显示当前版本和检查更新图标，下方可选择主题及定位笔刷工具库和 CSP 程序](docs/images/preferences.png)
+![青瓷主题的设置窗口。右上角显示当前版本和检查更新图标，下方可选择主题、切换界面语言及定位笔刷工具库和 CSP 程序](docs/images/preferences.png)
 
-设置右上角显示当前版本。点版本旁的更新图标即可检查更新，按 `Esc` 或点返回箭头继续编辑设置。未保存的主题、路径和跟随选项都会保留。
+设置右上角显示当前版本。点版本旁的更新图标即可检查更新，按 `Esc` 或点返回箭头继续编辑设置。未保存的主题、语言、路径和跟随选项都会保留。
 
 设置窗口左下角的 [AI-driven by Taketo](https://space.bilibili.com/24340298) 可在默认浏览器中打开制作人的哔哩哔哩主页。
 
@@ -275,6 +275,7 @@
 .\.runtime\python.exe -B -X utf8 -m unittest discover -s tests -v
 python -B -X utf8 tests/ui_smoke.py
 python -B -X utf8 tests/preferences_ui_smoke.py
+python -B -X utf8 tests/i18n_ui_smoke.py
 python -B -X utf8 tests/paint_ui_smoke.py
 python -B -X utf8 tests/workshop_color_smoke.py
 python -B -X utf8 tests/pad_color_smoke.py

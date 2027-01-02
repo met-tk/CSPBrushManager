@@ -71,7 +71,7 @@ Lib\site-packages\pillow-13.0.0.dist-info\licenses\LICENSE.
     [IO.File]::WriteAllText((Join-Path $runtime 'NOTICE.txt'), $notice.Replace("`r`n", "`n"), [Text.Encoding]::ASCII)
 }
 if (Test-Path -LiteralPath (Join-Path $runtime 'python.exe')) {
-    & (Join-Path $runtime 'python.exe') -E -B -s -X utf8 -c 'import sys, sqlite3, io, numpy, http.server, ctypes, ssl; from PIL import Image; c=sqlite3.connect(":memory:"); c.execute("create table check_db(k)"); c.deserialize(c.serialize()); buf=io.BytesIO(); Image.fromarray(numpy.zeros((3,3), dtype="uint8")).save(buf, format="PNG"); print(sys.version, sqlite3.sqlite_version, numpy.__version__, Image.__version__, Image.open(buf).size, sys.path)'
+    & (Join-Path $runtime 'python.exe') -E -B -s -X utf8 -c 'import sys, sqlite3, io, numpy, http.server, ctypes, ssl; from PIL import Image; c=sqlite3.connect('':memory:''); c.execute(''create table check_db(k)''); c.deserialize(c.serialize()); buf=io.BytesIO(); Image.fromarray(numpy.zeros((3,3), dtype=''uint8'')).save(buf, format=''PNG''); print(sys.version, sqlite3.sqlite_version, numpy.__version__, Image.__version__, Image.open(buf).size, sys.path)'
     if ($LASTEXITCODE -ne 0) { throw 'Portable dependency test failed.' }
 }
 if ($RuntimeOnly) { return }
