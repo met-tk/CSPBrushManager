@@ -1,51 +1,53 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark"><meta name="theme-color" content="#2b2c30"><title>正在打开笔刷库</title>
+<meta name="color-scheme" content="dark"><meta name="theme-color" content="#2b2c30"><title data-i18n="html.loadingTitle">正在打开笔刷库</title>
 <link rel="icon" href="mark.svg"><link rel="stylesheet" href="app.css">
+<script defer src="i18n-boot.js"></script>
+<script defer src="i18n.js"></script>
 <script defer src="app.js"></script></head>
 <body class="tiles">
 <header>
-  <div class="brand" data-act="settings" data-tip="设置  Ctrl + ,"><button type="button" aria-label="设置" aria-haspopup="dialog" aria-keyshortcuts="Control+," data-tip="设置  Ctrl + ,"><img src="mark.svg" alt="" width="24" height="24"></button><b>CSP 笔刷管理器</b></div>
-  <div id="sync"><i></i><span>读取工具库</span></div>
-  <label class="search"><span data-i="search"></span><input id="query" type="search" aria-label="全库搜索" placeholder="搜索工具、分组或笔尖" autocomplete="off"><kbd>Ctrl F</kbd></label>
+  <div class="brand" data-act="settings" data-tip="设置  Ctrl + ," data-i18n-tip="html.brand.settingsTip"><button type="button" aria-label="设置" data-i18n-aria="html.brand.settingsAria" aria-haspopup="dialog" aria-keyshortcuts="Control+," data-tip="设置  Ctrl + ," data-i18n-tip="html.brand.settingsTip"><img src="mark.svg" alt="" width="24" height="24"></button><b data-i18n="app.title">CSP 笔刷管理器</b></div>
+  <div id="sync"><i></i><span data-i18n="html.sync.loading">读取工具库</span></div>
+  <label class="search"><span data-i="search"></span><input id="query" type="search" aria-label="全库搜索" data-i18n-aria="html.search.aria" placeholder="搜索工具、分组或笔尖" data-i18n-placeholder="html.search.placeholder" autocomplete="off"><kbd>Ctrl F</kbd></label>
   <div id="bar" class="tools"></div>
   <div id="winControls" class="tools" hidden></div>
 </header>
 <main>
-  <nav id="rail" aria-label="工具"></nav>
+  <nav id="rail" aria-label="工具" data-i18n-aria="html.rail.aria"></nav>
   <aside id="left">
-    <div class="caption"><span>分组树</span><div class="tools" id="folders"></div></div>
-    <nav id="tree" aria-label="CSP 工具组"></nav>
+    <div class="caption"><span data-i18n="html.caption.tree">分组树</span><div class="tools" id="folders"></div></div>
+    <nav id="tree" aria-label="CSP 工具组" data-i18n-aria="html.tree.aria"></nav>
   </aside>
   <section id="center">
     <div id="toolbar"><div id="crumb"></div><div class="tools" id="actions"></div></div>
-    <div id="shelf" role="tablist" aria-label="辅助工具分组"></div>
+    <div id="shelf" role="tablist" aria-label="辅助工具分组" data-i18n-aria="html.shelf.aria"></div>
     <div id="warning" hidden></div>
-    <div class="cols grid"><div id="allBox"></div><span>笔触预览</span><span>名称</span><span class="styleCol">类型</span><span></span><div id="viewbar" class="tools"></div></div>
-    <div id="rows" role="listbox" aria-label="子工具" aria-multiselectable="true" tabindex="0">
-      <div class="waiting">正在读取工具库…</div>
+    <div class="cols grid"><div id="allBox"></div><span data-i18n="html.cols.preview">笔触预览</span><span data-i18n="html.cols.name">名称</span><span class="styleCol" data-i18n="html.cols.type">类型</span><span></span><div id="viewbar" class="tools"></div></div>
+    <div id="rows" role="listbox" aria-label="子工具" data-i18n-aria="html.rows.aria" aria-multiselectable="true" tabindex="0">
+      <div class="waiting" data-i18n="html.rows.loading">正在读取工具库…</div>
     </div>
   </section>
-  <aside id="right"><div class="caption"><span><span data-i="sliders"></span>工具属性</span><div class="tools" id="inspectbar"></div></div><div id="inspector"></div></aside>
+  <aside id="right"><div class="caption"><span><span data-i="sliders"></span><span data-i18n="html.caption.inspector">工具属性</span></span><div class="tools" id="inspectbar"></div></div><div id="inspector"></div></aside>
 </main>
 <footer>
   <span id="total"></span>
   <span id="selection"></span>
   <div class="grow"></div>
-  <span class="legend"><i></i>原生预览<i class="approx"></i>模拟预览</span>
+  <span class="legend"><i></i><span data-i18n="html.legend.native">原生预览</span><i class="approx"></i><span data-i18n="html.legend.approx">模拟预览</span></span>
   <span id="pending"></span>
   <div id="updates" class="tools"></div>
 </footer>
-<section id="paintPanel" aria-label="试画板" hidden>
+<section id="paintPanel" aria-label="试画板" data-i18n-aria="html.pad.panelAria" hidden>
   <div id="paintHead">
     <div id="paintGrip"><span data-i="grip"></span><span data-i="pad"></span><strong id="paintName"></strong></div>
     <div class="tools" id="paintWindow"></div>
   </div>
-  <div id="paintBar" role="toolbar" aria-label="试画工具">
+  <div id="paintBar" role="toolbar" aria-label="试画工具" data-i18n-aria="html.pad.barAria">
     <div class="tools" id="paintInks"></div>
-    <input id="paintColor" type="color" aria-label="试画颜色" value="#252932" hidden>
-    <input id="paintSize" type="range" min="0.5" max="300" step="0.1" value="16" aria-label="试画笔径" data-tip="调整试画笔径" data-key="Ctrl+Alt 拖拽 / [ ]">
+    <input id="paintColor" type="color" aria-label="试画颜色" data-i18n-aria="html.pad.colorAria" value="#252932" hidden>
+    <input id="paintSize" type="range" min="0.5" max="300" step="0.1" value="16" aria-label="试画笔径" data-i18n-aria="html.pad.sizeAria" data-tip="调整试画笔径" data-i18n-tip="html.pad.sizeTip" data-key="Ctrl+Alt 拖拽 / [ ]" data-i18n-key="html.pad.sizeKey">
     <output for="paintSize" id="paintSizeValue"></output>
     <div class="tools" id="paintEdit"></div>
   </div>
@@ -53,21 +55,21 @@
     <div id="paintStage">
       <canvas id="paintBelow" aria-hidden="true" hidden></canvas>
       <canvas id="paintLight" aria-hidden="true" hidden></canvas>
-      <canvas id="paintCanvas" tabindex="0" aria-label="试画区域，支持压感笔和鼠标"></canvas>
+      <canvas id="paintCanvas" tabindex="0" aria-label="试画区域，支持压感笔和鼠标" data-i18n-aria="html.pad.canvasAria"></canvas>
       <canvas id="paintAbove" aria-hidden="true" hidden></canvas>
       <canvas id="paintRulers" aria-hidden="true" hidden></canvas>
       <canvas id="paintEdges" aria-hidden="true" hidden></canvas>
       <canvas id="paintGuide" aria-hidden="true" hidden></canvas>
     </div>
-    <div id="areaLauncher" role="toolbar" aria-label="选区操作" class="tools" hidden></div>
-    <div id="padTransform" role="toolbar" aria-label="缩放和旋转" class="tools" hidden></div>
+    <div id="areaLauncher" role="toolbar" aria-label="选区操作" data-i18n-aria="html.pad.areaLauncherAria" class="tools" hidden></div>
+    <div id="padTransform" role="toolbar" aria-label="缩放和旋转" data-i18n-aria="html.pad.transformAria" class="tools" hidden></div>
     <svg width="0" height="0" aria-hidden="true" class="padFilter">
       <defs><filter id="maskTint" color-interpolation-filters="sRGB">
         <feColorMatrix type="matrix" values="0 0 0 0 0.95  0 0 0 0 0.15  0 0 0 0 0.23  0 0 0 .48 0"/>
       </filter></defs>
     </svg>
     <div id="padType" hidden>
-      <textarea id="padTypeInput" aria-label="试画文字" maxlength="4096" rows="2" spellcheck="false" autocomplete="off"></textarea>
+      <textarea id="padTypeInput" aria-label="试画文字" data-i18n-aria="html.pad.typeInputAria" maxlength="4096" rows="2" spellcheck="false" autocomplete="off"></textarea>
       <div id="padTypeActions" class="tools"></div>
     </div>
     <span id="penCursor" hidden></span>
@@ -77,19 +79,19 @@
   </div>
   <div id="paintFoot">
     <div id="paintModes" class="tools"></div>
-    <div id="padFrames" class="tools" role="group" aria-label="临时动画帧" hidden></div>
+    <div id="padFrames" class="tools" role="group" aria-label="临时动画帧" data-i18n-aria="html.pad.framesAria" hidden></div>
     <span id="paintSource"></span>
     <span id="paintKind"></span>
-    <div id="paintReadout" data-tip="当前笔压">
-      <meter min="0" max="1" value="0" id="paintPressure" aria-label="当前笔压"></meter>
+    <div id="paintReadout" data-tip="当前笔压" data-i18n-tip="html.pad.pressureTip">
+      <meter min="0" max="1" value="0" id="paintPressure" aria-label="当前笔压" data-i18n-aria="html.pad.pressureAria"></meter>
       <output id="paintPercent">0%</output>
     </div>
     <span id="paintResize" data-i="resize"></span>
   </div>
 </section>
-<div id="toolOptions" popover="auto" aria-label="试画工具设置"></div>
-<div id="padLayers" popover="auto" aria-label="试画图层"></div>
-<div id="paintColorPop" popover="auto" aria-label="选色板">
+<div id="toolOptions" popover="auto" aria-label="试画工具设置" data-i18n-aria="html.pad.toolOptionsAria"></div>
+<div id="padLayers" popover="auto" aria-label="试画图层" data-i18n-aria="html.pad.layersAria"></div>
+<div id="paintColorPop" popover="auto" aria-label="选色板" data-i18n-aria="html.pad.colorPopAria">
   <div id="paintSvBox">
     <canvas id="paintSv" width="192" height="122"></canvas>
     <span id="paintSvPin"></span>
@@ -103,7 +105,7 @@
   </div>
   <div id="paintPopBottom">
     <div id="paintPopTools" class="tools"></div>
-    <input id="paintHex" type="text" aria-label="颜色色值" maxlength="7" spellcheck="false" autocomplete="off">
+    <input id="paintHex" type="text" aria-label="颜色色值" data-i18n-aria="html.pad.hexAria" maxlength="7" spellcheck="false" autocomplete="off">
   </div>
 </div>
 <div id="toast" role="status" hidden></div>

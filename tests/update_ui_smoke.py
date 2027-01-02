@@ -4,12 +4,15 @@ Run with python -B -X utf8 tests/update_ui_smoke.py. No real server, CSP library
 network download, installation or restart is involved.
 """
 import os
+import sys
 import tempfile
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import i18n
 ORIGIN = "http://127.0.0.1:38473/"
 MIME = {"": "text/html", "app.js": "text/javascript", "app.css": "text/css", "mark.svg": "image/svg+xml"}
 
@@ -39,6 +42,11 @@ def run(page):
         if path in MIME:
             return route.fulfill(body=(ROOT / "ui" / (path or "index.html")).read_bytes(),
                                  content_type=MIME[path])
+        if path == "i18n-boot.js":
+            return route.fulfill(body=i18n.boot_script("zh-CN"), content_type="text/javascript; charset=utf-8")
+        if path in i18n.ASSETS:
+            asset = i18n.ROOT / path
+            return route.fulfill(body=asset.read_bytes(), content_type=i18n.ASSETS[path]) if asset.is_file() else route.fulfill(status=404)
         if path != "api" or request.method != "POST":
             errors.append("Unexpected request " + path)
             return route.abort()

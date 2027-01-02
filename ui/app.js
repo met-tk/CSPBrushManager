@@ -242,19 +242,39 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const icon=id=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[id]+'"/></svg>'
 const btn=(i,label,act,disabled=false,cls='')=>'<button type="button" aria-label="'+esc(label)+'" data-tip="'+esc(label)+'" data-act="'+act+'" class="'+cls+'" '+(disabled?'disabled':'')+'>'+icon(i)+'</button>'
 const sep='<span class="sep"></span>'
-const categories={basic:'基础笔尖',mask:'素材笔尖',tex:'纹理',multi:'多笔尖',ribbon:'连续图案',space:'间隔笔尖',dual:'双重笔刷',spray:'喷散',dot:'像素', 'no-tip':'几何近似',unknown:'未知'}
-const toolNames={
- hand:'手掌',rotate:'旋转',zoom:'缩放',eyedropper:'吸管',clone:'复制贴图',gradient:'渐层',liquify:'液化',
- eraser:'橡皮擦',blend:'色彩混合',blur:'模糊',smudge:'指尖涂抹',pixel:'像素笔',watercolor:'混色画笔',
- line:'直线',curve:'曲线',rectangle:'矩形',ellipse:'椭圆',polygon:'多边形',shape:'图形',
- polyline:'折线',spline:'连续曲线',bezier:'三次贝塞尔曲线',quadratic:'二次贝塞尔曲线',selection:'图形选区',selectionPen:'选择笔',
- lassoSelect:'套索选择',polySelect:'折线选择',magneticSelect:'磁性套索',shrinkSelect:'收缩选择',dustSelect:'选择杂点',
- moveTone:'移动网点花样',moveGrid:'移动网格',removeDust:'去除杂点',dustPen:'填充剩余',
- selectionEraser:'选择橡皮擦',autoSelect:'自动选择',fill:'填充',encloseFill:'围住填涂',fillPen:'填充笔',
- lassoFill:'套索填涂',contourFill:'等高线填充',moveLayer:'移动图层',selectLayer:'选择图层',object:'对象',
- frame:'分格',balloon:'对白框',balloonTail:'对白框尾部',divideFrame:'分割分格',focusLines:'集中线',
- speedLines:'流线',text:'文字',vector:'矢量修正',ruler:'尺规',lightTable:'透光桌',timeline:'时间轴'
+const I18N=window.I18N||{
+ LANGUAGES:['zh-CN','ja','en','ko'],
+ NATIVE_NAMES:{'zh-CN':'简体中文',ja:'日本語',en:'English',ko:'한국어'},
+ lang:'zh-CN',
+ t:k=>k,
+ has:()=>false,
+ setLang:async l=>l,
+ onChange:()=>()=>{},
+ applyDom:()=>{},
+ localeTag:()=>'zh-CN'
 }
+const tr=(key,vars)=>I18N.t(key,vars)
+const trBe=text=>I18N.translateBackend?I18N.translateBackend(text):text
+const trHtml=(key,slots,vars)=>{
+ let s=esc(tr(key,vars))
+ for(const [k,html] of Object.entries(slots))s=s.replaceAll('{'+k+'}',html)
+ return s
+}
+const categoryKeys=['basic','mask','tex','multi','ribbon','space','dual','spray','dot','no-tip','unknown']
+const categoryLabel=k=>k&&categoryKeys.includes(k)?tr('app.category.'+k):''
+const toolTypeKeys=[
+ 'hand','rotate','zoom','eyedropper','clone','gradient','liquify',
+ 'eraser','blend','blur','smudge','pixel','watercolor',
+ 'line','curve','rectangle','ellipse','polygon','shape',
+ 'polyline','spline','bezier','quadratic','selection','selectionPen',
+ 'lassoSelect','polySelect','magneticSelect','shrinkSelect','dustSelect',
+ 'moveTone','moveGrid','removeDust','dustPen',
+ 'selectionEraser','autoSelect','fill','encloseFill','fillPen',
+ 'lassoFill','contourFill','moveLayer','selectLayer','object',
+ 'frame','balloon','balloonTail','divideFrame','focusLines',
+ 'speedLines','text','vector','ruler','lightTable','timeline'
+]
+const toolName=k=>k&&toolTypeKeys.includes(k)?tr('app.tool.'+k):''
 const toolAliases={gradient:'渐变 渐层 漸層 gradient',clone:'复制贴图 复制图章 仿制图章 stamp clone',
  liquify:'液化 歪斜 扭曲 liquify',hand:'抓手 平移 hand',rotate:'旋转 旋轉 rotate',eyedropper:'取色 滴管',
  fill:'填充 桶 油漆桶 填色 塗滿 bucket fill',lassoFill:'套索填涂 套索填充 套索涂抹 套索塗抹 lasso fill',
@@ -270,15 +290,15 @@ const toolAliases={gradient:'渐变 渐层 漸層 gradient',clone:'复制贴图 
  moveTone:'移动网点 移動網點 网点图案 tone pattern',lightTable:'透光桌 拷贝台 light table',timeline:'编辑时间轴 时间线 timeline',
  ruler:'尺子 尺規 标尺 ruler',moveGrid:'移动网格 移動網格 grid',vector:'矢量线 向量線 线条修正 vector correct line'}
 const selectionTools=['selection','lassoSelect','polySelect','shrinkSelect','magneticSelect','autoSelect','selectionPen','selectionEraser','dustSelect']
-const shapeLabel=kind=>({rectangle:'矩形',ellipse:'椭圆',polygon:'多边形'}[kind]||'矩形')
+const shapeLabel=kind=>tr('app.shape.'+(['rectangle','ellipse','polygon'].includes(kind)?kind:'rectangle'))
 function areaTerms(n){
- const shape=n.toolType==='selection'?shapeLabel(n.selectShape)+'选择 '+shapeLabel(n.selectShape)+'选区 '+(n.selectShape==='rectangle'?'长方形选择 ':''):''
+ const shape=n.toolType==='selection'?shapeLabel(n.selectShape)+' '+({rectangle:'矩形选择 矩形选区 长方形选择 ',ellipse:'椭圆选择 椭圆选区 ',polygon:'多边形选择 多边形选区 '}[n.selectShape]||'矩形选择 矩形选区 '):''
  return shape+(selectionTools.includes(n.toolType)?' 选区 选择 選區 選擇 selection':'')
 }
 const canPaint=n=>!!n&&(n.kind==='brush'||n.paintable===true)
-const style=n=>n.toolType==='selection'?shapeLabel(n.selectShape)+'选区':toolNames[n.toolType]||categories[n.style]||(n.kind==='other'?'其他工具':'笔刷')
-const source=n=>n.native?'原生预览':n.style||n.toolType==='gradient'?'模拟预览':canPaint(n)?'可试用':'仅供查看'
-const fmt=n=>n.toLocaleString('zh-CN')
+const style=n=>n.toolType==='selection'?tr('app.style.selectionShape',{shape:shapeLabel(n.selectShape)}):toolName(n.toolType)||categoryLabel(n.style)||(n.kind==='other'?tr('app.style.other'):tr('app.style.brush'))
+const source=n=>n.native?tr('app.source.native'):n.style||n.toolType==='gradient'?tr('app.source.approx'):canPaint(n)?tr('app.source.paintable'):tr('app.source.viewOnly')
+const fmt=n=>n.toLocaleString(I18N.localeTag())
 const lower=s=>String(s).normalize('NFKC').toLowerCase()
 const short=n=>n.length>32?n.slice(0,32)+'…':n
 // Geometry is in document CSS pixels. The renderer closes the final segment.
@@ -513,13 +533,13 @@ async function api(cmd,args={}){
    else updateShort(current)
    if(S.writeBlock||rev!==current.rev||!!current.running!==cmd.startsWith('native_')||
       S.conflict||S.test&&cmd.startsWith('native_')){
-     throw Object.assign(Error(S.writeBlock||'状态已改变，请重新核对草稿。'),{writeBlocked:true})
+     throw Object.assign(Error(S.writeBlock||tr('app.err.stateChanged')),{writeBlocked:true})
    }
  }
  let res=await fetch('api',{method:'POST',headers:{'Content-Type':'application/json','X-Brush':'1'},
    body:JSON.stringify({cmd,rev:S?.rev,...args})})
  let j=await res.json()
- if(!res.ok||j.error&&!cmd.startsWith('update_'))throw Object.assign(Error(j.error||'请求失败，请刷新'),{serverStatus:res.status})
+ if(!res.ok||j.error&&!cmd.startsWith('update_'))throw Object.assign(Error(j.error||tr('app.err.requestFailed')),{serverStatus:res.status})
  return j
 }
 function indexData(data){
@@ -550,7 +570,7 @@ function accept(data,initial=false){
  offline=false
 }
 function notifyError(e){
- const msg=e.message==='Failed to fetch'?'本地服务连接中断，请重新打开程序':e.message
+ const msg=e.message==='Failed to fetch'?tr('app.err.serviceLost'):e.message
  if($('dialog').open)$('problem').textContent=msg
  else toast(msg)
 }
@@ -568,7 +588,7 @@ async function action(cmd,extra={},after){
  }catch(e){notifyError(e)}finally{busyOn(false)}
 }
 function edit(ops,label,after){
- if(!ops.length)return notifyError(Error('没有需要变更的内容'))
+ if(!ops.length)return notifyError(Error(tr('app.err.noChanges')))
  return action('edit',{ops,label},after)
 }
 function nativeReady(){
@@ -583,34 +603,34 @@ function updateShort(data){
 let nativeBusy=false
 function nativeFailure(error,started){
  if(error.writeBlocked)return review()
- const desc=error?.message==='Failed to fetch'?'本地服务连接中断':error?.message||'未收到有效结果'
- modal(started?'执行结果待核对':'暂时无法实时应用',
-   '<p role="alert">'+esc(desc)+'</p><p>'+(started?'部分操作可能已经完成。请先在 CSP 核对，再刷新草稿。':'草稿仍保留。请检查 CSP 窗口和分组，或退出 CSP 后写入。')+'</p>',
-   btn('x','关闭并刷新','close',false,'main'))
+ const desc=error?.message==='Failed to fetch'?tr('native.err.serviceLost'):error?.message||tr('native.err.noResult')
+ modal(tr(started?'native.fail.startedTitle':'native.fail.notStartedTitle'),
+   '<p role="alert">'+esc(desc)+'</p><p>'+esc(tr(started?'native.fail.startedBody':'native.fail.notStartedBody'))+'</p>',
+   btn('x',tr('dialog.closeAndRefresh'),'close',false,'main'))
  $('dialogbuttons').firstElementChild.focus()
 }
 async function nativePlan(){
  if(busy||!reviewing||!$('dialog').open||!nativeReady())return
  const rev=S.rev
  busyOn(true)
- modal('核对实时应用','<p class="nativeProgress" role="status">正在检查草稿和 CSP 窗口…</p>')
+ modal(tr('native.plan.checkingTitle'),'<p class="nativeProgress" role="status">'+esc(tr('native.plan.checkingBody'))+'</p>')
  try{
    const plan=await api('native_plan')
    if(!$('dialog').open)return
    if(!nativeReady()||rev!==S.rev||typeof plan.token!=='string'||!plan.token||
        !Number.isSafeInteger(plan.count)||plan.count<1||!Array.isArray(plan.targets)||
        plan.targets.some(t=>!t||typeof t.label!=='string'||typeof t.key!=='string')){
-     throw Error('操作计划已失效，请刷新后重新核对')
+     throw Error(tr('native.plan.invalid'))
    }
    const detail=Array.isArray(plan.instructions)?plan.instructions.join(' '):plan.instructions
-   const list=plan.targets.map(t=>'<li>'+icon(t.kind==='group'?'folder':'pen')+'<span>'+esc(t.label)+'</span></li>').join('')
-   modal('通过 CSP 实时应用 · '+fmt(plan.count)+' 项',
-     '<p>保持目标分组和笔刷行可见。按提示在 CSP 单击选中目标，鼠标停在中间按 <kbd>F8</kbd> 定位，按 <kbd>Esc</kbd> 停止。</p>'+
-     (list?'<ul class="nativeTargets" aria-label="待定位目标" tabindex="0">'+list+'</ul>':'')+
+   const list=plan.targets.map(item=>'<li>'+icon(item.kind==='group'?'folder':'pen')+'<span>'+esc(item.label)+'</span></li>').join('')
+   modal(tr('native.plan.title',{count:fmt(plan.count)}),
+     '<p>'+trHtml('native.plan.intro',{f8:'<kbd>F8</kbd>',esc:'<kbd>Esc</kbd>'})+'</p>'+
+     (list?'<ul class="nativeTargets" aria-label="'+esc(tr('native.plan.targetsAria'))+'" tabindex="0">'+list+'</ul>':'')+
      (detail?'<small class="nativeHint">'+esc(detail)+'</small>':'')+
-     '<p>先备份工具库，再由 CSP 执行。期间会占用鼠标和焦点，请暂停绘画。停止后已完成的操作会保留。</p>'+
-     '<label class="nativeConsent"><input id="nativeAck" type="checkbox">已核对本次操作，允许控制 CSP</label>',
-     btn('undo','返回草稿','review')+btn('check','确认并通过 CSP 执行','ok',true,'main'),
+     '<p>'+esc(tr('native.plan.warning'))+'</p>'+
+     '<label class="nativeConsent"><input id="nativeAck" type="checkbox">'+esc(tr('native.plan.consent'))+'</label>',
+     btn('undo',tr('native.plan.back'),'review')+btn('check',tr('native.plan.confirm'),'ok',true,'main'),
      ()=>{if($('nativeAck')?.checked&&$('dialog').open)nativeApply(plan.token,rev)})
    pendingWrite='native_apply'
    $('nativeAck').onchange=()=>{$('dialogbuttons').querySelector('[data-act="ok"]').disabled=!$('nativeAck').checked||!nativeReady()}
@@ -620,25 +640,30 @@ async function nativePlan(){
 async function nativeApply(token,rev){
  if(busy||!nativeReady()||S.rev!==rev)return
  nativeBusy=true;busyOn(true)
- modal('正在通过 CSP 执行',
-   '<p role="status" class="nativeProgress">请按提示单击选中每一项，鼠标停在中间按 <kbd>F8</kbd>，按 <kbd>Esc</kbd> 停止。</p><small>请等待保存与核对完成，勿关闭管理器。</small>')
+ modal(tr('native.apply.title'),
+   '<p role="status" class="nativeProgress">'+trHtml('native.apply.progress',{f8:'<kbd>F8</kbd>',esc:'<kbd>Esc</kbd>'})+'</p><small>'+esc(tr('native.apply.wait'))+'</small>')
  $('close').replaceChildren()
  try{
    const data=await api('native_apply',{confirm:'native_apply',token})
    const r=data?.nativeResult
    if(!Array.isArray(data?.nodes)||!r||typeof r.complete!=='boolean'||!Number.isSafeInteger(r.verified)||
-      !Number.isSafeInteger(r.total)||r.verified<0||r.total<1||r.verified>r.total)throw Error('没有收到完整的核验结果')
+      !Number.isSafeInteger(r.total)||r.verified<0||r.total<1||r.verified>r.total)throw Error(tr('native.apply.incomplete'))
    accept(data);render()
    const done=r.complete&&r.verified===r.total&&!S.conflict&&!S.steps.length
-   modal(done?'CSP 已完成并核验':'已停止，请核对 CSP',
-     '<p class="nativeSummary" role="status">'+icon(done?'check':'warning')+'已核验 '+fmt(r.verified)+' / '+fmt(r.total)+' 项</p>'+
+   modal(tr(done?'native.apply.doneTitle':'native.apply.stoppedTitle'),
+     '<p class="nativeSummary" role="status">'+icon(done?'check':'warning')+esc(tr('native.apply.verified',{verified:fmt(r.verified),total:fmt(r.total)}))+'</p>'+
      (r.message||data.notice?'<p>'+esc(r.message||data.notice)+'</p>':'')+
-     (done?'':'<p>请先检查 CSP 中的实际结果和剩余草稿，避免重复操作。</p>')+
-     (r.backup?'<small>操作前备份 · 恢复需完全退出 CSP</small><p class="file" id="filename">'+esc(r.backup)+'</p>':''),
-     (r.backup?btn('copy','复制备份路径','copy'):'')+btn('check','关闭并刷新','close',false,'main'))
+     (done?'':'<p>'+esc(tr('native.apply.stoppedHint'))+'</p>')+
+     (r.backup?'<small>'+esc(tr('native.apply.backupNote'))+'</small><p class="file" id="filename">'+esc(r.backup)+'</p>':''),
+     (r.backup?btn('copy',tr('native.apply.copyBackup'),'copy'):'')+btn('check',tr('dialog.closeAndRefresh'),'close',false,'main'))
    $('dialogbuttons').lastElementChild.focus()
  }catch(e){nativeFailure(e,true)}
  finally{nativeBusy=false;busyOn(false)}
+}
+let offlineError=''
+function renderOffline(){
+ $('rows').innerHTML='<div class="waiting">'+esc(trBe(offlineError))+'<br>'+esc(tr('app.offlineRetry'))+'</div>'
+ $('bar').innerHTML=btn('archive',tr('app.bar.snapshot'),'snapshot')+btn('workshop',tr('app.bar.workshop'),'workshop')+paintPad.trigger()
 }
 async function poll(force=false){
  if(busy||polling||($('dialog').open&&!reviewing&&!pendingWrite)||drag)return
@@ -656,7 +681,7 @@ async function poll(force=false){
      if(initial){
        revealNav()
        document.querySelector('.row.active')?.scrollIntoView({block:'nearest'})
-     }else if(force)toast('已重新读取 CSP 工具库')
+     }else if(force)toast(tr('app.toast.refreshed'))
    }else updateShort(data)
    if((reviewing||pendingWrite)&&$('dialog').open&&((reviewing&&data.nodes)||rev!==S.rev||
        wasRunning!==data.running||wasBlocked!==(S.writeBlock||''))){
@@ -669,8 +694,9 @@ async function poll(force=false){
  }catch(e){
    offline=true
    if(!S){
-     $('rows').innerHTML='<div class="waiting">'+esc(e.message)+'<br>正在重试… 点击左上角标志或按 Ctrl + , 指定工具库。</div>'
-     if(!$('bar').querySelector('[data-act="snapshot"]'))$('bar').innerHTML=btn('archive','备份与恢复笔刷配置','snapshot')+btn('workshop','笔刷工坊  Ctrl Shift B','workshop')+paintPad.trigger()
+     offlineError=e.message
+     $('rows').innerHTML='<div class="waiting">'+esc(e.message)+'<br>'+esc(tr('app.offlineRetry'))+'</div>'
+     if(!$('bar').querySelector('[data-act="snapshot"]'))$('bar').innerHTML=btn('archive',tr('app.bar.snapshot'),'snapshot')+btn('workshop',tr('app.bar.workshop'),'workshop')+paintPad.trigger()
    }
    else renderBar()
    if(force)notifyError(e)
@@ -725,10 +751,10 @@ function openTool(id){
 function renderPalette(){
  const tool=currentTool(),rail=$('rail'),shelf=$('shelf')
  const list=[by.get(S.root),...kids.get(S.root).filter(n=>!n.hidden||available.get(n.id))]
- rail.innerHTML=list.map(t=>{
-   const on=!q&&tool.id===t.id,label=esc(t.name||'全部笔刷')
-   return '<button data-tool="'+t.id+'" aria-label="'+label+'" aria-pressed="'+on+'" data-tip="'+label+
-    '" data-detail="'+fmt(available.get(t.id))+' 个可试用工具" class="'+(on?'on':'')+'">'+toolGlyph(t)+'</button>'
+ rail.innerHTML=list.map(item=>{
+   const on=!q&&tool.id===item.id,label=esc(item.name||tr('app.allBrushes'))
+   return '<button data-tool="'+item.id+'" aria-label="'+label+'" aria-pressed="'+on+'" data-tip="'+label+
+    '" data-detail="'+esc(tr('app.palette.paintableCount',{count:fmt(available.get(item.id))}))+'" class="'+(on?'on':'')+'">'+toolGlyph(item)+'</button>'
  }).join('')
  const groups=tool.kind!=='tool'||q?[]:kids.get(tool.id).filter(g=>!g.hidden||available.get(g.id)||g.id===group)
  const changed=shelf.dataset.tool!==tool.id
@@ -737,8 +763,8 @@ function renderPalette(){
  shelf.innerHTML=groups.map(g=>{
    const active=g.id===group
    return '<div role="tab" tabindex="'+(active||group===tool.id&&g===groups[0]?0:-1)+'" aria-selected="'+active+
-    '" aria-controls="rows" data-nav="'+g.id+'" data-tip="'+esc(g.name)+'" data-detail="'+fmt(available.get(g.id))+
-    ' 个可试用工具" class="group'+(active?' current':'')+'" draggable="'+(!g.hidden&&!S.conflict)+'">'+
+    '" aria-controls="rows" data-nav="'+g.id+'" data-tip="'+esc(g.name)+'" data-detail="'+esc(tr('app.palette.paintableCount',{count:fmt(available.get(g.id))}))+
+    '" class="group'+(active?' current':'')+'" draggable="'+(!g.hidden&&!S.conflict)+'">'+
     toolGlyph(g)+'<span>'+esc(g.name)+'</span></div>'
  }).join('')
  if(changed)shelf.scrollTop=0
@@ -760,69 +786,70 @@ function navItem(n,level){
  return '<div class="navitem '+(current?'current ':'')+level+'" tabindex="0" role="treeitem" aria-selected="'+current+'" '+(isTool?'aria-expanded="'+op+'"':'')+
  ' data-nav="'+n.id+'" '+(n.kind==='group'&&!n.hidden?'draggable="true"':'')+'>'+
  (isTool?'<span class="arrow">'+icon(op?'open':'next')+'</span>':'')+
- (isTool||level==='all'?toolGlyph(n):icon('folder'))+'<span>'+esc(n.name||'全部笔刷')+'</span><small>'+fmt(count)+'</small></div>'
+ (isTool||level==='all'?toolGlyph(n):icon('folder'))+'<span>'+esc(n.name||tr('app.allBrushes'))+'</span><small>'+fmt(count)+'</small></div>'
 }
 function renderTree(){
  renderPalette()
  let nav=navItem(by.get(S.root),'all')
- for(const t of kids.get(S.root)){
-   if(!available.get(t.id)&&!allTools&&t.id!==currentTool().id)continue
-   nav+=navItem(t,'tool')
-   if(expanded.has(t.id))for(const g of kids.get(t.id)){
+ for(const item of kids.get(S.root)){
+   if(!available.get(item.id)&&!allTools&&item.id!==currentTool().id)continue
+   nav+=navItem(item,'tool')
+   if(expanded.has(item.id))for(const g of kids.get(item.id)){
      if(available.get(g.id)||allTools||g.id===group)nav+=navItem(g,'group')
    }
  }
  $('tree').innerHTML=nav
- $('folders').innerHTML=btn('target',follow?'停止跟随 CSP 当前笔刷':'定位并跟随 CSP 当前笔刷','locate',false,follow?'on':'')+
- btn('show',allTools?'只列可试用的分组':'列出所有工具组','more',false,allTools?'on':'')+
- btn('collapse','折叠工具组','collapse')+btn('x','收起分组树','left')
+ $('folders').innerHTML=btn('target',tr(follow?'app.tree.unfollow':'app.tree.follow'),'locate',false,follow?'on':'')+
+ btn('show',tr(allTools?'app.tree.paintableGroupsOnly':'app.tree.allGroups'),'more',false,allTools?'on':'')+
+ btn('collapse',tr('app.tree.collapse'),'collapse')+btn('x',tr('app.tree.close'),'left')
 }
 function renderBar(){
  const dirty=S.steps.length>0
  $('sync').className=offline||S.conflict?'bad':S.running?'watch':'ready'
- $('sync').lastElementChild.textContent=offline?'连接中断':S.conflict?'布局冲突':S.test?'外部工具库':S.running?'CSP 运行中':'CSP 已退出'
- $('sync').dataset.tip=offline?'同步暂停，正在重试':S.conflict?'核对草稿后重新预演':S.test?'退出 CSP 后可写入所选文件，应用前请核对路径':S.running?'可通过 CSP 界面应用草稿，退出后可直接写入':'应用前自动备份工具库'
+ $('sync').lastElementChild.textContent=tr(offline?'app.sync.offline':S.conflict?'app.sync.conflict':S.test?'app.sync.test':S.running?'app.sync.running':'app.sync.exited')
+ $('sync').dataset.tip=tr(offline?'app.sync.tip.offline':S.conflict?'app.sync.tip.conflict':S.test?'app.sync.tip.test':S.running?'app.sync.tip.running':'app.sync.tip.exited')
  if(S.writeBlock){
    $('sync').className='bad restricted'
-   $('sync').dataset.tip=$('sync').lastElementChild.textContent+' · '+S.writeBlock
-   $('sync').lastElementChild.textContent='写入受限'
+   $('sync').dataset.tip=$('sync').lastElementChild.textContent+' · '+trBe(S.writeBlock)
+   $('sync').lastElementChild.textContent=tr('app.sync.restricted')
  }
- $('bar').innerHTML=btn('undo','撤销  Ctrl Z','undo',!dirty||S.conflict)+btn('redo','重做  Ctrl Y','redo',!S.redo||S.conflict)+sep+
- btn('refresh','重新读取  F5','refresh')+
- btn('archive','备份与恢复笔刷配置','snapshot',false,snapshotActive()?'on':'')+
- btn('tray','草稿与备份  Ctrl S','review',false,dirty?'has':'')+
- btn('save',S.writeBlock?'核对草稿与写入限制':S.conflict?'核对布局冲突':S.running?'核对草稿并通过 CSP 应用':'预览并应用到 CSP','review',!dirty&&!S.conflict,'main')+sep+
- btn('workshop','笔刷工坊  Ctrl Shift B','workshop')+paintPad.trigger()+btn('right','显示或收起笔刷详情','right')
- $('pending').textContent=S.conflict?'草稿待核对':dirty?S.steps.length+' 步草稿已保存':'无待应用变更'
+ $('bar').innerHTML=btn('undo',tr('app.bar.undo'),'undo',!dirty||S.conflict)+btn('redo',tr('app.bar.redo'),'redo',!S.redo||S.conflict)+sep+
+ btn('refresh',tr('app.bar.refresh'),'refresh')+
+ btn('archive',tr('app.bar.snapshot'),'snapshot',false,snapshotActive()?'on':'')+
+ btn('tray',tr('app.bar.review'),'review',false,dirty?'has':'')+
+ btn('save',tr(S.writeBlock?'app.bar.saveBlocked':S.conflict?'app.bar.saveConflict':S.running?'app.bar.saveRunning':'app.bar.saveApply'),'review',!dirty&&!S.conflict,'main')+sep+
+ btn('workshop',tr('app.bar.workshop'),'workshop')+paintPad.trigger()+btn('right',tr('app.bar.toggleRight'),'right')
+ $('pending').textContent=S.conflict?tr('app.pending.conflict'):dirty?tr('app.pending.saved',{count:S.steps.length}):tr('app.pending.none')
  $('pending').className=dirty?'dirty':''
  $('warning').hidden=!S.conflict&&!S.warnings.length
- $('warning').innerHTML=S.conflict?'CSP 的分组或名称已变动，正在显示最新布局。请在草稿中核对后重新预演。'+btn('tray','核对草稿','review'):esc(S.warnings.join(' · '))
+ $('warning').innerHTML=S.conflict?esc(tr('app.warning.conflict'))+btn('tray',tr('app.warning.reviewDraft'),'review'):esc(S.warnings.map(trBe).join(' · '))
 }
 function renderActions(){
  const n=targets().length,disabled=!n||S.conflict,sort=!activeGroup()||S.conflict
- $('actions').innerHTML=btn('rename','批量重命名  F2','rename',disabled)+btn('move','移动到分组  Ctrl M','move',disabled)+
- btn('folderadd','将所选笔刷移至新组','group',disabled)+sep+btn('up','上移  Alt ↑','up',sort||!n)+btn('down','下移  Alt ↓','down',sort||!n)+
- btn('sort','分组排序','sort',sort||visible.filter(editable).length<2)+sep+
- btn('filter','按笔刷类型或预览来源筛选','filter',false,filter?'on':'')
- $('selection').textContent=n?'已选 '+fmt(n)+' 支':''
- $('total').textContent='笔刷总数  '+fmt(counts.get(S.root))
+ $('actions').innerHTML=btn('rename',tr('app.actions.rename'),'rename',disabled)+btn('move',tr('app.actions.move'),'move',disabled)+
+ btn('folderadd',tr('app.actions.group'),'group',disabled)+sep+btn('up',tr('app.actions.up'),'up',sort||!n)+btn('down',tr('app.actions.down'),'down',sort||!n)+
+ btn('sort',tr('app.actions.sort'),'sort',sort||visible.filter(editable).length<2)+sep+
+ btn('filter',tr('app.actions.filter'),'filter',false,filter?'on':'')
+ $('selection').textContent=n?tr('app.footer.selected',{count:fmt(n)}):''
+ $('total').textContent=tr('app.footer.total',{count:fmt(counts.get(S.root))})
  const size=visible.filter(editable).length
- $('allBox').innerHTML='<input type="checkbox" aria-label="全选当前笔刷" data-tip="全选当前笔刷" data-key="Ctrl A" id="checkAll" '+(!size?'disabled':'')+'>'
+ const selectAllTip=esc(tr('app.actions.selectAll'))
+ $('allBox').innerHTML='<input type="checkbox" aria-label="'+selectAllTip+'" data-tip="'+selectAllTip+'" data-key="Ctrl A" id="checkAll" '+(!size?'disabled':'')+'>'
  $('checkAll').checked=n>0&&size===n;$('checkAll').indeterminate=n>0&&n<size
  const tiles=document.body.classList.contains('tiles')
- $('viewbar').innerHTML=btn('contrast',light?'切换为深色预览':'切换为浅色预览','light',false,light?'on':'')+sep+
-  btn('gridview','笔触网格','tiles',false,tiles?'on':'')+btn('listview','详细列表','list',false,tiles?'':'on')
+ $('viewbar').innerHTML=btn('contrast',tr(light?'app.view.darkPreview':'app.view.lightPreview'),'light',false,light?'on':'')+sep+
+  btn('gridview',tr('app.view.tiles'),'tiles',false,tiles?'on':'')+btn('listview',tr('app.view.list'),'list',false,tiles?'':'on')
  $('viewbar').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.classList.contains('on')))
 }
 function crumb(){
  const n=by.get(group),g=n.kind==='group'
- const title=q?'搜索结果':n.name||'全部笔刷'
- const info=fmt(visible.length)+' 个子工具，含 '+fmt(visible.filter(x=>x.kind==='brush').length)+' 支笔刷'
- $('crumb').innerHTML=btn('left','展开或收起分组树','left')+
+ const title=q?tr('app.crumb.searchResults'):n.name||tr('app.allBrushes')
+ const info=tr('app.crumb.info',{total:fmt(visible.length),brushes:fmt(visible.filter(x=>x.kind==='brush').length)})
+ $('crumb').innerHTML=btn('left',tr('app.crumb.toggleLeft'),'left')+
  (g&&!q?'<span class="anc">'+esc(by.get(n.parent).name)+icon('next')+'</span>':'')+
- '<b data-tip="'+esc(title)+'">'+esc(title)+'</b><small data-tip="'+info+'">'+fmt(visible.length)+'</small>'+
- (g&&!q?btn('write','重命名分组','renamegroup',S.conflict):'')+
- (filter?btn('x','清除筛选','clearfilter'):'')
+ '<b data-tip="'+esc(title)+'">'+esc(title)+'</b><small data-tip="'+esc(info)+'">'+fmt(visible.length)+'</small>'+
+ (g&&!q?btn('write',tr('app.crumb.renameGroup'),'renamegroup',S.conflict):'')+
+ (filter?btn('x',tr('app.crumb.clearFilter'),'clearfilter'):'')
 }
 function findRows(){
  const words=lower(q).split(/\s+/)
@@ -831,7 +858,7 @@ function findRows(){
    if(!canPaint(n)&&(q||group===S.root)&&!allTools)return false
    if(filter==='native'?!n.native:filter==='estimate'?n.native||!hasPreview(n):filter&&n.style!==filter&&n.toolType!==filter)return false
    if(q){
-     const value=lower([path(n),...(n.refs||[]).flat(),style(n),categories[n.style],toolAliases[n.toolType],areaTerms(n)].join(' '))
+     const value=lower([path(n),...(n.refs||[]).flat(),style(n),categoryLabel(n.style),toolAliases[n.toolType],areaTerms(n)].join(' '))
      return words.every(w=>value.includes(w))
    }
    return group===S.root||n.parent===group||by.get(n.parent).parent===group
@@ -855,14 +882,14 @@ function renderRows(reset=false){
  const html=visible.map(n=>{
    const id=n.id, writable=editable(n),sel=selected.has(id),par=by.get(n.parent)
    return '<div class="row grid '+(id===focusId?'active ':'')+(sel?'picked ':'')+(writable?'':'other')+'" id="r'+id+'" role="option" aria-selected="'+sel+'" data-id="'+id+'" draggable="'+(writable&&!S.conflict)+'">'+
-    '<span class="cell">'+(writable?'<input type="checkbox" tabindex="-1" aria-label="选择 '+esc(n.name)+'" '+(sel?'checked':'')+'>':icon('layers'))+'</span>'+
+    '<span class="cell">'+(writable?'<input type="checkbox" tabindex="-1" aria-label="'+esc(tr('app.row.select',{name:n.name}))+'" '+(sel?'checked':'')+'>':icon('layers'))+'</span>'+
     '<div class="sample">'+photo(n)+'</div><div class="names" data-tip="'+esc(path(n))+'"><span>'+esc(n.name)+'</span>'+
     (nested?'<small>'+esc(by.get(par.parent).name+' / '+par.name)+'</small>':'')+'</div>'+
-    '<span class="styleCol">'+style(n)+'</span><span class="marks">'+(n.locked?icon('lock'):'')+
-    (hasPreview(n)?'<i data-tip="'+source(n)+'" class="'+(n.native?'':'approx')+'"></i>':'')+'</span></div>'
+    '<span class="styleCol">'+esc(style(n))+'</span><span class="marks">'+(n.locked?icon('lock'):'')+
+    (hasPreview(n)?'<i data-tip="'+esc(source(n))+'" class="'+(n.native?'':'approx')+'"></i>':'')+'</span></div>'
  }).join('')
- $('rows').innerHTML=html||'<div class="waiting">'+icon('search')+'没有匹配的笔刷'+
-   (q||filter?btn('x','清除搜索和筛选','resetSearch'):'')+'</div>'
+ $('rows').innerHTML=html||'<div class="waiting">'+icon('search')+esc(tr('app.rows.empty'))+
+   (q||filter?btn('x',tr('app.rows.resetSearch'),'resetSearch'):'')+'</div>'
  showRamps($('rows'))
  if(reset)$('rows').scrollTop=0
  $('rows').setAttribute('aria-activedescendant',focusId?'r'+focusId:'')
@@ -884,23 +911,23 @@ function openGroup(id,focus,select=false){
 function inspect(){
  const n=by.get(focusId)
  paintPad.selection(n)
- $('inspectbar').innerHTML=btn('workshop','复制到笔刷工坊','workshop')+btn('target',follow?'停止跟随 CSP 当前笔刷':'定位并跟随 CSP 当前笔刷','locate',!by.has(S.current),follow?'on':'')+btn('x','收起详情','right')
- if(!n){$('inspector').innerHTML='<div class="waiting">'+icon('brush')+'未选择笔刷</div>';return}
- const fact=(label,v,pct)=>'<div class="fact"><span>'+label+'</span>'+
-   (pct==null?'':'<meter min="0" max="100" aria-label="'+label+'" value="'+esc(pct)+'"></meter>')+'<b>'+esc(v)+'</b></div>'
+ $('inspectbar').innerHTML=btn('workshop',tr('inspect.copyToWorkshop'),'workshop')+btn('target',tr(follow?'app.tree.unfollow':'app.tree.follow'),'locate',!by.has(S.current),follow?'on':'')+btn('x',tr('inspect.close'),'right')
+ if(!n){$('inspector').innerHTML='<div class="waiting">'+icon('brush')+esc(tr('inspect.empty'))+'</div>';return}
+ const fact=(label,v,pct)=>'<div class="fact"><span>'+esc(label)+'</span>'+
+   (pct==null?'':'<meter min="0" max="100" aria-label="'+esc(label)+'" value="'+esc(pct)+'"></meter>')+'<b>'+esc(v)+'</b></div>'
  let html='<div class="detail"><h2>'+toolGlyph(n)+'<span>'+esc(n.name)+'</span></h2><small>'+esc(path(n).split(' / ').slice(0,2).join(' / '))+'</small>'+
- '<div class="large '+(light?'light':'')+'">'+photo(n,true)+'</div><div class="meta">'+style(n)+'<span><i class="'+(n.native?'':'approx')+'"></i>'+source(n)+'</span></div></div>'
+ '<div class="large '+(light?'light':'')+'">'+photo(n,true)+'</div><div class="meta">'+esc(style(n))+'<span><i class="'+(n.native?'':'approx')+'"></i>'+esc(source(n))+'</span></div></div>'
  if(n.style){
-  html+='<div class="facts">'+fact('笔刷尺寸',n.size?n.size+' '+n.unit:'—')+fact('不透明度',n.opacity==null?'—':n.opacity+'%',n.opacity)+fact('笔刷浓度',n.flow==null?'—':n.flow+'%',n.flow)+fact('双重笔刷',n.dual?'启用':'关闭')+'</div>'
+  html+='<div class="facts">'+fact(tr('inspect.fact.size'),n.size?n.size+' '+n.unit:'—')+fact(tr('inspect.fact.opacity'),n.opacity==null?'—':n.opacity+'%',n.opacity)+fact(tr('inspect.fact.flow'),n.flow==null?'—':n.flow+'%',n.flow)+fact(tr('inspect.fact.dual'),tr(n.dual?'inspect.enabled':'inspect.disabled'))+'</div>'
   for(const [slot,refs] of (n.refs||[]).entries()){
     if(!refs.length&&slot>0)continue
-    html+='<div class="material"><h3>'+['笔尖','纹理','第二笔尖','第二纹理'][slot]+' <small>'+refs.length+'</small></h3>'
-    if(!refs.length)html+='<small>'+(n.style==='no-tip'?'素材引用为空，使用几何近似':'内置笔尖')+'</small>'
+    html+='<div class="material"><h3>'+esc(tr('inspect.slot.'+slot))+' <small>'+refs.length+'</small></h3>'
+    if(!refs.length)html+='<small>'+esc(tr(n.style==='no-tip'?'inspect.noTipRef':'inspect.builtinTip'))+'</small>'
     html+='<div class="refs">'+refs.map((name,i)=>'<button data-act="material" data-slot="'+slot+'" data-index="'+i+'" aria-label="'+esc(name)+'" data-tip="'+esc(name)+'"><img loading="lazy" alt="" src="img/'+S.preview+'/'+n.id+'/'+slot+'/'+i+'"></button>').join('')+'</div>'
     if(refs.length===1)html+='<small>'+esc(refs[0])+'</small>'
     html+='</div>'
   }
- }else if(!canPaint(n))html+='<div class="facts">仅供查看</div>'
+ }else if(!canPaint(n))html+='<div class="facts">'+esc(tr('app.source.viewOnly'))+'</div>'
  $('inspector').innerHTML=html;showRamps($('inspector'));$('inspector').scrollTop=0
 }
 
@@ -908,7 +935,7 @@ function modal(title,html,buttons='',ok=null){
  hideTip()
  reviewing=false;pendingWrite=''
  $('title').textContent=title
- $('close').innerHTML=settingsDraft?btn('chevronLeft','返回设置','update_back'):btn('x','关闭','close')
+ $('close').innerHTML=settingsDraft?btn('chevronLeft',tr('dialog.backToSettings'),'update_back'):btn('x',tr('dialog.close'),'close')
  $('content').innerHTML=html+'<div id="problem" role="alert"></div>'
  $('dialogbuttons').innerHTML=buttons
  $('dialogbuttons').hidden=!buttons
@@ -918,16 +945,16 @@ function modal(title,html,buttons='',ok=null){
  const first=$('content').querySelector('input,select')
  if(first){first.focus();if(first.type==='text')first.select()}
 }
-const okBtn=(tip='确认',cls='main')=>btn('check',tip,'ok',false,cls)
-const field=(id,label,value='',ph='')=>'<label>'+label+'<input type="text" maxlength="128" autocomplete="off" id="'+id+'" value="'+esc(value)+'" placeholder="'+esc(ph)+'"></label>'
+const okBtn=(tip=tr('dialog.ok'),cls='main')=>btn('check',tip,'ok',false,cls)
+const field=(id,label,value='',ph='')=>'<label>'+esc(label)+'<input type="text" maxlength="128" autocomplete="off" id="'+id+'" value="'+esc(value)+'" placeholder="'+esc(ph)+'"></label>'
 function rename(list){
  if(!list.length)return
  let one=list.length===1
- const html=one?field('newName','名称',list[0].name):
- '<div class="pair">'+field('prefix','前缀')+field('suffix','后缀')+field('find','查找', '', '按原文匹配')+field('replace','替换为')+
- field('format','名称模板','{name}','{name} 原名  {n} 序号')+'<label>起始序号<input id="number" type="number" min="0" max="99999" value="1"></label></div><small>{name} 原名　{n} 序号　{nnn} 三位序号</small><div class="changes" id="renames"></div>'
+ const html=one?field('newName',tr('dialog.rename.name'),list[0].name):
+ '<div class="pair">'+field('prefix',tr('dialog.rename.prefix'))+field('suffix',tr('dialog.rename.suffix'))+field('find',tr('dialog.rename.find'),'',tr('dialog.rename.findPlaceholder'))+field('replace',tr('dialog.rename.replace'))+
+ field('format',tr('dialog.rename.format'),'{name}',tr('dialog.rename.formatPlaceholder'))+'<label>'+esc(tr('dialog.rename.startNumber'))+'<input id="number" type="number" min="0" max="99999" value="1"></label></div><small>'+esc(tr('dialog.rename.templateHint'))+'</small><div class="changes" id="renames"></div>'
  let ops=[]
- modal(one?'重命名':'批量重命名 · '+list.length,html,okBtn('确认重命名'),()=>edit(ops,one?'重命名 '+short(list[0].name)+' → '+short(ops[0]?.name||''):'重命名 '+ops.length+' 支笔刷'))
+ modal(one?tr('dialog.rename.title'):tr('dialog.rename.batchTitle',{count:list.length}),html,okBtn(tr('dialog.rename.confirm')),()=>edit(ops,one?tr('dialog.rename.stepOne',{from:short(list[0].name),to:short(ops[0]?.name||'')}):tr('dialog.rename.stepBatch',{count:ops.length})))
  function update(){
    ops=list.map((n,i)=>{
      let name=n.name
@@ -951,9 +978,9 @@ function moveOps(list,parent,before=null,extra=[]){
  const same=ids.every(i=>by.get(i).parent===parent)
  let dest=by.get(parent)?.name||extra[0]?.name
  if(list[0].kind==='group'){
-   return edit([{op:'move',ids,parent,before}],'调整分组顺序 · '+list[0].name,()=>openGroup(list[0].id))
+   return edit([{op:'move',ids,parent,before}],tr('dialog.move.stepGroupOrder',{name:list[0].name}),()=>openGroup(list[0].id))
  }
- return edit([...extra,{op:'move',ids,parent,before}],(same?'调整顺序 · ':'移动至 ')+dest+' · '+ids.length+' 支',()=>{
+ return edit([...extra,{op:'move',ids,parent,before}],tr(same?'dialog.move.stepReorder':'dialog.move.stepMove',{dest,count:ids.length}),()=>{
    if(!same||from!==group||!activeGroup())openGroup(parent,ids[0])
    focusId=ids[0];selected=new Set(ids);anchor=ids[0]
    requestAnimationFrame(()=>$('r'+focusId)?.scrollIntoView({block:'nearest'}))
@@ -962,14 +989,14 @@ function moveOps(list,parent,before=null,extra=[]){
 function destination(create=false){
  const list=targets();if(!list.length)return
  const parent=by.get(list[0].parent)
- const tools=kids.get(S.root).filter(t=>!t.hidden)
- const options=tools.map(t=>create?'<option value="'+t.id+'" '+(t.id===parent.parent?'selected':'')+'>'+esc(t.name)+'</option>':
- '<optgroup label="'+esc(t.name)+'">'+kids.get(t.id).filter(g=>!g.hidden).map(g=>'<option value="'+g.id+'" '+(g.id===parent.id?'selected':'')+'>'+esc(t.name+' / '+g.name)+'</option>').join('')+'</optgroup>').join('')
- modal((create?'新建分组':'移动笔刷')+' · '+list.length,
- '<label>'+(create?'所属工具':'目标分组')+'<select id="dest">'+options+'</select></label>'+
- (create?field('gname','新分组名称'):'<label>插入位置<select id="place"><option value="last">末尾</option><option value="first">开头</option></select></label>')+
+ const tools=kids.get(S.root).filter(item=>!item.hidden)
+ const options=tools.map(item=>create?'<option value="'+item.id+'" '+(item.id===parent.parent?'selected':'')+'>'+esc(item.name)+'</option>':
+ '<optgroup label="'+esc(item.name)+'">'+kids.get(item.id).filter(g=>!g.hidden).map(g=>'<option value="'+g.id+'" '+(g.id===parent.id?'selected':'')+'>'+esc(item.name+' / '+g.name)+'</option>').join('')+'</optgroup>').join('')
+ modal(tr(create?'dialog.move.titleCreate':'dialog.move.titleMove',{count:list.length}),
+ '<label>'+esc(tr(create?'dialog.move.parentTool':'dialog.move.targetGroup'))+'<select id="dest">'+options+'</select></label>'+
+ (create?field('gname',tr('dialog.move.newGroupName')):'<label>'+esc(tr('dialog.move.insertPos'))+'<select id="place"><option value="last">'+esc(tr('dialog.move.posLast'))+'</option><option value="first">'+esc(tr('dialog.move.posFirst'))+'</option></select></label>')+
  '<div class="mini">'+list.slice(0,6).map(n=>'<span>'+esc(n.name)+'</span>').join('')+(list.length>6?'…':'')+'</div>',
- btn(create?'move':'folderadd',create?'移至已有组':'新建分组',create?'move':'group')+okBtn('确认移动'),()=>{
+ btn(create?'move':'folderadd',tr(create?'dialog.move.switchToMove':'dialog.move.switchToCreate'),create?'move':'group')+okBtn(tr('dialog.move.confirm')),()=>{
   const d=$('dest').value
   if(create){
     const id=crypto.randomUUID().replaceAll('-','')
@@ -990,13 +1017,13 @@ function nudge(delta){
     ops.push({op:'move',ids:[n.id],parent:group,before:delta<0?neighbor.id:order[i+2]?.id||null})
     order[i+delta]=n;order[i]=neighbor
  }
- if(ops.length)edit(ops,'调整顺序 · '+by.get(group).name,()=>requestAnimationFrame(()=>$('r'+focusId)?.scrollIntoView({block:'nearest'})))
+ if(ops.length)edit(ops,tr('dialog.nudge.step',{name:by.get(group).name}),()=>requestAnimationFrame(()=>$('r'+focusId)?.scrollIntoView({block:'nearest'})))
 }
 function sortDialog(){
  let list=visible.filter(editable)
  if(list.length<2)return
- modal('分组排序 · '+by.get(group).name,'<label>笔刷顺序<select id="order"><option>名称升序</option><option>名称降序</option><option>笔刷类型</option><option>反转原顺序</option></select></label><small>本组全部 '+list.length+' 支笔刷，其他工具保持原位。</small>',okBtn('按此顺序整理'),()=>{
-   const compare=new Intl.Collator('zh-CN',{numeric:true}).compare
+ modal(tr('dialog.sort.title',{name:by.get(group).name}),'<label>'+esc(tr('dialog.sort.orderLabel'))+'<select id="order"><option>'+esc(tr('dialog.sort.nameAsc'))+'</option><option>'+esc(tr('dialog.sort.nameDesc'))+'</option><option>'+esc(tr('dialog.sort.brushType'))+'</option><option>'+esc(tr('dialog.sort.reverse'))+'</option></select></label><small>'+esc(tr('dialog.sort.note',{count:list.length}))+'</small>',okBtn(tr('dialog.sort.confirm')),()=>{
+   const compare=new Intl.Collator(I18N.localeTag(),{numeric:true}).compare
    let k=$('order').selectedIndex
    if(k===3)list.reverse()
    else list.sort((a,b)=>k===2?compare(style(a),style(b)):compare(a.name,b.name)*(k===0?1:-1))
@@ -1006,67 +1033,66 @@ function sortDialog(){
      if(editable(n))ops.push({op:'move',ids:[n.id],parent:group,before:after})
      after=n.id
    }
-   edit(ops,'分组排序 · '+by.get(group).name)
+   edit(ops,tr('dialog.sort.title',{name:by.get(group).name}))
  })
 }
 function filterDialog(){
- const types=Object.fromEntries(Object.entries(toolNames).filter(([k])=>S.nodes.some(n=>n.toolType===k&&canPaint(n))))
- modal('筛选工具','<label>显示范围<select id="type">'+Object.entries({'':'全部',native:'原生预览',estimate:'模拟预览',...types,...categories}).map(([k,v])=>'<option value="'+k+'" '+(k===filter?'selected':'')+'>'+v+'</option>').join('')+'</select></label>',okBtn('应用筛选'),()=>{
+ const types=Object.fromEntries(toolTypeKeys.filter(k=>S.nodes.some(n=>n.toolType===k&&canPaint(n))).map(k=>[k,toolName(k)]))
+ const cats=Object.fromEntries(categoryKeys.map(k=>[k,categoryLabel(k)]))
+ modal(tr('dialog.filter.title'),'<label>'+esc(tr('dialog.filter.scopeLabel'))+'<select id="type">'+Object.entries({'':tr('dialog.filter.all'),native:tr('app.source.native'),estimate:tr('app.source.approx'),...types,...cats}).map(([k,v])=>'<option value="'+k+'" '+(k===filter?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>',okBtn(tr('dialog.filter.confirm')),()=>{
    filter=$('type').value;$('dialog').close();selected.clear();render(true)
  })
 }
 function review(){
  const conflict=S.conflict,blocked=offline||S.running||conflict||!!S.writeBlock
- let text=conflict?'工具库已有不同的分组、顺序或名称。可在最新布局上重新预演草稿，原有重做记录将清空。':
-   S.running?(S.test?'外部工具库仅支持退出 CSP 后写入，请核对下方路径。':S.steps.length?'可通过 CSP 界面改名、排序和跨组移动。直接写入或恢复备份需先退出 CSP。':'正在跟踪 CSP 已保存的变化。'):
-   S.steps.length?'应用前会备份原工具库。重新启动 CSP 后查看变化。':'没有待应用的变更。'
+ let text=tr(conflict?'dialog.review.conflictText':
+   S.running?(S.test?'dialog.review.runningTestText':S.steps.length?'dialog.review.runningStepsText':'dialog.review.runningIdleText'):
+   S.steps.length?'dialog.review.exitedStepsText':'dialog.review.exitedIdleText')
  let rows=S.steps.map((b,i)=>'<details><summary>'+String(i+1).padStart(2,'0')+'　'+esc(b.label)+'</summary>'+
-   b.ops.map(o=>'<p>'+esc(o.op==='move'?'移至 '+(by.get(o.parent)?.name||'新分组')+' · '+o.ids.map(id=>by.get(id)?.name||id).join('、')+(o.before?' · 放在「'+(by.get(o.before)?.name||'目标')+'」前':' · 末尾'):o.op==='group'?'新增 '+o.name:(b.names?.[o.id]||'原名')+' → '+o.name)+'</p>').join('')+'</details>').join('')
- const restriction=S.writeBlock?'<p class="writeLimit" role="alert">'+icon('warning')+'<span>'+esc(S.writeBlock)+'</span></p>':''
- modal('草稿与备份',restriction+'<div class="changes">'+rows+'</div>'+(!restriction||conflict?'<p>'+text+'</p>':'')+
-   (S.restore?'<small>写入前工具库备份　'+esc(S.restore)+'</small>':'')+'<p class="file">'+esc(S.source)+'</p>',
-   btn('trash','放弃草稿','discard',!S.steps.length&&!S.redo,'danger')+
-   btn('restore','还原上次写入前的工具库','restore',blocked||!S.restore||!!S.steps.length||!!S.redo)+
-   btn('export','另存工具库副本','export',conflict||offline)+
+   b.ops.map(o=>'<p>'+esc(o.op==='move'?tr('dialog.review.opMove',{dest:by.get(o.parent)?.name||tr('dialog.review.newGroup'),items:o.ids.map(id=>by.get(id)?.name||id).join(tr('dialog.review.listSep')),pos:o.before?tr('dialog.review.beforeTarget',{target:by.get(o.before)?.name||tr('dialog.review.target')}):tr('dialog.review.atEnd')}):o.op==='group'?tr('dialog.review.opGroup',{name:o.name}):tr('dialog.review.opRename',{from:b.names?.[o.id]||tr('dialog.review.originalName'),to:o.name}))+'</p>').join('')+'</details>').join('')
+ const restriction=S.writeBlock?'<p class="writeLimit" role="alert">'+icon('warning')+'<span>'+esc(trBe(S.writeBlock))+'</span></p>':''
+ modal(tr('dialog.review.title'),restriction+'<div class="changes">'+rows+'</div>'+(!restriction||conflict?'<p>'+esc(text)+'</p>':'')+
+   (S.restore?'<small>'+esc(tr('dialog.review.backupBeforeWrite',{path:S.restore}))+'</small>':'')+'<p class="file">'+esc(S.source)+'</p>',
+   btn('trash',tr('dialog.review.discard'),'discard',!S.steps.length&&!S.redo,'danger')+
+   btn('restore',tr('dialog.review.restore'),'restore',blocked||!S.restore||!!S.steps.length||!!S.redo)+
+   btn('export',tr('dialog.review.export'),'export',conflict||offline)+
    '<span class="grow"></span>'+
-   (conflict?btn('change','在当前布局重新预演','rebase',!S.steps.length,'main'):
-    (S.running?btn('target','核对并通过 CSP 原生界面实时应用','native',!nativeReady(),'main'):
-     btn('save','核对写入','commit',blocked||!S.steps.length,'main'))))
+   (conflict?btn('change',tr('dialog.review.rebase'),'rebase',!S.steps.length,'main'):
+    (S.running?btn('target',tr('dialog.review.native'),'native',!nativeReady(),'main'):
+     btn('save',tr('dialog.review.commit'),'commit',blocked||!S.steps.length,'main'))))
  reviewing=true
 }
 let writing=false
 async function applyLibrary(cmd){
  if(busy||!S||!$('dialog').open||!['commit','restore'].includes(cmd))return
  if(S.writeBlock||S.running||offline||S.conflict)return review()
- const title=cmd==='commit'?'写入':'恢复'
  const warn=e=>{e.preventDefault();e.returnValue=''}
  writing=true;busyOn(true)
  window.addEventListener('beforeunload',warn)
- modal('正在'+title+' CSP 工具库',
-   '<p class="writeProgress" role="status">'+icon('refresh')+'<span id="writeStatus">正在处理备份与核对，请稍候</span><span id="writeTime" aria-hidden="true">0 秒</span></p>'+
-   '<small>请勿重复提交、启动 CSP 或关闭管理器。</small>')
+ modal(tr('dialog.write.progressTitle.'+cmd),
+   '<p class="writeProgress" role="status">'+icon('refresh')+'<span id="writeStatus">'+esc(tr('dialog.write.status'))+'</span><span id="writeTime" aria-hidden="true">'+esc(tr('dialog.write.elapsed',{seconds:fmt(0)}))+'</span></p>'+
+   '<small>'+esc(tr('dialog.write.caution'))+'</small>')
  $('close').replaceChildren()
  const start=performance.now()
+ let slowShown=false
  const timer=setInterval(()=>{
    const seconds=Math.floor((performance.now()-start)/1000)
-   $('writeTime').textContent=fmt(seconds)+' 秒'
-   if(seconds>=15&&$('writeStatus').textContent!=='仍在等待本地服务返回结果')
-     $('writeStatus').textContent='仍在等待本地服务返回结果'
+   $('writeTime').textContent=tr('dialog.write.elapsed',{seconds:fmt(seconds)})
+   if(seconds>=15&&!slowShown){slowShown=true;$('writeStatus').textContent=tr('dialog.write.slowStatus')}
  },1000)
  try{
    const data=await api(cmd,{confirm:cmd})
    if(!Array.isArray(data?.nodes)||!data.nodes.length||!Array.isArray(data.steps)||
-       typeof data.result!=='string'||!data.result)throw Error('未收到完整的操作结果')
+       typeof data.result!=='string'||!data.result)throw Error(tr('dialog.write.incomplete'))
    accept(data);render()
    resultDialog(cmd,data.result)
  }catch(e){
    if(e.writeBlocked)return review()
-   const desc=e.message==='Failed to fetch'?'与本地服务的连接已中断':e.message
-   modal(title+'结果待核对',
-     '<p>'+(e.serverStatus===409?'请先核对工具库和草稿，避免重复提交。':
-       '操作可能已生效。请先核对工具库、备份和草稿，勿重复提交。')+'</p>',
-     btn('x','关闭并刷新','close',false,'main'))
-   $('problem').textContent=desc||'未收到有效结果'
+   const desc=e.message==='Failed to fetch'?tr('dialog.write.connectionLost'):e.message
+   modal(tr('dialog.write.verifyTitle.'+cmd),
+     '<p>'+esc(tr(e.serverStatus===409?'dialog.write.conflictHint':'dialog.write.uncertainHint'))+'</p>',
+     btn('x',tr('dialog.closeAndRefresh'),'close',false,'main'))
+   $('problem').textContent=desc||tr('dialog.write.noResult')
  }finally{
    clearInterval(timer)
    window.removeEventListener('beforeunload',warn)
@@ -1076,19 +1102,14 @@ async function applyLibrary(cmd){
 }
 function confirmAction(cmd){
  if(['commit','restore'].includes(cmd)&&S.writeBlock)return review()
- const info={
-  commit:['写入 CSP 工具库','将 '+S.steps.length+' 步草稿应用到本机工具库。此操作会替换内部数据库，并自动备份原文件。该格式未公开，首次应用建议先导出副本。写入过程中请勿启动 CSP。','确认写入'],
-  restore:['恢复原工具库','使用 '+S.restore+' 的工具库备份替换当前文件，操作前将再次备份。请保持 CSP 关闭。','确认恢复'],
-  discard:['放弃当前草稿','将清空撤销和重做记录，CSP 内的工具不会改变。','确认放弃'],
-  rebase:['重新预演草稿','把草稿重新应用到最新的分组、顺序和名称上。可能改变你在 CSP 中整理的结果，请在预演后仔细核对。此步骤不会写入 CSP。','确认重新预演']
- }[cmd]
- modal(info[0],'<p>'+esc(info[1])+'</p>'+(['commit','restore'].includes(cmd)?'<p class="file">'+esc(S.source)+'</p>':''),
-  btn('undo','返回','review')+okBtn(info[2],cmd==='rebase'?'main':'danger solid'),
+ const vars=cmd==='commit'?{count:S.steps.length}:cmd==='restore'?{backup:S.restore}:undefined
+ modal(tr('dialog.confirm.'+cmd+'.title'),'<p>'+esc(tr('dialog.confirm.'+cmd+'.body',vars))+'</p>'+(['commit','restore'].includes(cmd)?'<p class="file">'+esc(S.source)+'</p>':''),
+  btn('undo',tr('dialog.back'),'review')+okBtn(tr('dialog.confirm.'+cmd+'.ok'),cmd==='rebase'?'main':'danger solid'),
   ()=>['commit','restore'].includes(cmd)?applyLibrary(cmd):action(cmd,{confirm:cmd}))
  if(['commit','restore'].includes(cmd))pendingWrite=cmd
 }
 function resultDialog(cmd,p){
- modal(cmd==='export'?'副本已保存':cmd==='restore'?'工具库已恢复':'工具库已写入','<p>'+(cmd==='export'?'副本路径':'原文件已备份，可重新打开 CSP。')+'</p><p class="file" id="filename">'+esc(p)+'</p>',btn('copy','复制完整路径','copy')+(cmd!=='export'&&S.launchable?btn('pen','启动 CSP，加载新布局','launch'):'')+btn('check','完成','close',false,'main'))
+ modal(tr('dialog.result.title.'+cmd),'<p>'+esc(tr(cmd==='export'?'dialog.result.body.export':'dialog.result.body.applied'))+'</p><p class="file" id="filename">'+esc(p)+'</p>',btn('copy',tr('dialog.result.copyPath'),'copy')+(cmd!=='export'&&S.launchable?btn('pen',tr('dialog.result.launchCsp'),'launch'):'')+btn('check',tr('dialog.done'),'close',false,'main'))
 }
 
 // Snapshot paths always come from the server's inventory. A lost reply can only trigger a status read.
@@ -1098,10 +1119,10 @@ const snapshotActive=()=>snapshotData?.job?.state==='busy'
 const snapshotHistory=data=>(data?.history??(data?.latest?[data.latest]:[])).filter(item=>
  typeof item?.name==='string'&&!/[\\/:]/.test(item.name)&&item.name.endsWith('.zip'))
 const snapshotChosen=()=>snapshotHistory(snapshotData).find(item=>item.name===snapshotName)
-const snapshotActions={create:'备份',verify:'校验',plan:'恢复前检查',restore:'恢复'}
+const snapshotActionName=a=>tr('snap.action.'+a)
 function snapshotSize(bytes){
  const unit=bytes>=1e9?3:bytes>=1e6?2:bytes>=1e3?1:0
- return (bytes/1000**unit).toLocaleString('zh-CN',{maximumFractionDigits:2})+' '+['B','KB','MB','GB'][unit]
+ return (bytes/1000**unit).toLocaleString(I18N.localeTag(),{maximumFractionDigits:2})+' '+['B','KB','MB','GB'][unit]
 }
 function snapshotLabel(item){
  const date=item.name.match(/^CSP-Brushes-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-\d{6}-([a-f0-9]{8})\.zip$/)
@@ -1109,49 +1130,49 @@ function snapshotLabel(item){
  return esc(text)+' · '+snapshotSize(item.size)
 }
 function snapshotMessage(job){
- const name=snapshotActions[job.action]
- if(job.state==='cancelled')return name+'已取消'
- if(job.state!=='done'||!job.result)return name+'未完成'
- if(job.result.missing)return '原库缺少素材，备份内容不完整'
- return {verify:'备份校验通过',create:'备份已创建并校验',plan:'恢复前检查已完成',restore:'笔刷配置已恢复'}[job.action]
+ const action=snapshotActionName(job.action)
+ if(job.state==='cancelled')return tr('snap.msg.cancelled',{action})
+ if(job.state!=='done'||!job.result)return tr('snap.msg.incomplete',{action})
+ if(job.result.missing)return tr('snap.msg.missingMaterials')
+ return tr('snap.msg.done.'+job.action)
 }
 function snapshotBlock(){
- if(snapshotData.running)return '请完全退出 CSP，再备份或恢复。'
- if(S?.steps.length||S?.redo||S?.conflict)return '恢复前请先处理草稿与重做记录。'
- return S?.writeBlock||''
+ if(snapshotData.running)return tr('snap.block.running')
+ if(S?.steps.length||S?.redo||S?.conflict)return tr('snap.block.drafts')
+ return trBe(S?.writeBlock||'')
 }
 function snapshotProgress(job){
- const title={create:'正在备份笔刷配置',verify:'正在校验备份',plan:'正在检查恢复内容',restore:'正在恢复笔刷配置'}[job.action]
+ const title=tr('snap.progress.title.'+job.action)
  if(!$('snapshotProgress')||$('title').textContent!==title){
    modal(title,'<div id="snapshotPanel"><p class="snapshotLine"><span id="snapshotPhase" role="status"></span><span id="snapshotPercent"></span></p>'+
      '<progress id="snapshotProgress" aria-labelledby="snapshotPhase" max="100"></progress>'+
      '<small id="snapshotHint"></small></div>',
-     btn('stop','取消'+snapshotActions[job.action],'snapshot_cancel',false,'danger'))
+     btn('stop',tr('snap.progress.cancel',{action:snapshotActionName(job.action)}),'snapshot_cancel',false,'danger'))
    $('close').firstElementChild.focus()
  }
  $('snapshotPhase').textContent=job.phase
  $('snapshotPercent').textContent=Math.floor(job.percent)+'%'
  $('snapshotProgress').value=job.percent
  $('dialogbuttons').firstElementChild.disabled=job.cancellable===false
- $('snapshotHint').textContent=job.cancellable===false?'正在写入，无法取消。请勿启动 CSP，退出管理器会等待恢复结束。':
-   job.action==='restore'?'请保持 CSP 关闭。开始写入后无法取消。':'可收起此窗口。退出管理器会取消任务。'
+ $('snapshotHint').textContent=tr(job.cancellable===false?'snap.progress.hint.writing':
+   job.action==='restore'?'snap.progress.hint.restore':'snap.progress.hint.default')
  $('problem').textContent=''
 }
 function snapshotConfirm(job){
  const r=job.result,blocked=snapshotBlock()
  const canRestore=!blocked&&!r.missing&&r.token&&(r.change||r.add)
- modal('核对恢复内容','<div id="snapshotPanel">'+
-   '<p class="file">'+esc(r.name)+'</p><small>'+fmt(r.brushes)+' 支笔刷 · '+fmt(r.materials)+' 项素材</small>'+
-   '<dl class="snapshotDiff">'+[['替换',r.change],['新增',r.add],['不变',r.unchanged]].map(([label,n])=>
-     '<div><dt>'+label+'</dt><dd>'+fmt(n)+' 个文件</dd></div>').join('')+'</dl>'+
+ modal(tr('snap.confirm.title'),'<div id="snapshotPanel">'+
+   '<p class="file">'+esc(r.name)+'</p><small>'+esc(tr('snap.confirm.summary',{brushes:fmt(r.brushes),materials:fmt(r.materials)}))+'</small>'+
+   '<dl class="snapshotDiff">'+[['replace',r.change],['add',r.add],['unchanged',r.unchanged]].map(([key,n])=>
+     '<div><dt>'+esc(tr('snap.confirm.diff.'+key))+'</dt><dd>'+esc(tr('snap.confirm.files',{count:fmt(n)}))+'</dd></div>').join('')+'</dl>'+
    (r.warning?'<p class="caution">'+esc(r.warning)+'</p>':'')+
-   (r.missing?'<p class="caution">备份缺少 '+fmt(r.missing)+' 项素材，无法恢复。</p>':'')+
+   (r.missing?'<p class="caution">'+esc(tr('snap.confirm.missing',{count:fmt(r.missing)}))+'</p>':'')+
    (blocked?'<p class="caution">'+esc(blocked)+'</p>':'')+
-   (canRestore?'<small>请保持 CSP 关闭。写入开始后无法取消。</small>'+
-     '<label class="nativeConsent"><input id="snapshotAck" type="checkbox">已核对所选备份，允许写入当前 CSP 配置</label>':
-     !r.change&&!r.add?'<p>配置已一致，无需恢复。</p>':'')+'</div>',
-   btn('undo','返回备份列表','snapshot_back')+
-   (canRestore?btn('restore','确认恢复到当前 CSP','snapshot_restore',true,'danger solid'):''))
+   (canRestore?'<small>'+esc(tr('snap.confirm.keepClosed'))+'</small>'+
+     '<label class="nativeConsent"><input id="snapshotAck" type="checkbox">'+esc(tr('snap.confirm.consent'))+'</label>':
+     !r.change&&!r.add?'<p>'+esc(tr('snap.confirm.noDiff'))+'</p>':'')+'</div>',
+   btn('undo',tr('snap.confirm.back'),'snapshot_back')+
+   (canRestore?btn('restore',tr('snap.confirm.restore'),'snapshot_restore',true,'danger solid'):''))
  if(canRestore)$('snapshotAck').onchange=()=>{
    $('dialogbuttons').querySelector('[data-act="snapshot_restore"]').disabled=!$('snapshotAck').checked||!!snapshotBlock()
  }
@@ -1171,27 +1192,26 @@ function snapshotView(finished){
  const notice=job&&(showResult||job.state!=='done')?
    '<p class="snapshotNote '+(warning?'caution':'')+'" role="status">'+icon(warning?'warning':result?'check':'stop')+
      esc(snapshotMessage(job))+'</p>':''
- const stats=restored?'<small>替换 '+fmt(result.change)+' 个文件 · 新增 '+fmt(result.add)+' 个文件</small>':
-   showResult?'<small>'+fmt(result.brushes)+' 支笔刷 · '+fmt(result.materials)+' 项素材 · '+
-    fmt(result.files)+' 个文件 · '+snapshotSize(result.size)+'</small>'+
-   (result.missing?'<p class="caution">缺少 '+fmt(result.missing)+' 项，详见压缩包中的 manifest.json。</p>':''):''
- const picker=history.length?'<label>备份记录<select id="snapshotHistory" aria-label="选择备份" title="'+esc(current?.name)+'">'+
+ const stats=restored?'<small>'+esc(tr('snap.view.restoredStats',{change:fmt(result.change),add:fmt(result.add)}))+'</small>':
+   showResult?'<small>'+esc(tr('snap.view.resultStats',{brushes:fmt(result.brushes),materials:fmt(result.materials),files:fmt(result.files),size:snapshotSize(result.size)}))+'</small>'+
+   (result.missing?'<p class="caution">'+esc(tr('snap.view.missingDetail',{count:fmt(result.missing)}))+'</p>':''):''
+ const picker=history.length?'<label>'+esc(tr('snap.view.historyLabel'))+'<select id="snapshotHistory" aria-label="'+esc(tr('snap.view.historyAria'))+'" title="'+esc(current?.name)+'">'+
    history.map((item,i)=>'<option value="'+i+'" '+(item===current?'selected':'')+'>'+snapshotLabel(item)+'</option>').join('')+
    '</select></label>':''
  const path=restored?result.rollback:showResult?result.path:folder
  const blocked=snapshotBlock()
- const buttons=btn('folder','打开备份文件夹','snapshot_folder',!current)+
-   (showResult&&path?btn('copy',restored?'复制回退包路径':'复制备份路径','copy'):'')+
-   btn('verify','校验所选备份','snapshot_verify',!current)+
-   btn('restore','检查所选备份并预览恢复','snapshot_plan',!current||!!blocked||!!(matches&&result.missing))+'<span class="grow"></span>'
+ const buttons=btn('folder',tr('snap.view.openFolder'),'snapshot_folder',!current)+
+   (showResult&&path?btn('copy',tr(restored?'snap.view.copyRollback':'snap.view.copyBackup'),'copy'):'')+
+   btn('verify',tr('snap.view.verify'),'snapshot_verify',!current)+
+   btn('restore',tr('snap.view.plan'),'snapshot_plan',!current||!!blocked||!!(matches&&result.missing))+'<span class="grow"></span>'
  const done=finished&&showResult
- modal('备份与恢复笔刷配置','<div id="snapshotPanel">'+picker+
-   (done?'':'<p>备份 CSP 已保存的笔刷、分组顺序、参数、预设、快捷键和关联素材。不含管理器草稿。</p>')+
-   notice+stats+(restored&&path?'<small>恢复前回退包</small>':'')+
+ modal(tr('snap.view.title'),'<div id="snapshotPanel">'+picker+
+   (done?'':'<p>'+esc(tr('snap.view.intro'))+'</p>')+
+   notice+stats+(restored&&path?'<small>'+esc(tr('snap.view.rollbackLabel'))+'</small>':'')+
    (path?'<p class="file" id="filename">'+esc(path)+'</p>':'')+
-   (blocked&&(running||current)?'<p class="caution">'+esc(blocked)+'</p>':!done?'<small>备份期间请保持 CSP 关闭。</small>':'')+
-   '</div>',buttons+(done?btn('check','完成','close',false,'main'):
-      btn('archive','创建笔刷配置备份','snapshot_start',running,'main')))
+   (blocked&&(running||current)?'<p class="caution">'+esc(blocked)+'</p>':!done?'<small>'+esc(tr('snap.view.keepClosed'))+'</small>':'')+
+   '</div>',buttons+(done?btn('check',tr('dialog.done'),'close',false,'main'):
+      btn('archive',tr('snap.view.create'),'snapshot_start',running,'main')))
  if($('snapshotHistory'))$('snapshotHistory').onchange=e=>{
    snapshotName=history[e.target.selectedIndex]?.name||''
    snapshotView(false)
@@ -1242,61 +1262,61 @@ async function snapshotRequest(cmd='snapshot_status'){
      try{
        const state=await api('refresh')
        accept(state,true);render(true);revealNav()
-     }catch(e){notifyError(Error('恢复已完成，重新读取工具库失败。请勿重复恢复。'))}
+     }catch(e){notifyError(Error(tr('snap.err.restoreReloadFailed')))}
    }
  }catch(e){
    if(id!==snapshotSeq)return
    snapshotPlanId=''
    if(snapshotOpen()){
-     modal('核对备份状态','<div id="snapshotPanel"><p>请刷新状态，避免重复提交。</p></div>',
-       btn('refresh','重新读取备份状态','snapshot_reload',false,'main'))
+     modal(tr('snap.err.statusTitle'),'<div id="snapshotPanel"><p>'+esc(tr('snap.err.statusBody'))+'</p></div>',
+       btn('refresh',tr('snap.err.statusReload'),'snapshot_reload',false,'main'))
      notifyError(e)
-   }else toast('未收到备份结果，请重新打开备份窗口核对。')
+   }else toast(tr('snap.err.noResultToast'))
    return
  }finally{if(id===snapshotSeq)snapshotPending=false}
  if(snapshotActive()||snapshotOpen())snapshotTimer=setTimeout(()=>snapshotRequest(),snapshotActive()?550:2400)
 }
 function snapshotDialog(){
  if(snapshotPending)return
- modal('备份与恢复笔刷配置','<div id="snapshotPanel" role="status">正在读取备份状态…</div>')
+ modal(tr('snap.view.title'),'<div id="snapshotPanel" role="status">'+esc(tr('snap.loading'))+'</div>')
  snapshotRequest()
 }
 let updateData,updateTimer,updatePending=false,updateSeq=0
 const updateOpen=()=>$('dialog').open&&!!$('updatePanel')
 function updateBadge(){
  const d=updateData,ready=['available','ready'].includes(d?.phase)
- const label=ready?'可更新至 '+d.version:d?.phase==='downloading'?'正在下载更新':'软件更新'
+ const label=ready?tr('update.badge.ready',{version:d.version}):d?.phase==='downloading'?tr('update.badge.downloading'):tr('update.title')
  $('updates').innerHTML=(d?.current?'<small>v'+esc(d.current)+'</small>':'')+
    btn('update',label,'updates',false,ready?'has':'')
 }
 function updateView(d){
  const {phase,current,version,notes,received,total,canInstall}=d
- const status={idle:'尚未检查更新',current:'已是最新版本',checking:'正在检查更新…',available:'新版本 '+version,
-  downloading:'正在下载 '+version,ready:'已校验 '+version+'。点击重启图标安装更新。',installing:'正在重启管理器…',error:d.error}
+ const statusText=phase==='error'?trBe(d.error):tr('update.status.'+phase,{version})
  const loading=phase==='checking'||phase==='downloading',canDownload=version&&(phase==='available'||phase==='error')
  const locked=snapshotActive()||snapshotPending
- const progress=phase==='downloading'?'<progress max="'+esc(total)+'" value="'+esc(received)+'" aria-label="下载进度"></progress>'+
+ const progress=phase==='downloading'?'<progress max="'+esc(total)+'" value="'+esc(received)+'" aria-label="'+esc(tr('update.progressAria'))+'"></progress>'+
    '<small id="downloadSize">'+snapshotSize(received)+' / '+snapshotSize(total)+'</small>':''
- const hint=phase==='ready'&&locked?'请等待备份或恢复完成。':d.installBlock
- const channel={installed:'安装版',portable:'便携版',development:'开发目录'}[d.channel]||'便携版'
- const source={github:'GitHub',manifest:'GitHub 备用清单',mirrors:'第三方镜像交叉校验'}[d.source]
- const html='<div id="updatePanel"><div class="updateLine"><span>CSP 笔刷管理器 · '+channel+'</span><b>v'+esc(current)+'</b></div>'+
-  '<p role="status" class="'+(d.error?'error':'')+'">'+esc(status[phase])+'</p>'+progress+
-  (source?'<small>'+source+' · '+snapshotSize(total)+'</small>':'')+
+ const hint=phase==='ready'&&locked?tr('update.waitBackup'):trBe(d.installBlock)
+ const channelKey=['installed','portable','development'].includes(d.channel)?d.channel:'portable'
+ const channel=tr('update.channel.'+channelKey)
+ const source=['github','manifest','mirrors'].includes(d.source)?tr('update.source.'+d.source):''
+ const html='<div id="updatePanel"><div class="updateLine"><span>'+esc(tr('app.title'))+' · '+esc(channel)+'</span><b>v'+esc(current)+'</b></div>'+
+  '<p role="status" class="'+(d.error?'error':'')+'">'+esc(statusText)+'</p>'+progress+
+  (source?'<small>'+esc(source)+' · '+snapshotSize(total)+'</small>':'')+
   (notes?'<div class="notes">'+esc(notes)+'</div>':'')+
   (hint?'<small>'+esc(hint)+'</small>':'')+
   '<label class="nativeConsent"><input id="autoUpdate" type="checkbox" '+(d.auto?'checked ':'')+
-  (phase==='installing'?'disabled':'')+'>自动检查更新</label>'+
-  '<label class="nativeConsent" title="仅在 GitHub 不可用时，向第三方镜像请求公开版本信息或下载文件">'+
+  (phase==='installing'?'disabled':'')+'>'+esc(tr('update.autoCheck'))+'</label>'+
+  '<label class="nativeConsent" title="'+esc(tr('update.mirrorsTitle'))+'">'+
   '<input id="mirrorUpdate" type="checkbox" '+(d.mirrors?'checked ':'')+
-  (loading||phase==='ready'||phase==='installing'?'disabled':'')+'>允许备用镜像</label></div>'
- let buttons=loading?btn('stop',phase==='checking'?'停止检查':'取消下载','update_cancel',false,'danger'):
-  phase==='ready'?btn('trash','移除已下载的更新包','update_cancel',false,'danger')+'<span class="grow"></span>'+
-    btn('restart','安装更新并重启管理器','update_install',!canInstall||locked,'main'):
-  phase==='installing'?'':btn('refresh','检查更新','update_check',false,canDownload?'':'main')+
-   (canDownload?btn('export','下载并校验更新包','update_download',!canInstall,'main'):'')
+  (loading||phase==='ready'||phase==='installing'?'disabled':'')+'>'+esc(tr('update.allowMirrors'))+'</label></div>'
+ let buttons=loading?btn('stop',tr(phase==='checking'?'update.btn.stopCheck':'update.btn.cancelDownload'),'update_cancel',false,'danger'):
+  phase==='ready'?btn('trash',tr('update.btn.removePackage'),'update_cancel',false,'danger')+'<span class="grow"></span>'+
+    btn('restart',tr('update.btn.installRestart'),'update_install',!canInstall||locked,'main'):
+  phase==='installing'?'':btn('refresh',tr('update.btn.check'),'update_check',false,canDownload?'':'main')+
+   (canDownload?btn('export',tr('update.btn.download'),'update_download',!canInstall,'main'):'')
  const focus=document.activeElement?.dataset.act
- modal('软件更新',html,buttons)
+ modal(tr('update.title'),html,buttons)
  $('autoUpdate').onchange=e=>updateRequest('update_auto',{enabled:e.target.checked})
  $('mirrorUpdate').onchange=e=>updateRequest('update_mirrors',{enabled:e.target.checked})
  if(phase==='installing')$('close').replaceChildren()
@@ -1308,7 +1328,7 @@ async function updateRequest(cmd='update_status',args={}){
  const id=++updateSeq,status=cmd==='update_status'
  updatePending=!status
  if(cmd==='update_install'){
-   modal('软件更新','<div id="updatePanel" class="writeProgress" role="status">'+icon('refresh')+'正在准备更新…</div>')
+   modal(tr('update.title'),'<div id="updatePanel" class="writeProgress" role="status">'+icon('refresh')+esc(tr('update.preparing'))+'</div>')
    $('close').replaceChildren()
  }
  try{
@@ -1327,7 +1347,7 @@ async function updateRequest(cmd='update_status',args={}){
    if(id!==updateSeq)return
    if(updateOpen()){
      if(updateData)updateView(updateData)
-     else modal('软件更新','<div id="updatePanel"></div>',btn('refresh','重试','updates'))
+     else modal(tr('update.title'),'<div id="updatePanel"></div>',btn('refresh',tr('update.btn.retry'),'updates'))
      notifyError(e)
    }
  }finally{
@@ -1341,7 +1361,7 @@ async function updateRequest(cmd='update_status',args={}){
 function updateAction(act){
  if(act==='update_back'&&settingsDraft)return restoreSettings()
  if(act==='updates'){
-   modal('软件更新','<div id="updatePanel" role="status">正在读取版本…</div>')
+   modal(tr('update.title'),'<div id="updatePanel" role="status">'+esc(tr('update.readingVersion'))+'</div>')
    return updateRequest()
  }
  if(!updateOpen()||!updateData||updatePending)return
@@ -1394,11 +1414,18 @@ async function openWorkshop(){
    workshopPanel??=module.mount({pad:paintPad,api,btn,paths,icon,esc,toast,
      library:()=>({nodes:S?.nodes||[],current:focusId,selected:[...selected],preview:S?.preview})})
    await workshopPanel.open()
- }catch(err){workshopModule=null;toast(err.message||'笔刷工坊载入失败')}
+ }catch(err){workshopModule=null;toast(err.message||tr('app.err.workshopLoadFailed'))}
 }
-const themes={graphite:'石墨',ocean:'深海',forest:'松林',system:'跟随系统',paper:'暖纸',mist:'雾蓝',sage:'青瓷',rose:'藕粉'}
+const themeKeys=['graphite','ocean','forest','system','paper','mist','sage','rose']
+const themeName=k=>tr('settings.theme.'+k)
+const langGlyphs={
+ 'zh-CN':'M16 9h16v8H16zM24 4.5v17',
+ ja:'M17.5 5.5h13v15h-13zM17.5 13h13',
+ en:'M17 20.5L24 5.5L31 20.5M19.3 15.5h9.4',
+ ko:'M15.5 7.5h8c0 5-1.5 9.5-7 12.5M28.5 5.5v15M28.5 13h4.5'
+}
 const systemLight=matchMedia('(prefers-color-scheme: light)')
-let savedTheme='graphite',settingsPending=false,settingsOpening=false,settingsDraft=null
+let savedTheme='graphite',savedLang='zh-CN',settingsPending=false,settingsOpening=false,settingsDraft=null,settingsState=null
 function applyTheme(name){
  const theme=name==='system'?(systemLight.matches?'paper':'graphite'):name
  document.documentElement.dataset.theme=theme
@@ -1417,39 +1444,96 @@ function previewTheme(name){
  for(const swatch of panel.querySelectorAll('[data-choice]'))
    swatch.setAttribute('aria-pressed',String(swatch.dataset.choice===name))
 }
+async function previewLang(code){
+ const panel=$('preferencesPanel')
+ if(!panel||!I18N.LANGUAGES.includes(code))return
+ panel.dataset.lang=code
+ for(const choice of panel.querySelectorAll('[data-lang-choice]'))
+   choice.setAttribute('aria-pressed',String(choice.dataset.langChoice===code))
+ try{
+   await I18N.setLang(code)
+ }catch(e){
+   notifyError(e)
+ }
+ if(panel.isConnected&&panel.dataset.lang===code){
+   for(const choice of panel.querySelectorAll('[data-lang-choice]'))
+     choice.setAttribute('aria-pressed',String(choice.dataset.langChoice===code))
+ }
+}
 function settingPath(state,key,label,file){
  const custom=state[key],detected=state.detected[key]
- return `<div class="prefPath"><div class="prefLabel"><label for="pref-${key}">${label}</label>
-   <small>${file}</small><span id="status-${key}"></span></div>
+ return `<div class="prefPath"><div class="prefLabel"><label for="pref-${key}">${esc(label)}</label>
+   <small>${esc(file)}</small><span id="status-${key}"></span></div>
    <div class="prefEntry"><input type="text" autocomplete="off" spellcheck="false" id="pref-${key}"
      value="${esc(custom)}" placeholder="${esc(detected)}" aria-describedby="status-${key}">
-     ${btn('folder','选择'+file,'pref-browse-'+key)}
-     ${btn('target','在资源管理器中定位已保存的'+label,'pref-reveal-'+key,!state.found[key])}
-     ${btn('refresh','恢复自动识别'+label,'pref-auto-'+key)}</div></div>`
+     ${btn('folder',tr('settings.path.browse',{file}),'pref-browse-'+key)}
+     ${btn('target',tr('settings.path.reveal',{label}),'pref-reveal-'+key,!state.found[key])}
+     ${btn('refresh',tr('settings.path.auto',{label}),'pref-auto-'+key)}</div></div>`
 }
 function pathStatus(state,key){
  const field=$('pref-'+key),status=$('status-'+key)
  const value=field.value.trim(),pending=value!==state[key]||!value&&key==='database'&&state.source!==state.detected.database
- status.textContent=pending?(value?'保存时验证':'重新识别'):!state.found[key]?'未找到':value?'已指定':'自动识别'
+ status.textContent=tr(pending?(value?'settings.path.status.verifyOnSave':'settings.path.status.redetect'):!state.found[key]?'settings.path.status.notFound':value?'settings.path.status.custom':'settings.path.status.auto')
  status.classList.toggle('missing',!pending&&!state.found[key])
  field.title=value||field.placeholder
+}
+function relocalizeSettings(){
+ const panel=$('preferencesPanel')
+ if(!panel||!$('dialog').open)return
+ const setBtn=(el,lbl)=>{if(el){el.setAttribute('aria-label',lbl);el.dataset.tip=lbl}}
+ $('title').textContent=tr('settings.title')
+ const ver=$('prefVersion')
+ if(ver)ver.dataset.tip=tr('settings.versionTip')
+ setBtn($('close').querySelector('[data-act="pref-updates"]'),tr('settings.checkUpdates'))
+ setBtn($('close').querySelector('[data-act="close"]'),tr('dialog.close'))
+ const themeHeading=$('prefThemeHeading')
+ if(themeHeading)themeHeading.textContent=tr('settings.theme.heading')
+ const pal=panel.querySelector('.prefPalette')
+ if(pal)pal.setAttribute('aria-label',tr('settings.theme.heading'))
+ for(const swatch of panel.querySelectorAll('[data-choice]')){
+   const name=themeName(swatch.dataset.choice)
+   setBtn(swatch,name)
+   if(swatch.nextElementSibling)swatch.nextElementSibling.textContent=name
+ }
+ const langHeading=$('prefLangHeading')
+ if(langHeading)langHeading.textContent=tr('settings.lang.heading')
+ const followText=$('prefFollowText')
+ if(followText)followText.textContent=tr('settings.follow')
+ for(const [key,labelKey,file] of [['database','settings.path.database','EditImageTool.todb'],['program','settings.path.program','CLIPStudioPaint.exe']]){
+   const lbl=tr(labelKey)
+   const lblEl=panel.querySelector('label[for="pref-'+key+'"]')
+   if(lblEl)lblEl.textContent=lbl
+   setBtn(panel.querySelector('[data-act="pref-browse-'+key+'"]'),tr('settings.path.browse',{file}))
+   setBtn(panel.querySelector('[data-act="pref-reveal-'+key+'"]'),tr('settings.path.reveal',{label:lbl}))
+   setBtn(panel.querySelector('[data-act="pref-auto-'+key+'"]'),tr('settings.path.auto',{label:lbl}))
+   if(settingsState)pathStatus(settingsState,key)
+ }
+ const hintEl=$('prefPathHint')
+ if(hintEl)hintEl.textContent=tr('settings.path.hint')
+ const credit=$('creatorCredit')
+ if(credit)credit.dataset.tip=tr('settings.creatorTip')
+ const prob=$('problem')
+ if(prob&&prob.textContent)prob.textContent=trBe(prob.textContent)
+ setBtn($('dialogbuttons').querySelector('[data-act="pref-save"]'),tr('settings.save'))
 }
 function checkFromSettings(panel){
  if(settingsDraft||updatePending)return
  // Keep the live inputs, path validation and save token until the user comes back.
  const parts=['title','close','content','dialogbuttons'].map(id=>[$(id),[...$(id).childNodes]])
- settingsDraft={parts,scroll:$('content').scrollTop,theme:panel.dataset.theme}
- modal('软件更新','<div id="updatePanel" role="status">正在检查更新…</div>')
+ settingsDraft={parts,scroll:$('content').scrollTop,theme:panel.dataset.theme,lang:panel.dataset.lang,state:settingsState}
+ modal(tr('update.title'),'<div id="updatePanel" role="status">'+esc(tr('update.checking'))+'</div>')
  const active=['checking','downloading','ready'].includes(updateData?.phase)
  return updateRequest(active?'update_status':'update_check')
 }
 function restoreSettings(){
  hideTip()
- const {parts,scroll}=settingsDraft
+ const {parts,scroll,state}=settingsDraft
  settingsDraft=null
+ settingsState=state||settingsState
  for(const [container,nodes] of parts)container.replaceChildren(...nodes)
  $('dialogbuttons').hidden=false
  $('content').scrollTop=scroll
+ relocalizeSettings()
  $('close').querySelector('[data-act="pref-updates"]').focus({preventScroll:true})
 }
 async function showSettings(){
@@ -1459,36 +1543,50 @@ async function showSettings(){
    const state=await api('settings',{detect:true})
    if(busy||$('dialog').open||workshopPanel?.active)return
    savedTheme=state.theme
-   const palette=Object.entries(themes).map(([key,name])=>`<div>
-     <button type="button" data-choice="${key}" data-act="pref-theme-${key}" data-tip="${name}" aria-label="${name}">
+   savedLang=I18N.LANGUAGES.includes(state.lang)?state.lang:I18N.lang
+   settingsState=state
+   const palette=themeKeys.map(key=>{
+     const name=themeName(key)
+     return `<div>
+     <button type="button" data-choice="${key}" data-act="pref-theme-${key}" data-tip="${esc(name)}" aria-label="${esc(name)}">
       <svg aria-hidden="true" viewBox="0 0 84 46"><rect width="84" height="46" rx="4"/>
        <path d="M0 11h84M23 11v35"/><path d="M7 6h10M6 19h11M6 25h8M6 31h10"/>
        <path d="M32 34C49 2 51 49 75 21"/></svg>
-     </button><span>${name}</span></div>`).join('')
-   modal('设置',`<section id="preferencesPanel"><div id="appearance">
-     <div class="prefLabel">界面主题</div><div class="prefPalette" role="group" aria-label="界面主题">${palette}</div>
-     <label id="prefFollowRow"><input type="checkbox" id="prefFollow" ${state.follow?'checked':''}>启动时跟随 CSP 已保存的当前笔刷</label></div>
-     ${settingPath(state,'database','笔刷工具库','EditImageTool.todb')}
-     ${settingPath(state,'program','CSP 程序','CLIPStudioPaint.exe')}
-     <small>可粘贴文件或文件夹路径。留空自动识别。切换工具库时，草稿按库分别保留。</small>
+     </button><span>${esc(name)}</span></div>`
+   }).join('')
+   const langs=I18N.LANGUAGES.map(code=>{
+     const name=I18N.NATIVE_NAMES[code]||code
+     return `<div>
+     <button type="button" data-lang-choice="${code}" data-act="pref-lang-${code}" data-tip="${esc(name)}" aria-label="${esc(name)}" aria-pressed="${code===savedLang}">
+      <svg aria-hidden="true" viewBox="0 0 48 26"><path d="${langGlyphs[code]}"/></svg>
+     </button><span>${esc(name)}</span></div>`
+   }).join('')
+   modal(tr('settings.title'),`<section id="preferencesPanel"><div id="appearance">
+     <div class="prefLabel" id="prefThemeHeading">${esc(tr('settings.theme.heading'))}</div><div class="prefPalette" role="group" aria-label="${esc(tr('settings.theme.heading'))}">${palette}</div>
+     <div class="prefLabel" id="prefLangHeading">${esc(tr('settings.lang.heading'))}</div><div class="prefLangs" role="group" aria-labelledby="prefLangHeading">${langs}</div>
+     <label id="prefFollowRow"><input type="checkbox" id="prefFollow" ${state.follow?'checked':''}><span id="prefFollowText">${esc(tr('settings.follow'))}</span></label></div>
+     ${settingPath(state,'database',tr('settings.path.database'),'EditImageTool.todb')}
+     ${settingPath(state,'program',tr('settings.path.program'),'CLIPStudioPaint.exe')}
+     <small id="prefPathHint">${esc(tr('settings.path.hint'))}</small>
      </section>`,`<a id="creatorCredit" href="${esc(state.creatorUrl)}" target="_blank" rel="noopener noreferrer"
-       data-tip="在默认浏览器中打开 Taketo 的哔哩哔哩主页">AI-driven by Taketo${icon('externalLink')}</a>`+
-       btn('check','保存设置','pref-save',false,'main'))
-   $('close').insertAdjacentHTML('afterbegin','<small id="prefVersion" data-tip="当前版本">v'+esc(state.current)+'</small>'+
-     btn('update','检查更新','pref-updates')+sep)
+       data-tip="${esc(tr('settings.creatorTip'))}">AI-driven by Taketo${icon('externalLink')}</a>`+
+       btn('check',tr('settings.save'),'pref-save',false,'main'))
+   $('close').insertAdjacentHTML('afterbegin','<small id="prefVersion" data-tip="'+esc(tr('settings.versionTip'))+'">v'+esc(state.current)+'</small>'+
+     btn('update',tr('settings.checkUpdates'),'pref-updates')+sep)
    $('creatorCredit').onclick=e=>{
      e.preventDefault()
      if(!settingsPending)api('settings_creator').catch(notifyError)
    }
    previewTheme(state.theme)
    const panel=$('preferencesPanel')
+   panel.dataset.lang=savedLang
    panel.dataset.token=state.token
    $('problem').textContent=state.warning
    for(const key of ['database','program']){
      $('pref-'+key).oninput=()=>{pathStatus(state,key);$('problem').textContent=''}
      pathStatus(state,key)
    }
-   panel.querySelector('[aria-pressed=true]').focus({preventScroll:true})
+   panel.querySelector('.prefPalette [aria-pressed=true]').focus({preventScroll:true})
    $('content').scrollTop=0
  }catch(e){notifyError(e)}
  finally{settingsOpening=false}
@@ -1496,8 +1594,9 @@ async function showSettings(){
 async function settingAction(act){
  const panel=$('preferencesPanel')
  if(!panel||!$('dialog').open||settingsPending)return
- const [,op,key]=act.split('-')
+ const parts=act.split('-'),op=parts[1],key=parts.slice(2).join('-')
  if(op==='theme')return previewTheme(key)
+ if(op==='lang')return previewLang(key)
  if(op==='updates')return checkFromSettings(panel)
  const field=$('pref-'+key)
  if(op==='auto'){field.value='';field.oninput();field.focus();return}
@@ -1508,23 +1607,33 @@ async function settingAction(act){
  try{
    if(op==='reveal'){await api('settings_reveal',{key});return}
    if(op==='browse'){
-     const result=await api('settings_browse',{key})
+     const browseLang=I18N.LANGUAGES.includes(panel.dataset.lang)?panel.dataset.lang:I18N.lang
+     const result=await api('settings_browse',{key,lang:browseLang})
      if(result.path){field.value=result.path;field.oninput()}
      return
    }
-   const settings={theme:panel.dataset.theme,follow:$('prefFollow').checked,
+   const prevLang=savedLang
+   const chosenLang=I18N.LANGUAGES.includes(panel.dataset.lang)?panel.dataset.lang:I18N.lang
+   const settings={theme:panel.dataset.theme,lang:chosenLang,follow:$('prefFollow').checked,
      database:$('pref-database').value,program:$('pref-program').value}
    const r=await api('settings_save',{settings,token:panel.dataset.token})
    savedTheme=r.theme
+   savedLang=I18N.LANGUAGES.includes(r.lang)?r.lang:chosenLang
    follow=r.follow
+   if(I18N.lang!==savedLang)await I18N.setLang(savedLang)
    if(r.changed){
      selected.clear();expanded.clear();group=focusId=anchor=null
      q=filter=$('query').value=''
      accept(r.library,true);render(true);revealNav()
    }
    $('dialog').close()
-   if(S&&!r.changed){renderTree();renderBar();inspect()}
-   toast(r.changed?'已切换笔刷工具库':'设置已保存')
+   if(S&&!r.changed){
+     renderTree();renderBar();inspect()
+     if(savedLang!==prevLang){
+       api('load').then(data=>{if(data?.nodes){accept(data);render()}}).catch(()=>{})
+     }
+   }
+   toast(tr(r.changed?'settings.switchedLibrary':'settings.saved'))
  }catch(e){notifyError(e);$('problem').scrollIntoView({block:'nearest'})}
  finally{
    controls.forEach(el=>el.disabled=false)
@@ -1535,9 +1644,10 @@ async function settingAction(act){
 function startup(){
  const config=document.documentElement.dataset
  savedTheme=config.theme||'graphite'
+ savedLang=I18N.LANGUAGES.includes(config.lang)?config.lang:I18N.lang
  follow=config.follow==='1'
  applyTheme(savedTheme)
- if(config.configError==='1')toast('设置文件无法读取，请重新确认工具库位置')
+ if(config.configError==='1')toast(tr('settings.configError'))
  poll()
 }
 function doAct(act,el){
@@ -1567,9 +1677,9 @@ function doAct(act,el){
  case 'collapse':expanded.clear();renderTree();break
  case 'locate':{
    follow=!follow
-   if(!follow){renderTree();inspect();toast('已停止跟随');return}
+   if(!follow){renderTree();inspect();toast(tr('app.toast.followStopped'));return}
    const n=by.get(S.current);if(!editable(n))allTools=true
-   toast('跟随 CSP 已保存的当前笔刷，多选或搜索时暂停')
+   toast(tr('app.toast.followStarted'))
    return openGroup(n.parent,n.id)
  }
  case 'undo':case 'redo':return action(act)
@@ -1579,7 +1689,7 @@ function doAct(act,el){
  case 'close':return $('dialog').close()
  case 'launch':case 'export':return action(act)
  case 'ok':return confirmFn?.()
- case 'copy':return navigator.clipboard.writeText($('filename').textContent).then(()=>{$('problem').textContent='已复制路径'})
+ case 'copy':return navigator.clipboard.writeText($('filename').textContent).then(()=>{$('problem').textContent=tr('dialog.pathCopied')})
  case 'rename':return rename(targets())
  case 'renamegroup':return rename([by.get(group)])
  case 'group':case 'move':return destination(act==='group')
@@ -1823,27 +1933,13 @@ document.addEventListener('dragend',e=>{
    openGroup(d.nodes[0].id)
  }
 })
-const tipDetails={
- paint:'悬浮试画，选择其他笔刷即可换笔。试画内容仅在本次运行保留。',
- paintSwatch:'打开选色板。右键点击或按 X 可快速互换主副色。',
- paintPick:'点击或拖动画布拾取颜色。绘图时按住 Alt 可临时吸色。',
- paintMix:'开启后叠加颜料会自动融合并延伸，默认跟随 CSP 笔刷设置。',
- paintTrans:'保留当前笔刷笔尖形状进行透明擦除。',
- paintSwap:'互换当前主色与副色。',
- paintViewReset:'还原画布位置、旋转角度和缩放比例。',
- paintEraser:'切换橡皮擦。翻转压感笔也可以临时擦除。',paintReset:'仅还原试画板的笔径，不会修改 CSP。',
- paintForce:'独立测试笔压对线宽的影响，不改动 CSP 笔刷设置。',
- paintClear:'清空画布后仍可撤销。',paintExpand:'放大试画区域，保留原来的笔迹。',
- winMin:'最小化窗口。',winMax:'切换最大化或还原窗口。',winClose:'关闭笔刷管理器。',
- move:'选择目标分组和插入位置，也可以直接拖到分组。',group:'新建分组，将所选笔刷移入其中。',
- rename:'可添加前后缀、替换文字或按顺序编号。',snapshot:'保存、校验或恢复 CSP 配置和关联素材。',
- refresh:'重新读取 CSP 已保存的分组、笔刷与预览。',sort:'按名称或类型排序，也可反转组内顺序。',
- locate:'多选或搜索时暂停跟随。',review:'核对变更后再应用，写入前会自动备份。',
- left:'展开后可以跨工具、跨分组拖放。',light:'同时切换笔触网格和工具属性中的预览。',
- tiles:'笔触在上，名称在下。',list:'并排查看笔触、名称和笔刷类型。',updates:'检查新版本，管理自动检查设置。',
- update_install:'关闭管理器并更新程序，保留草稿和备份。',update_download:'从 GitHub 下载并核对文件大小和 SHA-256。',
- undo:'撤销上一步草稿操作。',redo:'恢复上一次撤销的操作。',discard:'清除本地草稿和重做记录，不改动 CSP。'
-}
+const tipDetailActs=new Set([
+ 'paint','paintSwatch','paintPick','paintMix','paintTrans','paintSwap','paintViewReset',
+ 'paintEraser','paintReset','paintForce','paintClear','paintExpand',
+ 'winMin','winMax','winClose','move','group','rename','snapshot','refresh','sort',
+ 'locate','review','left','light','tiles','list','updates','update_install',
+ 'update_download','undo','redo','discard'
+])
 let tipTime,tipOwner,leaveTime
 function hideTip(){
  clearTimeout(tipTime);clearTimeout(leaveTime)
@@ -1854,15 +1950,15 @@ function tipDetail(el){
  const act=el.dataset.act
  if(el.dataset.detail)return el.dataset.detail
  if(el.disabled){
-   if(S?.conflict&&['rename','group','move','sort','up','down'].includes(act))return '请先在草稿中核对布局冲突。'
-   if(['rename','group','move','up','down'].includes(act)&&!selected.size)return '先选择一支或多支笔刷。'
-   if(['up','down','sort'].includes(act))return '进入具体分组，并清除搜索和筛选后可用。'
-   if(act==='review')return '没有待应用的变更。'
-   if(act==='undo'||act==='redo')return '当前没有可'+(act==='undo'?'撤销':'重做')+'的操作。'
+   if(S?.conflict&&['rename','group','move','sort','up','down'].includes(act))return tr('app.disabled.conflict')
+   if(['rename','group','move','up','down'].includes(act)&&!selected.size)return tr('app.disabled.selectBrush')
+   if(['up','down','sort'].includes(act))return tr('app.disabled.enterGroup')
+   if(act==='review')return tr('app.disabled.noPending')
+   if(act==='undo'||act==='redo')return tr(act==='undo'?'app.disabled.noUndo':'app.disabled.noRedo')
    if(act==='update_download')return updateData?.installBlock
  }
- if(act==='rename'&&selected.size===1)return '修改所选笔刷的名称。'
- return tipDetails[act]
+ if(act==='rename'&&selected.size===1)return tr('app.tipDetail.renameOne')
+ return tipDetailActs.has(act)?tr('app.tipDetail.'+act):undefined
 }
 function hint(e){
  if(e.target.closest('#tooltip')){clearTimeout(leaveTime);return}
@@ -1908,7 +2004,14 @@ $('dialog').oncancel=e=>{
 }
 $('dialog').onclose=()=>{
  if($('dialog').open)return
- if($('preferencesPanel')||settingsDraft){settingsDraft=null;applyTheme(savedTheme);$('content').replaceChildren()}
+ const prefPanel=$('preferencesPanel')
+ if(prefPanel||settingsDraft){
+   const draftLang=prefPanel?.dataset.lang||settingsDraft?.lang
+   settingsDraft=null;settingsState=null
+   applyTheme(savedTheme)
+   if(I18N.lang!==savedLang||draftLang&&draftLang!==savedLang)I18N.setLang(savedLang).catch(()=>{})
+   $('content').replaceChildren()
+ }
  if(!snapshotActive()||snapshotData.job.action!=='plan')snapshotPlanId=''
  confirmFn=null;reviewing=false;pendingWrite='';hideTip();document.body.appendChild($('tooltip'))
  if(!nativeBusy&&!busy)poll()
@@ -1916,7 +2019,7 @@ $('dialog').onclose=()=>{
 document.addEventListener('error',e=>{
  const img=e.target
  if(img.tagName==='IMG'&&img.closest('.sample,.large,.refs,.zoom')){
-   img.parentElement.innerHTML='<span class="noimg" data-tip="暂时无法读取预览">'+icon('warning')+'</span>'
+   img.parentElement.innerHTML='<span class="noimg" data-tip="'+esc(tr('app.previewUnavailable'))+'">'+icon('warning')+'</span>'
  }
 },true)
 function createWindowHost(){
@@ -1930,11 +2033,22 @@ function createWindowHost(){
    document.body.classList.toggle('maximized',maximized)
    const maxBtn=bar.querySelector('[data-act="winMax"]')
    if(maxBtn){
-     const label=maximized?'还原窗口':'最大化窗口'
+     const label=tr(maximized?'app.win.restore':'app.win.maximize')
      maxBtn.innerHTML=icon(maximized?'winRestore':'winMax')
      maxBtn.setAttribute('aria-label',label)
      maxBtn.dataset.tip=label
    }
+ }
+ function relocalize(){
+   if(!host||!bar||bar.hidden)return
+   const set=(act,key)=>{
+     const b=bar.querySelector('[data-act="'+act+'"]')
+     if(!b)return
+     const lbl=tr(key);b.setAttribute('aria-label',lbl);b.dataset.tip=lbl
+   }
+   set('winMin','app.win.minimize')
+   set('winMax',maximized?'app.win.restore':'app.win.maximize')
+   set('winClose','app.win.close')
  }
  function action(act){
    if(act==='winMin')send('win:min')
@@ -1944,7 +2058,7 @@ function createWindowHost(){
  if(host&&bar&&header){
    document.body.classList.add('frameless')
    bar.hidden=false
-   bar.innerHTML=btn('winMin','最小化','winMin')+btn('winMax','最大化窗口','winMax')+btn('x','关闭','winClose')
+   bar.innerHTML=btn('winMin',tr('app.win.minimize'),'winMin')+btn('winMax',tr('app.win.maximize'),'winMax')+btn('x',tr('app.win.close'),'winClose')
    host.addEventListener('message',e=>{
      if(e.data?.type==='win')syncMax(e.data.maximized)
    })
@@ -1968,9 +2082,31 @@ function createWindowHost(){
    })
    send('win:ready')
  }
- return {action,theme:(scheme,panel,base,edge)=>send(['win','theme',scheme,panel,base,edge].join(':'))}
+ return {action,relocalize,theme:(scheme,panel,base,edge)=>send(['win','theme',scheme,panel,base,edge].join(':')),title:text=>send('win:title:'+text)}
 }
 const windowHost=createWindowHost()
+function syncAppTitle(){
+ const titleEl=document.querySelector('title')
+ if(titleEl)titleEl.dataset.i18n='app.title'
+ const title=tr('app.title')
+ document.title=title
+ windowHost.title(title)
+}
+function relocalizeApp(){
+ hideTip()
+ syncAppTitle()
+ windowHost.relocalize()
+ if(S)render()
+ else if(offline)renderOffline()
+ updateBadge()
+ paintPad.relocalize()
+ if($('dialog').open){
+   if($('preferencesPanel'))relocalizeSettings()
+   else if($('updatePanel')&&updateData)updateView(updateData)
+   else if($('snapshotPanel')&&snapshotData)snapshotView(false)
+   else if(reviewing&&S)review()
+ }
+}
 
 // Geometry shared by the comic tools, hit testing, rulers and the object tool.
 // Points are in document coordinates. View rotation, pan and screen DPI must
@@ -3055,7 +3191,7 @@ function createPaintPad(){
  const buckets=['fill','autoSelect','contourFill']
  const areaTools=[...selectionTools,'fill','lassoFill','encloseFill','fillPen','contourFill','removeDust','dustPen']
  const multipoint=['polyline','spline','quadratic','bezier']
- const modes=['新建选区','追加选区','从选区减去','与选区相交']
+ const selModeName=i=>tr('pad.selMode.'+i)
  const modeIcons=['marquee','selAdd','selRemove','selIntersect']
  const layerLimit=8
  let serial=1,layers=[{id:1,bitmap:sheet,shown:true,ref:false,ink:false}],active=layers[0]
@@ -3174,7 +3310,7 @@ function createPaintPad(){
  }
  function publish(l,base=null){
    if(base?.locked)return null
-   if(!base&&layers.length>=layerLimit){showHud('临时图层已满',paper.clientWidth/2,10,true);return null}
+   if(!base&&layers.length>=layerLimit){showHud(tr('pad.hud.layersFull'),paper.clientWidth/2,10,true);return null}
    rememberState(layerSnapshot())
    if(base)layers[layers.indexOf(base)]=l
    else layers.splice(activeAt()+1,0,l)
@@ -3249,12 +3385,12 @@ function createPaintPad(){
      }
      if(!other.length)continue
      if(opt.separate===false)return publish(frameLayer([...first,...other],layer),layer)
-     if(layers.length>=layerLimit){showHud('临时图层已满',paper.clientWidth/2,10,true);return}
+     if(layers.length>=layerLimit){showHud(tr('pad.hud.layersFull'),paper.clientWidth/2,10,true);return}
      rememberState(layerSnapshot())
      const a=frameLayer(first,layer),b=frameLayer(other,layer);b.id=++serial
      layers.splice(layers.indexOf(layer),1,a,b);setLayer(a);return
    }
-   showHud('从分格外侧拖到另一侧',paper.clientWidth/2,10,true)
+   showHud(tr('pad.hud.divideFrameOutside'),paper.clientWidth/2,10,true)
  }
  function composeLayer(g,l,x=0,y=0){
    if(l.frame)g.drawImage(l.frame.back,x,y)
@@ -3275,9 +3411,8 @@ function createPaintPad(){
  // pointer-down; changing the zoom or undoing a ruler must not bake the line.
  const ruleLayer=$('paintRulers')
  const ordinary=new Set(['line','pen','curve','figure','guide'])
- const ruleModes={line:'直线尺规',pen:'尺规笔',curve:'曲线尺规',figure:'图形尺规',guide:'辅助线',
-   parallel:'平行线',parallelCurve:'平行曲线',multipleCurve:'多重曲线',radial:'放射线',
-   radialCurve:'放射曲线',concentric:'同心圆',perspective:'透视尺规',symmetry:'对称尺规'}
+ const ruleModeKeys=new Set(['line','pen','curve','figure','guide','parallel','parallelCurve','multipleCurve','radial','radialCurve','concentric','perspective','symmetry'])
+ const ruleModeName=k=>k&&ruleModeKeys.has(k)?tr('pad.ruler.'+k):''
  let rules=[],grid=null,firstRay=null,rulesShown=true,snapSimple=true,snapSpecial=true,snapGrid=false
  const activeRules=()=>rules.filter(r=>!r.owner||active.shown&&r.owner===active.id)
  const specialRule=()=>rulesShown&&snapSpecial?activeRules().reverse().find(r=>!ordinary.has(r.kind)):null
@@ -3313,7 +3448,7 @@ function createPaintPad(){
    const state=[false,snapSimple,snapSpecial,snapGrid][n]
    if(state)rulesShown=true
    redrawRules()
-   showHud(['','普通尺规','特殊尺规','网格'][n]+(state?'吸附':'不吸附'),paper.clientWidth/2,10,true)
+   showHud(tr(state?'pad.hud.snapOn':'pad.hud.snapOff',{target:tr('pad.hud.snapTarget.'+n)}),paper.clientWidth/2,10,true)
  }
  function removeRule(){
    if(firstRay){firstRay=null;redrawRules();return}
@@ -3362,7 +3497,7 @@ function createPaintPad(){
    const btn=control('Rulers')
    if(btn){
      btn.hidden=!(list.length||net||firstRay)
-     pressed(btn,rulesShown);label(btn,rulesShown?'隐藏尺规和网格，暂停吸附':'显示尺规和网格，恢复吸附')
+     pressed(btn,rulesShown);label(btn,tr(rulesShown?'pad.win.hideRulers':'pad.win.showRulers'))
    }
    ruleLayer.hidden=!rulesShown||panel.hidden||!(list.length||net||firstRay)
    if(ruleLayer.hidden)return
@@ -3399,10 +3534,10 @@ function createPaintPad(){
    if(!rule)return
    const {kind}=rule
    if(kind==='perspective'){
-     if(!firstRay){firstRay=points;redrawRules();showHud('再拖一条相交的辅助线',paper.clientWidth/2,10,true);return}
+     if(!firstRay){firstRay=points;redrawRules();showHud(tr('pad.hud.perspectiveSecondRay'),paper.clientWidth/2,10,true);return}
      const vp=geo.intersect(...firstRay,...points,true)
      if(!vp||Math.max(Math.abs(vp.x),Math.abs(vp.y))>1000000){
-       showHud('两条辅助线需要相交',paper.clientWidth/2,10,true);return
+       showHud(tr('pad.hud.perspectiveMustIntersect'),paper.clientWidth/2,10,true);return
      }
      const prev=activeRules().at(-1)
      const old=prev?.kind===kind&&prev.vanishing.length<3?prev:null
@@ -3449,10 +3584,15 @@ function createPaintPad(){
 
  const typeBox=$('padType'),typeField=$('padTypeInput')
  let editing=null
- $('padTypeActions').innerHTML=btn('check','确定文字  Ctrl Enter','paintTypeDone',false,'main')+
-   btn('x','取消文字  Esc','paintTypeCancel')
- const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter('zh',{granularity:'grapheme'}):null
- const glyphs=s=>segmenter?Array.from(segmenter.segment(s),part=>part.segment):Array.from(s)
+ function renderTypeActions(){
+   $('padTypeActions').innerHTML=btn('check',tr('pad.type.confirm'),'paintTypeDone',false,'main')+
+     btn('x',tr('pad.type.cancel'),'paintTypeCancel')
+ }
+ renderTypeActions()
+ const glyphs=s=>{
+   if(typeof Intl.Segmenter==='function')return Array.from(new Intl.Segmenter(I18N.localeTag(),{granularity:'grapheme'}).segment(s),part=>part.segment)
+   return Array.from(s)
+ }
  function fontFor(s){
    const family=s.font?'"'+s.font+'",':''
    return (s.italic?'italic ':'')+(s.bold?'bold ':'')+s.px+'px '+family+'"Microsoft YaHei UI","Meiryo",sans-serif'
@@ -3604,8 +3744,8 @@ function createPaintPad(){
  },true)
 
  const vectors=createVectorGeometry(geo)
- const vectorModes={control:'控制点',simplify:'简化矢量线',connect:'连接矢量线',pinch:'捏合矢量线',
-   width:'修正线宽',redrawWidth:'重画线宽',redraw:'重画矢量线'}
+ const vectorModeKeys=new Set(['control','simplify','connect','pinch','width','redrawWidth','redraw'])
+ const vectorModeName=k=>k&&vectorModeKeys.has(k)?tr('pad.vectorMode.'+k):''
  const isVectorEdit=t=>t==='vector'||t==='vectorDraw'||t==='vectorErase'
  const vectorMarks=make(),vectorMask=make()
  function vectorInk(b,images,sub,first){
@@ -3704,12 +3844,12 @@ function createPaintPad(){
      if(['control','redraw','pinch'].includes(opt.mode)){
        r.hit=lineHit(r.start,opt,(opt.mode==='pinch'?opt.radius:12)/view.zoom)
        if(!r.hit){
-         showHud(layers.some(l=>l.vector)?'从矢量线上开始':'请先新建矢量图层',r.start.x,r.start.y,true)
+         showHud(tr(layers.some(l=>l.vector)?'pad.hud.startOnVector':'pad.hud.needNewVectorLayer'),r.start.x,r.start.y,true)
          return false
        }
        if(r.hit.l!==active)setLayer(r.hit.l)
      }else if(!active.vector){
-       showHud('请先选择矢量图层',r.start.x,r.start.y,true);return false
+       showHud(tr('pad.hud.selectVectorLayer'),r.start.x,r.start.y,true);return false
      }
      if(opt.mode==='control'){
        if(e.altKey)opt.point=2
@@ -3854,7 +3994,7 @@ function createPaintPad(){
  }
  function addTail(r){
    const hit=hitArt(r.start,'balloon')
-   if(!hit){showHud('从对白框内向外拖动',paper.clientWidth/2,10,true);return}
+   if(!hit){showHud(tr('pad.hud.dragOutBalloon'),paper.clientWidth/2,10,true);return}
    const o=hit.o,opt=r.b.tail||{},width=opt.width??20
    const tail=geo.tail(o.points,r.start,r.last,width)
    if(!tail)return
@@ -4017,7 +4157,7 @@ function createPaintPad(){
      // Limit backing-store growth for expanded, high DPI pads.
      const total=cels.reduce((n,c)=>n+c.layers.reduce((m,l)=>m+l.bitmap.width*l.bitmap.height,0),0)
      if(total+(copy?layers.length:1)*sheet.width*sheet.height>64*1024*1024){
-       showHud('临时画板内存已满',paper.clientWidth/2,10,true);return
+       showHud(tr('pad.hud.memoryFull'),paper.clientWidth/2,10,true);return
      }
    }
    rememberState({sequence:cels})
@@ -4043,7 +4183,7 @@ function createPaintPad(){
  function timelineEnd(r,commit){
    if(!commit)stepCel(r.origin)
    else if(!r.scrubbed&&cels.length===1){
-     showHud('在时间轴设置中新建或复制帧',paper.clientWidth/2,12,true)
+     showHud(tr('pad.hud.timelineAddCel'),paper.clientWidth/2,12,true)
      // Opening inside pointerup would be dismissed by the same click.
      requestAnimationFrame(()=>{
        if(!panel.hidden&&tool()==='timeline'&&cels.length===1&&!optionBox.matches(':popover-open'))optionBox.showPopover()
@@ -4175,10 +4315,10 @@ function createPaintPad(){
    if(t==='lightTable'){
      if(e.altKey||e.ctrlKey)r.b={...r.b,light:{...r.b.light,rotate:!!r.b.light?.rotate!==e.altKey,pivot:!!r.b.light?.pivot!==e.ctrlKey}}
      r.source=light?{...light,shown:true}:newLight()
-     if(!r.source){showHud('先画一笔或在设置中登记上一帧',e.clientX-box.left,e.clientY-box.top,true);return}
+     if(!r.source){showHud(tr('pad.hud.lightNeedSource'),e.clientX-box.left,e.clientY-box.top,true);return}
    }
    if(t==='moveTone'){
-     if(!active.tone){showHud('请在图层或工具设置中新建网点',e.clientX-box.left,e.clientY-box.top,true);return}
+     if(!active.tone){showHud(tr('pad.hud.toneNeedLayer'),e.clientX-box.left,e.clientY-box.top,true);return}
      r.tone=active.tone
    }
    if(isVectorEdit(t)&&!vectorStart(r,e))return
@@ -4347,22 +4487,22 @@ function createPaintPad(){
    if(layerBox.contains($('tooltip')))document.body.appendChild($('tooltip'))
    let html=''
    for(let i=layers.length-1;i>=0;i--){
-     const l=layers[i],type=l.tone?'网点':l.vector?'矢量':l.frame?'分格':toolNames[l.objects?.[0]?.type]||''
-     const name=type+'图层 '+l.id
+     const l=layers[i],type=l.tone?tr('pad.layer.type.tone'):l.vector?tr('pad.layer.type.vector'):l.frame?tr('pad.layer.type.frame'):toolName(l.objects?.[0]?.type)||''
+     const name=type?tr('pad.layer.typedName',{type,id:l.id}):tr('pad.layer.defaultName',{id:l.id})
      html+='<div class="layerLine'+(active===l?' active':'')+'">'+
-       btn(l.shown?'show':'hiddenEye',(l.shown?'隐藏':'显示')+name,'paintVisible'+i)+
-       '<button type="button" class="layerPick" data-act="paintLayer'+i+'" aria-pressed="'+(active===l)+'" aria-label="'+name+'" data-tip="'+name+'" data-detail="按住 Ctrl 单击缩略图，从图层不透明度建立选区"><canvas width="132" height="56" aria-hidden="true"></canvas>'+icon(active===l?'check':'layers')+'</button>'+
-       btn('pencil',l.draft?'取消草稿标记 '+name:'设为草稿图层 '+name,'paintDraft'+i,false,l.draft?'on':'')+
-       btn('lock',l.locked?'解锁'+name:'锁定'+name,'paintLock'+i,false,l.locked?'on':'')+
-       btn('reference',l.ref?'取消参照'+name:'设为参照'+name,'paintReference'+i,false,l.ref?'on':'')+'</div>'
+       btn(l.shown?'show':'hiddenEye',tr(l.shown?'pad.layer.hide':'pad.layer.show',{name}),'paintVisible'+i)+
+       '<button type="button" class="layerPick" data-act="paintLayer'+i+'" aria-pressed="'+(active===l)+'" aria-label="'+esc(name)+'" data-tip="'+esc(name)+'" data-detail="'+esc(tr('pad.layer.pickDetail'))+'"><canvas width="132" height="56" aria-hidden="true"></canvas>'+icon(active===l?'check':'layers')+'</button>'+
+       btn('pencil',tr(l.draft?'pad.layer.undraft':'pad.layer.draft',{name}),'paintDraft'+i,false,l.draft?'on':'')+
+       btn('lock',tr(l.locked?'pad.layer.unlock':'pad.layer.lock',{name}),'paintLock'+i,false,l.locked?'on':'')+
+       btn('reference',tr(l.ref?'pad.layer.unref':'pad.layer.ref',{name}),'paintReference'+i,false,l.ref?'on':'')+'</div>'
    }
    const cap=layers.length>=layerLimit
    layerBox.innerHTML=html+'<div class="tools layerRow">'+
-     btn('layerNew','上方新建图层  Ctrl Shift N','paintAddLayer',cap)+btn('layerBelow','下方新建图层','paintUnderLayer',cap)+
-     btn('vectorNew','新建矢量图层','paintVectorLayer',cap)+
-     btn('toneDots','从选区新建网点图层','paintToneLayer',cap)+
-     btn('copy','复制当前图层','paintDuplicateLayer',cap)+btn('up','上移图层','paintUpLayer',activeAt()===layers.length-1)+
-     btn('down','下移图层','paintDownLayer',activeAt()===0)+btn('trash','删除当前图层','paintDropLayer',layers.length===1,'danger')+'</div>'
+     btn('layerNew',tr('pad.layer.addAbove'),'paintAddLayer',cap)+btn('layerBelow',tr('pad.layer.addBelow'),'paintUnderLayer',cap)+
+     btn('vectorNew',tr('pad.layer.newVector'),'paintVectorLayer',cap)+
+     btn('toneDots',tr('pad.area.newToneLayer'),'paintToneLayer',cap)+
+     btn('copy',tr('pad.layer.duplicate'),'paintDuplicateLayer',cap)+btn('up',tr('pad.layer.moveUp'),'paintUpLayer',activeAt()===layers.length-1)+
+     btn('down',tr('pad.layer.moveDown'),'paintDownLayer',activeAt()===0)+btn('trash',tr('pad.layer.delete'),'paintDropLayer',layers.length===1,'danger')+'</div>'
    layerBox.querySelectorAll('.layerLine').forEach((el,j)=>{
      const layer=layers[layers.length-1-j],c=el.querySelector('canvas')
      const s=Math.min(c.width/canvas.width,c.height/canvas.height),w=canvas.width*s,h=canvas.height*s
@@ -4437,7 +4577,7 @@ function createPaintPad(){
  }
  function insertArtwork(source,opacity=1){
    if(layers.length>=layerLimit){
-     showHud('临时图层已满',paper.clientWidth/2,10,true)
+     showHud(tr('pad.hud.layersFull'),paper.clientWidth/2,10,true)
      redraw();return null
    }
    const layer=virtualLayer(),g=layer.bitmap.getContext('2d')
@@ -4493,7 +4633,7 @@ function createPaintPad(){
  const viewTools=['zoom','hand','rotate']
  const figures=['line','curve','rectangle','ellipse','polygon']
  const effects=['gradient','liquify','clone','moveLayer','selectLayer',...figures,...areaTools,...multipoint,...artTools]
- const warpNames=['推移','扩张','收缩','向左推','向右推','顺时针旋转','逆时针旋转']
+ const warpName=i=>tr('pad.warp.'+i)
  const tool=()=>navOverride||(eyedropMode?'eyedropper':erase?'eraser':brush.toolType||'brush')
  const hasSize=()=>!viewTools.includes(tool())&&!['gradient','eyedropper'].includes(tool())&&!noDiameter(tool())&&(!brush.pixel||erase)
  let movingSelection=false
@@ -4501,7 +4641,7 @@ function createPaintPad(){
  const popControl=act=>pop.querySelector('[data-act="paint'+act+'"]')
  const pressed=(el,v)=>{if(el){el.classList.toggle('on',v);el.setAttribute('aria-pressed',String(v))}}
  function label(el,text){if(el){el.dataset.tip=text;el.setAttribute('aria-label',text)}}
- const trigger=()=>btn('pad','试画板  Ctrl P','paint',false,panel.hidden?'':'on')
+ const trigger=()=>btn('pad',tr('pad.trigger'),'paint',false,panel.hidden?'':'on')
  let studio=null
  const current=()=>studio?.node||by?.get(focusId)
  const key=()=>[S?.preview,current()?.id].join('/')
@@ -4663,7 +4803,7 @@ function createPaintPad(){
  }
  function editSwatch(sub){
    editingSub=sub
-   hexInput.setAttribute('aria-label',sub?'副色色值':'主色色值')
+   hexInput.setAttribute('aria-label',tr(sub?'pad.hex.sub':'pad.hex.main'))
    syncPicker()
  }
  function setPickerColor(hex,keepHsv=false){
@@ -4736,194 +4876,196 @@ function createPaintPad(){
    const rounded=brush.pixel&&!erase?1:Math.round(clamp(size,+slider.min,+slider.max)*10)/10
    slider.value=rounded
    $('paintSizeValue').textContent=slider.value+' px'
-   slider.setAttribute('aria-valuetext',slider.value+' 像素')
+   slider.setAttribute('aria-valuetext',tr('pad.sizeValueText',{value:slider.value}))
    control('Reset').disabled=Math.abs(slider.value-clamp(resetDiameter(),+slider.min,+slider.max))<.06
  }
  function feedback(p=0){
    const mouse=device==='mouse'
    $('paintPressure').value=mouse?0:p
-   $('paintPercent').textContent=mouse?'鼠标':Math.round(p*100)+'%'
+   $('paintPercent').textContent=mouse?tr('pad.mouse'):Math.round(p*100)+'%'
  }
  const optionBox=$('toolOptions')
  const warpIcons=['push','grow','pinch','pushLeft','pushRight','clockwise','counterClockwise']
- const shapeNames=['直线','正圆','椭圆'],repeatNames=['延伸','重复','折返','不绘制']
+ const shapeName=i=>tr('pad.gradShape.'+i),repeatName=i=>tr('pad.gradRepeat.'+i)
  let warpStrength=.7,warpHardness=.5,aligned=true,warpAA=true,warpLimit=false
  let gradCenter=false,gradDither=false,gradSnap=false,gradLayer=false
  function areaOptions(t){
    const activeFlag=(i,h,k,v,off=false)=>btn(i,h,'paintOpt'+k,off,v?'on':'')
    const row=html=>'<div class="areaMode">'+html+'</div>'
    const range=(id,name,value,min,max,step=1,suffix='')=>
-     '<label>'+name+'<input type="range" data-tune="'+id+'" aria-label="'+name+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+value+'"><output class="param" data-suffix="'+suffix+'">'+Number(value.toFixed(1))+suffix+'</output></label>'
+     '<label>'+esc(name)+'<input type="range" data-tune="'+id+'" aria-label="'+esc(name)+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+value+'"><output class="param" data-suffix="'+suffix+'">'+Number(value.toFixed(1))+suffix+'</output></label>'
    let html=''
    if(selecting(t)){
-     html+=row(modeIcons.map((ic,i)=>activeFlag(ic,modes[i],'Mode'+i,selectionMode===i)).join('')+
-        sep+activeFlag('transform','拖动选区时联动图像','Link',linkImage)+
-        '<span class="spacer"></span>'+btn('selDrop','取消选择  Ctrl D','paintDeselect',!marquee)+
-        btn('restore','重新选择  Ctrl Shift D','paintReselect',!previousMask))
+     html+=row(modeIcons.map((ic,i)=>activeFlag(ic,selModeName(i),'Mode'+i,selectionMode===i)).join('')+
+        sep+activeFlag('transform',tr('pad.opt.linkImage'),'Link',linkImage)+
+        '<span class="spacer"></span>'+btn('selDrop',tr('pad.area.deselect'),'paintDeselect',!marquee)+
+        btn('restore',tr('pad.area.reselect'),'paintReselect',!previousMask))
    }
    if(t==='moveLayer'){
-     html+=row(activeFlag('copy','保留原图像  Alt + 拖动','Keep',layerMovesCopy)+
-       activeFlag('target','自动定位点击处的图层','Clicked',!!brush.move?.clicked)+
-       activeFlag('marquee','仅移动选区内的图像','SelectionOnly',movingSelection, !marquee))
+     html+=row(activeFlag('copy',tr('pad.opt.keepOriginal'),'Keep',layerMovesCopy)+
+       activeFlag('target',tr('pad.opt.clickLayer'),'Clicked',!!brush.move?.clicked)+
+       activeFlag('marquee',tr('pad.opt.selectionOnly'),'SelectionOnly',movingSelection, !marquee))
    }
    const byClick=t==='selectLayer',dust=['dustSelect','dustPen','removeDust'].includes(t)
    if(byClick||dust||buckets.includes(t)||['encloseFill','fillPen','shrinkSelect'].includes(t)){
      const ref=byClick?brush.pickLayer||{}:tempRef,off=!byClick&&!ref.multiple
-     const skip=(icon,name,key)=>activeFlag(icon,'排除'+name,'Skip'+key,ref['exclude'+key],off)
-     html+=row((byClick?'':activeFlag('layers','参照其他可见图层','Multiple',ref.multiple)+
-       activeFlag('reference','仅参照已标记的图层','Refs',ref.layers===1,off)+sep+
-       activeFlag('hiddenEye','排除当前图层','Exclude',ref.excludeCurrent,off))+
-       skip('pencil','草稿图层','Draft')+skip('type','文字和对白框','Text')+skip('lock','锁定图层','Locked')+
-       (byClick?skip('toneDots','网点填充图层','Tone'):skip('contrast','纸张图层','Paper')))
+     const skip=(icon,key)=>activeFlag(icon,tr('pad.opt.skip',{target:tr('pad.opt.skipTarget.'+key)}),'Skip'+key,ref['exclude'+key],off)
+     html+=row((byClick?'':activeFlag('layers',tr('pad.opt.refMultiple'),'Multiple',ref.multiple)+
+       activeFlag('reference',tr('pad.opt.refMarked'),'Refs',ref.layers===1,off)+sep+
+       activeFlag('hiddenEye',tr('pad.opt.excludeCurrent'),'Exclude',ref.excludeCurrent,off))+
+       skip('pencil','Draft')+skip('type','Text')+skip('lock','Locked')+
+       (byClick?skip('toneDots','Tone'):skip('contrast','Paper')))
    }
    if(buckets.includes(t)||['encloseFill','fillPen','shrinkSelect'].includes(t)){
-     html+=row((buckets.includes(t)?activeFlag('connected','仅应用至相连的像素','Connected',tempFill.connected):'')+
-       activeFlag('gap','闭合间隙','Close',tempFill.close)+activeFlag('narrow','填充狭窄区域','Narrow',tempFill.narrow,!tempFill.close)+
-       activeFlag('selExpand','区域扩缩','Expand',tempFill.expand)+activeFlag('softEdge','抗锯齿','Smooth',tempFill.antiAlias)+
-       (!buckets.includes(t)?activeFlag('marquee','将画纸边界视为轮廓','Border',tempFill.frame):'')+
-       (layers.some(l=>l.vector)?activeFlag('nodePath','参照矢量中心线','VectorCenter',tempRef.vectorCenter):''))
-     html+=range('margin','颜色误差',tempFill.margin,0,100,.1)
-     if(tempFill.close)html+=range('gap','闭合间隙',tempFill.gap,0,Math.max(50,tempFill.gap),.5,' px')
+     html+=row((buckets.includes(t)?activeFlag('connected',tr('pad.opt.connected'),'Connected',tempFill.connected):'')+
+       activeFlag('gap',tr('pad.opt.closeGap'),'Close',tempFill.close)+activeFlag('narrow',tr('pad.opt.narrow'),'Narrow',tempFill.narrow,!tempFill.close)+
+       activeFlag('selExpand',tr('pad.opt.expand'),'Expand',tempFill.expand)+activeFlag('softEdge',tr('pad.opt.antiAlias'),'Smooth',tempFill.antiAlias)+
+       (!buckets.includes(t)?activeFlag('marquee',tr('pad.opt.borderFrame'),'Border',tempFill.frame):'')+
+       (layers.some(l=>l.vector)?activeFlag('nodePath',tr('pad.opt.vectorCenter'),'VectorCenter',tempRef.vectorCenter):''))
+     html+=range('margin',tr('pad.opt.colorMargin'),tempFill.margin,0,100,.1)
+     if(tempFill.close)html+=range('gap',tr('pad.opt.closeGap'),tempFill.gap,0,Math.max(50,tempFill.gap),.5,' px')
      if(tempFill.expand){
-       html+=range('amount','区域扩缩',tempFill.amount,Math.min(-40,tempFill.amount),Math.max(40,tempFill.amount),.5,' px')
+       html+=range('amount',tr('pad.opt.expand'),tempFill.amount,Math.min(-40,tempFill.amount),Math.max(40,tempFill.amount),.5,' px')
        html+=row(['marquee','selEllipse','contrast'].map((ic,i)=>
-         activeFlag(ic,['矩形扩缩','圆形扩缩','扩展至最深像素'][i],'Scale'+i,tempFill.scaling===i)).join(''))
+         activeFlag(ic,tr('pad.opt.scale.'+i),'Scale'+i,tempFill.scaling===i)).join(''))
      }
      if(!buckets.includes(t)){
-       const targets=['所有颜色','仅透明色','透明区域包围的颜色','仅黑色','黑线包围的区域','白色和透明色','白色或透明色包围的区域','半透明视为透明','不含透明的封闭区域','含透明的封闭区域']
-       html+='<label>目标颜色<select data-tune="target" aria-label="目标颜色">'+targets.map((v,i)=>
-         '<option value="'+i+'"'+(i===tempFill.target?' selected':'')+'>'+v+'</option>').join('')+'</select></label>'
+       const targets=Array.from({length:10},(_,i)=>tr('pad.opt.target.'+i))
+       html+='<label>'+esc(tr('pad.opt.targetColor'))+'<select data-tune="target" aria-label="'+esc(tr('pad.opt.targetColor'))+'">'+targets.map((v,i)=>
+         '<option value="'+i+'"'+(i===tempFill.target?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>'
      }
      if(t==='contourFill'){
-       for(const [key,name] of [['black','黑色'],['clear','透明色']])
-         html+='<label>'+name+'<select data-tune="'+key+'" aria-label="'+name+'处理">'+
-           ['不包含','包含','替换为绘图色'].map((v,i)=>'<option value="'+i+'"'+(tempContour[key]===i?' selected':'')+'>'+v+'</option>').join('')+'</select></label>'
+       for(const key of ['black','clear']){
+         const name=tr('pad.opt.contour.'+key)
+         html+='<label>'+esc(name)+'<select data-tune="'+key+'" aria-label="'+esc(tr('pad.opt.contour.aria',{name}))+'">'+
+           [0,1,2].map(i=>'<option value="'+i+'"'+(tempContour[key]===i?' selected':'')+'>'+esc(tr('pad.opt.contourMode.'+i))+'</option>').join('')+'</select></label>'
+       }
      }
    }
    if(['dustSelect','dustPen','removeDust'].includes(t)){
-     html+=range('dust','杂点大小',tempDust.size,1,Math.max(50,tempDust.size),1,' px')
-     const values=t==='dustSelect'?['透明背景上的杂点','白底杂点','透明间隙']:['透明背景上的杂点','白底杂点','用周围颜色补齐','用前景色补齐']
-     html+='<label>检测方式<select data-tune="dustMode" aria-label="检测方式">'+values.map((v,i)=>
-       '<option value="'+i+'"'+(i===tempDust.mode?' selected':'')+'>'+v+'</option>').join('')+'</select></label>'
+     html+=range('dust',tr('pad.opt.dustSize'),tempDust.size,1,Math.max(50,tempDust.size),1,' px')
+     const dustKeys=t==='dustSelect'?[0,1,2].map(i=>'pad.opt.dustSelect.'+i):[0,1,2,3].map(i=>'pad.opt.dustRemove.'+i)
+     html+='<label>'+esc(tr('pad.opt.dustMode'))+'<select data-tune="dustMode" aria-label="'+esc(tr('pad.opt.dustMode'))+'">'+dustKeys.map((k,i)=>
+       '<option value="'+i+'"'+(i===tempDust.mode?' selected':'')+'>'+esc(tr(k))+'</option>').join('')+'</select></label>'
    }
    if(['lassoSelect','lassoFill','magneticSelect','encloseFill','shrinkSelect'].includes(t)){
-     html+=row(activeFlag('magnet','吸附到线稿','Magnet',tempLasso.magnet)+
-       activeFlag('nodePath','组合自由拖动和逐点输入','MultiPath',tempLasso.multiple)+
-       activeFlag('softEdge','轮廓抗锯齿','AA',areaAA))
-     if(tempLasso.magnet)html+=range('snap','吸附范围',tempLasso.radius,1,Math.max(200,tempLasso.radius),1,' px')
+     html+=row(activeFlag('magnet',tr('pad.opt.magnet'),'Magnet',tempLasso.magnet)+
+       activeFlag('nodePath',tr('pad.opt.multiPath'),'MultiPath',tempLasso.multiple)+
+       activeFlag('softEdge',tr('pad.opt.outlineAA'),'AA',areaAA))
+     if(tempLasso.magnet)html+=range('snap',tr('pad.opt.snapRadius'),tempLasso.radius,1,Math.max(200,tempLasso.radius),1,' px')
    }else if(['selection','polySelect','selectionPen','selectionEraser'].includes(t)){
-     html+=row(activeFlag('softEdge','抗锯齿','AA',areaAA)+
-       (t==='selection'?activeFlag('target','从中心绘制','Center',!!brush.geometry?.center)+
-         activeFlag('refresh','确定形状后旋转','Rotate',!!brush.geometry?.rotateAfter):''))
+     html+=row(activeFlag('softEdge',tr('pad.opt.antiAlias'),'AA',areaAA)+
+       (t==='selection'?activeFlag('target',tr('pad.opt.fromCenter'),'Center',!!brush.geometry?.center)+
+         activeFlag('refresh',tr('pad.opt.rotateAfter'),'Rotate',!!brush.geometry?.rotateAfter):''))
    }
    if(multipoint.includes(t)){
-     html+=row(activeFlag('nodePath','闭合线条','Closed',!!brush.poly?.close)+
-       activeFlag('lock','锁定角度','Angle',!!brush.geometry?.lockAngle))
+     html+=row(activeFlag('nodePath',tr('pad.opt.closeLine'),'Closed',!!brush.poly?.close)+
+       activeFlag('lock',tr('pad.opt.lockAngle'),'Angle',!!brush.geometry?.lockAngle))
    }
    if(t==='vector'){
      const v=brush.vector||{}
-     const choices=(key,name,items,value)=>'<label>'+name+'<select data-tune="'+key+'" aria-label="'+name+'">'+
-       items.map((s,i)=>'<option value="'+i+'"'+(i===value?' selected':'')+'>'+s+'</option>').join('')+'</select></label>'
-     html+=row(btn('vectorNew','新建矢量图层','paintVectorLayer',layers.length>=layerLimit)+
-       (['width','simplify'].includes(v.mode)?activeFlag('nodePath','处理整条线','WholeLine',v.whole):'')+
-       (v.mode==='connect'?activeFlag('layers','连接不同样式的线条','ConnectDifferent',v.different):'')+
-       (v.mode==='width'?activeFlag('lock','至少保留 1 像素','VectorKeep',v.keep):''))
-     if(v.mode==='control')html+=choices('nodeMode','控制点操作',['移动','添加','删除','切换尖角','调整宽度','调整不透明度','切断'],v.point??1)
+     const choices=(key,name,items,value)=>'<label>'+esc(name)+'<select data-tune="'+key+'" aria-label="'+esc(name)+'">'+
+       items.map((s,i)=>'<option value="'+i+'"'+(i===value?' selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label>'
+     html+=row(btn('vectorNew',tr('pad.layer.newVector'),'paintVectorLayer',layers.length>=layerLimit)+
+       (['width','simplify'].includes(v.mode)?activeFlag('nodePath',tr('pad.opt.wholeLine'),'WholeLine',v.whole):'')+
+       (v.mode==='connect'?activeFlag('layers',tr('pad.opt.connectDifferent'),'ConnectDifferent',v.different):'')+
+       (v.mode==='width'?activeFlag('lock',tr('pad.opt.vectorKeep'),'VectorKeep',v.keep):''))
+     if(v.mode==='control')html+=choices('nodeMode',tr('pad.opt.nodeMode'),Array.from({length:7},(_,i)=>tr('pad.opt.nodeAction.'+i)),v.point??1)
      else if(v.mode==='width'){
        const index=v.widthMode??0
-       html+=choices('lineMode','处理方式',['加粗','变细','扩大比例','缩小比例','固定宽度'],index)
-       html+=range('widthValue','调整量',v.widths[index],index===2?1:0,index===3?1:index===2?10:100,.1,[2,3].includes(index)?'':' px')
-     }else if(v.mode==='pinch')html+=range('pinchRange','影响范围',v.radius,1,Math.max(300,v.radius),1,' px')+range('pinchPower','捏合强度',v.strength,1,20)
-     else if(v.mode==='simplify')html+=range('lineTolerance','简化程度',v.tolerance,0,20)
-     else if(v.mode==='connect')html+=range('lineLink','连接强度',v.link,0,20)
+       html+=choices('lineMode',tr('pad.opt.lineMode'),Array.from({length:5},(_,i)=>tr('pad.opt.widthAction.'+i)),index)
+       html+=range('widthValue',tr('pad.opt.widthAmount'),v.widths[index],index===2?1:0,index===3?1:index===2?10:100,.1,[2,3].includes(index)?'':' px')
+     }else if(v.mode==='pinch')html+=range('pinchRange',tr('pad.opt.pinchRange'),v.radius,1,Math.max(300,v.radius),1,' px')+range('pinchPower',tr('pad.opt.pinchPower'),v.strength,1,20)
+     else if(v.mode==='simplify')html+=range('lineTolerance',tr('pad.opt.simplifyLevel'),v.tolerance,0,20)
+     else if(v.mode==='connect')html+=range('lineLink',tr('pad.opt.connectStrength'),v.link,0,20)
    }else if(t==='ruler'){
      const s=brush.ruler||{}
-     html+=row(activeFlag('layers','仅在当前图层显示','RuleLocal',s.local)+
-       activeFlag('ruleMark','吸附至尺规  Ctrl 1','SnapRule',snapSimple)+
-       activeFlag('symLine','吸附至特殊尺规  Ctrl 2','SnapSpecial',snapSpecial)+sep+
-       btn('trash','删除最近的尺规','paintDropRule',!activeRules().length,'danger'))
+     html+=row(activeFlag('layers',tr('pad.opt.ruleLocal'),'RuleLocal',s.local)+
+       activeFlag('ruleMark',tr('pad.opt.snapRule'),'SnapRule',snapSimple)+
+       activeFlag('symLine',tr('pad.opt.snapSpecial'),'SnapSpecial',snapSpecial)+sep+
+       btn('trash',tr('pad.opt.dropRule'),'paintDropRule',!activeRules().length,'danger'))
      if(s.kind==='symmetry'){
-       html+=row(activeFlag('symLine','线对称，关闭时旋转对称','Reflect',s.reflect,s.number%2!==0))
-       html+=range('rays','线数',s.number,2,16)
+       html+=row(activeFlag('symLine',tr('pad.opt.reflect'),'Reflect',s.reflect,s.number%2!==0))
+       html+=range('rays',tr('pad.opt.rays'),s.number,2,16)
      }
      const special=['parallel','parallelCurve','multipleCurve','radial','radialCurve','concentric']
      if(special.includes(s.kind)){
-       html+='<label>类型<select data-tune="ruleKind" aria-label="特殊尺规类型">'+special.map(v=>
-         '<option value="'+v+'"'+(v===s.kind?' selected':'')+'>'+ruleModes[v]+'</option>').join('')+'</select></label>'
+       html+='<label>'+esc(tr('pad.opt.ruleType'))+'<select data-tune="ruleKind" aria-label="'+esc(tr('pad.opt.ruleTypeAria'))+'">'+special.map(v=>
+         '<option value="'+v+'"'+(v===s.kind?' selected':'')+'>'+esc(ruleModeName(v))+'</option>').join('')+'</select></label>'
      }
-     if(s.kind==='concentric')html+=row(activeFlag('refresh','确定形状后旋转','RuleRotate',s.rotate))
+     if(s.kind==='concentric')html+=row(activeFlag('refresh',tr('pad.opt.rotateAfter'),'RuleRotate',s.rotate))
    }else if(t==='lightTable'){
      const s=brush.light||{},none=!light
-     html+=row(btn('lightSheet','将当前图层登记为透光桌参考','paintRegisterLight',!visibleInk&&!active.frame)+
-       btn('prevCel','使用上一帧作为参考','paintPrevLight',celIndex()===0)+sep+
-       activeFlag('transform','拖动移动','LightMove',!s.rotate)+activeFlag('clockwise','拖动旋转','LightRotate',s.rotate)+
-       activeFlag('target','单击移动旋转中心','LightPivot',s.pivot)+
-       '<span class="spacer"></span>'+btn('trash','移除参考','paintDropLight',none,'danger'))
+     html+=row(btn('lightSheet',tr('pad.opt.registerLight'),'paintRegisterLight',!visibleInk&&!active.frame)+
+       btn('prevCel',tr('pad.opt.prevLight'),'paintPrevLight',celIndex()===0)+sep+
+       activeFlag('transform',tr('pad.opt.lightMove'),'LightMove',!s.rotate)+activeFlag('clockwise',tr('pad.opt.lightRotate'),'LightRotate',s.rotate)+
+       activeFlag('target',tr('pad.opt.lightPivot'),'LightPivot',s.pivot)+
+       '<span class="spacer"></span>'+btn('trash',tr('pad.opt.dropLight'),'paintDropLight',none,'danger'))
      if(light){
-       html+=row(btn('restore','还原参考位置','paintResetLight')+
-         btn('symLine','围绕中心水平翻转','paintFlipLight')+btn('flipVertical','围绕中心垂直翻转','paintFlipYLight'))
-       html+=range('lightAlpha','不透明度',100*light.opacity,0,100,1,'%')+range('lightScale','缩放',100*light.zoom,10,800,1,'%')
+       html+=row(btn('restore',tr('pad.opt.resetLight'),'paintResetLight')+
+         btn('symLine',tr('pad.opt.flipLightX'),'paintFlipLight')+btn('flipVertical',tr('pad.opt.flipLightY'),'paintFlipYLight'))
+       html+=range('lightAlpha',tr('pad.opt.opacity'),100*light.opacity,0,100,1,'%')+range('lightScale',tr('pad.opt.scale'),100*light.zoom,10,800,1,'%')
      }
-     html+='<label>双指操作<select data-tune="lightTouch" aria-label="双指操作">'+
-       ['移动','缩放','旋转'].map((title,i)=>'<option value="'+i+'"'+(i===(s.touch??2)?' selected':'')+'>'+title+'</option>').join('')+'</select></label>'
+     html+='<label>'+esc(tr('pad.opt.lightTouch'))+'<select data-tune="lightTouch" aria-label="'+esc(tr('pad.opt.lightTouch'))+'">'+
+       [0,1,2].map(i=>'<option value="'+i+'"'+(i===(s.touch??2)?' selected':'')+'>'+esc(tr('pad.opt.lightTouch.'+i))+'</option>').join('')+'</select></label>'
    }else if(t==='timeline'){
      const s=brush.timeline||{},full=cels.length>=celLimit
-     html+=row(btn('layerNew','在后面新建空白帧','paintAddCel',full)+btn('copy','复制当前帧','paintCopyCel',full)+
-       '<output class="frameCount" aria-label="当前帧和帧数">'+celCount()+'</output>'+
-       btn('trash','删除当前帧','paintDropCel',cels.length<=1,'danger'))
-     html+=row(activeFlag('prevCel','单击前往上一帧','CelBack',s.forward===false)+
-       activeFlag('nextCel','单击前往下一帧','CelForward',s.forward!==false)+sep+
-       activeFlag('flipType','反转左右拖动方向','CelReverse',s.rightNext===false))
+     html+=row(btn('layerNew',tr('pad.opt.addCel'),'paintAddCel',full)+btn('copy',tr('pad.opt.copyCel'),'paintCopyCel',full)+
+       '<output class="frameCount" aria-label="'+esc(tr('pad.frames.countAria'))+'">'+celCount()+'</output>'+
+       btn('trash',tr('pad.opt.dropCel'),'paintDropCel',cels.length<=1,'danger'))
+     html+=row(activeFlag('prevCel',tr('pad.opt.celBack'),'CelBack',s.forward===false)+
+       activeFlag('nextCel',tr('pad.opt.celForward'),'CelForward',s.forward!==false)+sep+
+       activeFlag('flipType',tr('pad.opt.celReverse'),'CelReverse',s.rightNext===false))
    }else if(t==='moveTone'){
      const s=active.tone||toneDefaults
-     html+=row(btn('toneDots','从选区新建网点图层','paintToneLayer',layers.length>=layerLimit)+
-       btn('restore','还原网点位置','paintToneReset',active.locked||!active.shown||!active.tone||!(s.x||s.y)))
-     html+='<label>网点形状<select data-tune="tonePattern" aria-label="网点形状">'+
-       ['圆形','方形','线形'].map((name,i)=>'<option value="'+i+'"'+(i===s.pattern?' selected':'')+'>'+name+'</option>').join('')+'</select></label>'
-     html+=range('toneDensity','浓度',s.density,1,99,1,'%')+range('toneStep','网点间距',s.step,3,48,1,' px')+
-       range('toneAngle','角度',s.angle,-180,180,1,'°')
+     html+=row(btn('toneDots',tr('pad.area.newToneLayer'),'paintToneLayer',layers.length>=layerLimit)+
+       btn('restore',tr('pad.opt.resetTone'),'paintToneReset',active.locked||!active.shown||!active.tone||!(s.x||s.y)))
+     html+='<label>'+esc(tr('pad.opt.tonePattern'))+'<select data-tune="tonePattern" aria-label="'+esc(tr('pad.opt.tonePattern'))+'">'+
+       [0,1,2].map(i=>'<option value="'+i+'"'+(i===s.pattern?' selected':'')+'>'+esc(tr('pad.opt.toneShape.'+i))+'</option>').join('')+'</select></label>'
+     html+=range('toneDensity',tr('pad.opt.toneDensity'),s.density,1,99,1,'%')+range('toneStep',tr('pad.opt.toneStep'),s.step,3,48,1,' px')+
+       range('toneAngle',tr('pad.opt.angle'),s.angle,-180,180,1,'°')
    }else if(t==='moveGrid'){
-     html+=row(activeFlag('net','吸附到网格  Ctrl 3','SnapGrid',snapGrid)+btn('trash','移除网格','paintDropGrid',!grid,'danger'))
-     html+=range('gridStep','网格间距',grid?.step||32,4,200,1,' px')
+     html+=row(activeFlag('net',tr('pad.opt.snapGrid'),'SnapGrid',snapGrid)+btn('trash',tr('pad.opt.dropGrid'),'paintDropGrid',!grid,'danger'))
+     html+=range('gridStep',tr('pad.opt.gridStep'),grid?.step||32,4,200,1,' px')
    }else if(t==='text'){
      const s=brush.text||{}
-     html+=row(activeFlag('selEllipse','圆形文字','Circular',s.circular)+activeFlag('arrowType','竖排文字','Vertical',s.vertical,s.circular)+
-       activeFlag('boldType','粗体','Bold',s.bold)+activeFlag('italicType','斜体','Italic',s.italic)+sep+
-       activeFlag('flipType','反向排列','TypeReverse',s.reverse,!s.circular)+activeFlag('wrapType','在框内换行','Wrap',s.wrap,s.circular))
-     if(s.circular)html+=range('typeRadius','半径',s.radius??100,4,Math.max(512,s.radius||0),1,' px')
+     html+=row(activeFlag('selEllipse',tr('pad.opt.circularText'),'Circular',s.circular)+activeFlag('arrowType',tr('pad.opt.verticalText'),'Vertical',s.vertical,s.circular)+
+       activeFlag('boldType',tr('pad.opt.bold'),'Bold',s.bold)+activeFlag('italicType',tr('pad.opt.italic'),'Italic',s.italic)+sep+
+       activeFlag('flipType',tr('pad.opt.reverseOrder'),'TypeReverse',s.reverse,!s.circular)+activeFlag('wrapType',tr('pad.opt.wrapInBox'),'Wrap',s.wrap,s.circular))
+     if(s.circular)html+=range('typeRadius',tr('pad.opt.radius'),s.radius??100,4,Math.max(512,s.radius||0),1,' px')
    }else if(drawings.includes(t)){
      const s=brush.stream
-     let flags=brush.input==='figure'?activeFlag('target','从中心绘制','Center',!!brush.geometry?.center)+
-       activeFlag('refresh','确定形状后旋转','Rotate',!!brush.geometry?.rotateAfter):''
-     if(brush.input==='path')flags+=activeFlag('lock','锁定角度','Angle',!!brush.geometry?.lockAngle)
-     if(s)flags+=activeFlag('expand','延伸至画面边缘','Extend',s.extend)+
-       activeFlag('layers','追加到同类效果线图层','Append',s.layer===2)
-     if(t==='balloon')flags+=activeFlag('layers','追加到当前对白框图层','BalloonAdd',brush.balloon?.add!==false)
-     if(t==='frame')flags+=activeFlag('layers','追加到当前分格图层','FrameAdd',!!brush.frame?.add)+
-        activeFlag('nodePath','绘制边框','FrameStroke',brush.frame?.stroke!==false)+activeFlag('bucket','白色底层','FrameFill',brush.frame?.fill!==false)
+     let flags=brush.input==='figure'?activeFlag('target',tr('pad.opt.fromCenter'),'Center',!!brush.geometry?.center)+
+       activeFlag('refresh',tr('pad.opt.rotateAfter'),'Rotate',!!brush.geometry?.rotateAfter):''
+     if(brush.input==='path')flags+=activeFlag('lock',tr('pad.opt.lockAngle'),'Angle',!!brush.geometry?.lockAngle)
+     if(s)flags+=activeFlag('expand',tr('pad.opt.extendEdge'),'Extend',s.extend)+
+       activeFlag('layers',tr('pad.opt.appendStream'),'Append',s.layer===2)
+     if(t==='balloon')flags+=activeFlag('layers',tr('pad.opt.appendBalloon'),'BalloonAdd',brush.balloon?.add!==false)
+     if(t==='frame')flags+=activeFlag('layers',tr('pad.opt.appendFrame'),'FrameAdd',!!brush.frame?.add)+
+        activeFlag('nodePath',tr('pad.opt.drawBorder'),'FrameStroke',brush.frame?.stroke!==false)+activeFlag('bucket',tr('pad.opt.whiteBack'),'FrameFill',brush.frame?.fill!==false)
      if(flags)html+=row(flags)
-     if(t==='balloon')html+=range('balloonOpacity','内部不透明度',100*(brush.balloon?.opacity??1),0,100,1,'%')
+     if(t==='balloon')html+=range('balloonOpacity',tr('pad.opt.innerOpacity'),100*(brush.balloon?.opacity??1),0,100,1,'%')
      if(s){
-       if(t==='speedLines')html+=range('angle','方向',s.angle??0,-180,180,1,'°')
-       html+=s.angular?range('degrees','角度间隔',s.degrees??2,.1,90,.1,'°'):
-         range('interval','线条间隔',s.interval??10,.5,Math.max(100,s.interval||0),.5,' px')
-       html+=range('start','起点偏移',s.start??0,0,Math.max(300,s.start||0),1,' px')
-       if(!s.extend)html+=range('length','长度',s.length??500,1,Math.max(1200,s.length||0),1,' px')
+       if(t==='speedLines')html+=range('angle',tr('pad.opt.direction'),s.angle??0,-180,180,1,'°')
+       html+=s.angular?range('degrees',tr('pad.opt.degreeInterval'),s.degrees??2,.1,90,.1,'°'):
+         range('interval',tr('pad.opt.lineInterval'),s.interval??10,.5,Math.max(100,s.interval||0),.5,' px')
+       html+=range('start',tr('pad.opt.startOffset'),s.start??0,0,Math.max(300,s.start||0),1,' px')
+       if(!s.extend)html+=range('length',tr('pad.opt.length'),s.length??500,1,Math.max(1200,s.length||0),1,' px')
      }
    }else if(t==='balloonTail'){
-     html+=row(activeFlag('selEllipse','圆形尾部','Bubble',!!brush.tail?.round))
-     html+=range('tailWidth','尾部宽度',brush.tail?.width??20,1,200,1,' px')
+     html+=row(activeFlag('selEllipse',tr('pad.opt.roundTail'),'Bubble',!!brush.tail?.round))
+     html+=range('tailWidth',tr('pad.opt.tailWidth'),brush.tail?.width??20,1,200,1,' px')
    }else if(t==='divideFrame'){
-     html+=row(activeFlag('layers','分割为独立图层','Separate',brush.divider?.separate!==false))
-     html+=range('gapX','水平间隔',brush.divider?.gapX??8,0,100,1,' px')+range('gapY','垂直间隔',brush.divider?.gapY??15,0,100,1,' px')
+     html+=row(activeFlag('layers',tr('pad.opt.separateLayers'),'Separate',brush.divider?.separate!==false))
+     html+=range('gapX',tr('pad.opt.gapX'),brush.divider?.gapX??8,0,100,1,' px')+range('gapY',tr('pad.opt.gapY'),brush.divider?.gapY??15,0,100,1,' px')
    }
    if(['fill','autoSelect'].includes(t)&&specialRule()?.kind==='symmetry')
-     html+=row(activeFlag('symLine','吸附到对称尺规','SnapFill',brush.snapSymmetry))
+     html+=row(activeFlag('symLine',tr('pad.opt.snapSymmetry'),'SnapFill',brush.snapSymmetry))
    if(selecting(t)){
-     html+=row(activeFlag('marquee','扩缩保留尖角','CornerSharp',opCorner===0)+activeFlag('selEllipse','扩缩使用圆角','CornerRound',opCorner===1)+
-       btn('selExpand','扩大选区','paintExpandMask',!marquee)+btn('selContract','缩小选区','paintShrinkMask',!marquee)+sep+
-       btn('softEdge','模糊选区边界','paintBlurMask',!marquee)+btn('quickMask','用快速蒙版编辑选区  Q','paintQuick'))
-     html+=range('distance','选区扩缩',opSize,1,50,1,' px')+range('maskBlur','边界模糊',opBlur,1,100,1,' px')
+     html+=row(activeFlag('marquee',tr('pad.opt.cornerSharp'),'CornerSharp',opCorner===0)+activeFlag('selEllipse',tr('pad.opt.cornerRound'),'CornerRound',opCorner===1)+
+       btn('selExpand',tr('pad.area.expand'),'paintExpandMask',!marquee)+btn('selContract',tr('pad.area.contract'),'paintShrinkMask',!marquee)+sep+
+       btn('softEdge',tr('pad.opt.blurEdge'),'paintBlurMask',!marquee)+btn('quickMask',tr('pad.opt.editQuickMask'),'paintQuick'))
+     html+=range('distance',tr('pad.opt.expand'),opSize,1,50,1,' px')+range('maskBlur',tr('pad.opt.maskBlur'),opBlur,1,100,1,' px')
    }
    return html
  }
@@ -5049,23 +5191,23 @@ function createPaintPad(){
      return '<div class="tools">'+icons.map((id,i)=>btn(id,names[i],action+i,false,value===i?'on':'')).join('')+'</div>'
    }
    function slider(id,name,v){
-     return '<label>'+name+'<input type="range" id="'+id+'" aria-label="'+name+'" min="0" max="100" value="'+Math.round(100*v)+'"><output>'+Math.round(100*v)+'</output></label>'
+     return '<label>'+esc(name)+'<input type="range" id="'+id+'" aria-label="'+esc(name)+'" min="0" max="100" value="'+Math.round(100*v)+'"><output>'+Math.round(100*v)+'</output></label>'
    }
    if(t==='liquify'){
-     optionBox.innerHTML=choices('paintWarp',warpIcons,warpNames,liquifyMode)+
-       btn('blend','抗锯齿','paintSmooth',false,warpAA?'on':'')+
-       btn('target','仅参照拖动区域','paintLimit',false,warpLimit?'on':'')+
-       slider('warpStrength','强度',warpStrength)+slider('warpHardness','硬度',warpHardness)
+     optionBox.innerHTML=choices('paintWarp',warpIcons,warpIcons.map((_,i)=>warpName(i)),liquifyMode)+
+       btn('blend',tr('pad.opt.antiAlias'),'paintSmooth',false,warpAA?'on':'')+
+       btn('target',tr('pad.opt.referDragged'),'paintLimit',false,warpLimit?'on':'')+
+       slider('warpStrength',tr('pad.opt.strength'),warpStrength)+slider('warpHardness',tr('pad.opt.hardness'),warpHardness)
    }else if(t==='gradient'){
-     optionBox.innerHTML=choices('paintShape',['gradLine','gradCircle','gradEllipse'],shapeNames,gradShape)+
-       choices('paintEdge',['gradHold','gradRepeat','gradMirror','gradClip'],repeatNames,gradRepeat)+
-       '<div class="tools">'+btn('swap','反转渐层','paintGradReverse',false,reverseGradient?'on':'')+
-       btn('target','从中心绘制','paintGradCenter',gradShape===0,gradCenter?'on':'')+
-       btn('spray','抖动','paintGradDither',false,gradDither?'on':'')+
-       btn('lock','锁定角度','paintGradSnap',gradShape===1,gradSnap?'on':'')+
-       btn('layers','在新临时图层绘制渐层','paintGradLayer',false,gradLayer?'on':'')+'</div>'
+     optionBox.innerHTML=choices('paintShape',['gradLine','gradCircle','gradEllipse'],[0,1,2].map(shapeName),gradShape)+
+       choices('paintEdge',['gradHold','gradRepeat','gradMirror','gradClip'],[0,1,2,3].map(repeatName),gradRepeat)+
+       '<div class="tools">'+btn('swap',tr('pad.opt.reverseGradient'),'paintGradReverse',false,reverseGradient?'on':'')+
+       btn('target',tr('pad.opt.fromCenter'),'paintGradCenter',gradShape===0,gradCenter?'on':'')+
+       btn('spray',tr('pad.opt.dither'),'paintGradDither',false,gradDither?'on':'')+
+       btn('lock',tr('pad.opt.lockAngle'),'paintGradSnap',gradShape===1,gradSnap?'on':'')+
+       btn('layers',tr('pad.opt.gradientNewLayer'),'paintGradLayer',false,gradLayer?'on':'')+'</div>'
    }else if(t==='clone'){
-     optionBox.innerHTML=btn('target','指定复制源  Alt + 单击','paintClonePick',false,clonePick?'on':'')+btn('move','跨笔保持取样偏移','paintAlign',false,aligned?'on':'')
+     optionBox.innerHTML=btn('target',tr('pad.opt.clonePick'),'paintClonePick',false,clonePick?'on':'')+btn('move',tr('pad.opt.cloneAligned'),'paintAlign',false,aligned?'on':'')
    }else optionBox.innerHTML=areaOptions(t)
    for(const b of optionBox.querySelectorAll('button'))if(!['paintDeselect','paintReselect'].includes(b.dataset.act))
      b.setAttribute('aria-pressed',String(b.classList.contains('on')))
@@ -5094,7 +5236,7 @@ function createPaintPad(){
    frameControls()
    control('ShowLight').hidden=!light
    pressed(control('ShowLight'),!!light?.shown)
-   label(control('ShowLight'),light?.shown?'隐藏透光桌参考':'显示透光桌参考')
+   label(control('ShowLight'),tr(light?.shown?'pad.win.hideLight':'pad.win.showLight'))
    control('Undo').disabled=!past.length
    control('Redo').disabled=!future.length
    control('Clear').disabled=!visibleInk
@@ -5106,7 +5248,7 @@ function createPaintPad(){
    if(special){
      options.innerHTML=icon(t==='clone'?'stamp':t==='liquify'?warpIcons[liquifyMode]:t==='gradient'?['gradLine','gradCircle','gradEllipse'][gradShape]:
        selecting(t)?modeIcons[selectionMode]:t==='moveLayer'?'transform':isPath(t)?'nodePath':'sliders')
-     label(options,toolNames[t]+'设置')
+     label(options,tr('pad.bar.toolOptionsTitle',{tool:toolName(t)}))
    }
    $('paintSize').disabled=control('Force').disabled=!hasSize()
    const slider=$('paintSize')
@@ -5120,8 +5262,8 @@ function createPaintPad(){
    pressed(control('Force'),forceSize)
    pressed(control('Link'),movingSelection&&t==='moveLayer')
    pressed(control('Quick'),!!quick)
-   label(control('Quick'),quick?'将快速蒙版转为选区  Q':'快速蒙版  Q')
-   control('Quick').dataset.detail=quick?'涂红处会成为选区。橡皮减去，Esc 放弃。':'用当前画笔或填充工具绘制选区。'
+   label(control('Quick'),tr(quick?'pad.win.quickMaskCommit':'pad.win.quickMask'))
+   control('Quick').dataset.detail=tr(quick?'pad.win.quickMaskDetailActive':'pad.win.quickMaskDetailIdle')
    control('Layers').disabled=!!quick
    control('SelectionTone').disabled=layers.length>=layerLimit
    if(control('CopyLayer')){
@@ -5130,88 +5272,68 @@ function createPaintPad(){
      for(const id of ['Inside','Outside','Flood'])control(id).disabled=!active.shown||!!active.locked
    }
    control('Clear').disabled=!visibleInk||!active.shown||!!active.locked
-   control('Layers').dataset.detail='当前图层 '+active.id+'，共 '+layers.length+' 层。仅保留到退出。'
+   control('Layers').dataset.detail=tr('pad.win.layersDetail',{current:active.id,total:layers.length})
    positionLauncher()
    pressed(popControl('Trans'),transparentInk)
-   label(control('Paper'),dark?'切换为浅色画纸':'切换为深色画纸')
-   label(control('Mix'),mixActive()?'关闭混色':'开启叠色混色')
-   label(control('Expand'),full()?'还原试画板':'放大试画板')
+   label(control('Paper'),tr(dark?'pad.bar.paperLight':'pad.bar.paperDark'))
+   label(control('Mix'),tr(mixActive()?'pad.bar.mixOff':'pad.bar.mixOn'))
+   label(control('Expand'),tr(full()?'pad.win.restore':'pad.win.expand'))
    control('Expand').innerHTML=icon(full()?'shrink':'expand')
    const el=document.querySelector('[data-act="paint"]')
    if(el){pressed(el,!panel.hidden);el.setAttribute('aria-expanded',String(!panel.hidden))}
    renderSwatchIcon()
    updatePaperCursorMode()
  }
+ const padHintTools=new Set([
+   'fill','autoSelect','lassoFill','encloseFill','fillPen','contourFill','removeDust','dustPen',
+   'dustSelect','shrinkSelect','magneticSelect','polySelect','moveLayer','selectLayer','balloon',
+   'balloonTail','frame','divideFrame','focusLines','speedLines','object','text','ruler','moveGrid',
+   'lightTable','timeline','moveTone','vector','clone','liquify','gradient','hand','rotate','zoom',
+   'eyedropper','curve','eraser'
+ ])
  function display(){
    const n=current(),sync=calibrated&&profile.source==='csp'
    const t=tool()
-   $('paintName').textContent=navOverride?toolNames[t]:n?.name||'试画板'
+   $('paintName').textContent=navOverride?toolName(t):n?.name||tr('pad.defaultName')
    $('paintName').dataset.tip=$('paintName').textContent
    const missing=brush.tips>assets.tips.length||brush.texture&&!assets.texture
    const approximation=brush.dual||brush.jitter?.tip||brush.jitter?.stroke||brush.ribbon||missing
-   const hint={fill:'单击填充同色区域，拖过多个区域可连续填充。按住 Shift 临时切换参照范围。',
-     autoSelect:'点选同色区域。Shift 追加，Alt 减去，Shift + Alt 取交集。',
-     lassoFill:'沿轮廓拖动，松开后闭合填涂。透明色可擦除。',
-     encloseFill:'圈住要填涂的闭合区域，触碰套索边缘的开放区域会被跳过。',
-     fillPen:'涂过小块未填区域，松开后填充笔迹覆盖的闭合区域。',
-     contourFill:'点击色线之间的区域，按边界颜色和预设曲线生成渐变。',
-     removeDust:'框住杂点，仅处理尺寸阈值内的小块。',dustPen:'涂过小孔，按预设用周围颜色或当前颜色补齐。',
-     dustSelect:'圈住杂点，按预设筛选小块。',shrinkSelect:'圈住图像，沿轮廓收缩到闭合区域。',
-     magneticSelect:'沿线稿拖动或逐点单击，双击或回到起点闭合。',polySelect:'单击添加顶点，双击或点起点闭合。Delete 退一点，Esc 取消。',
-     moveLayer:'拖动移动画面。Alt 复制，Shift 限制方向。',selectLayer:'单击画面选中最上方有颜色的可见图层。',
-     balloon:'按预设拖出轮廓、手绘或逐点输入。用对白框尾部从框内向外拖动。',
-     balloonTail:'在对白框内部按下，向外拖出尖尾或圆形尾部。',
-     frame:'拖出分格后，画笔和填充会限制在分格内。',divideFrame:'从分格外侧拖到另一侧分割。Shift 限制方向。',
-     focusLines:'从中心拖出集中线范围，Shift 约束为正圆。指定曲线时逐点单击，双击完成。',
-     speedLines:'拖出或逐点指定参考线，双击或 Enter 确认。可调整方向与间隔。',
-     object:'选择对象后拖动移动，用四角缩放，拖动上方圆点旋转。Alt 拖动复制。',
-     text:'单击输入文字，拖动设定文本框或圆形半径。Ctrl + Enter 确认，Esc 取消。单击已输入的文字可再编辑。',
-     ruler:'拖出尺规，再切回画笔描画。透视尺规需要两条相交辅助线。Ctrl + 1 和 Ctrl + 2 分别切换普通与特殊尺规吸附。',
-     moveGrid:'拖动调整网格原点。Ctrl + 3 开关网格吸附。',
-     lightTable:'在设置中登记当前图层或上一帧。拖动移动或旋转参考图，Alt 临时切换移动和旋转，Ctrl 单击可切换指定中心。',
-     timeline:'在设置中新建或复制帧。单击换帧，Alt 单击反向，左右拖动连续切换。',
-     moveTone:'从选区或整张画纸新建网点图层。拖动只移动图案，Shift 限制水平或垂直方向。',
-     vector:'先在图层面板新建矢量图层，画出线条后修正。可在工具设置中调整处理范围和方式。',
-     clone:'按 Alt 单击取样，拖动复制。可在图章设置里切换连续对齐。',liquify:'拖动变形，按 Alt 反向。点模式图标切换效果、强度和硬度。',
-     gradient:'拖动确定渐层方向和范围。可切换形状、重复方式和反向。',hand:'拖动画布，按 Alt 临时旋转。',
-     rotate:'绕视图中心拖动，按 Shift 锁定角度。双击可复位旋转。',zoom:'单击缩放，按 Alt 反向。拖动调整视图。',
-     eyedropper:'单击或拖动取色。',curve:'先拖动确定两端，再移动调整弯曲并单击确认。',eraser:'使用当前橡皮的笔尖和压力擦除试画笔迹。'}[t]
-   const detail=hint||(selecting(t)?'Shift 追加，Alt 减去，Shift + Alt 取交集。按 Ctrl 拖动选区内容。':
-    isPath(t)?'单击加点，双击结束，点起点闭合。Delete 退一点，Esc 取消。':
-    n&&!canPaint(n)?'此工具暂时只能查看。':!profile.brush?'使用基础圆笔试画。':approximation?'基于可用笔尖和纹理模拟，特效与 CSP 实际绘制可能有差异。':'按当前笔刷的笔尖、间距、混色和笔压参数模拟。')
-   $('paintName').dataset.detail=detail+' 试画不会写入 CSP。'
+   const hint=padHintTools.has(t)?tr('pad.hint.'+t):''
+   const detail=hint||tr(selecting(t)?'pad.hint.selecting':
+    isPath(t)?'pad.hint.path':
+    n&&!canPaint(n)?'pad.hint.viewOnly':!profile.brush?'pad.hint.basicRound':approximation?'pad.hint.approx':'pad.hint.simulated')
+   $('paintName').dataset.detail=tr('pad.hint.noWriteNote',{detail})
    const curve=$('paintCurve')
    curve.dataset.source=!calibrated?'raw':profile.source
    const pts=calibrated?profile.points:line
    curve.querySelector('path').setAttribute('d','M3 3v18h18M'+pts.map(([x,y])=>(4+16*x)+' '+(20-16*y)).join('L'))
-   const status={synced:'CSP 压感',default:'CSP 默认压感',missing:'线性压感',busy:'线性压感',unsupported:'线性压感',offline:'线性压感'}
+   const statusKey=profile.status==='synced'?'synced':profile.status==='default'?'default':'linear'
    const source=$('paintSource')
-   source.textContent=loading?'读取中…':calibrated?status[profile.status]||'线性压感':'原始压感'
+   source.textContent=loading?tr('pad.pressure.loading'):calibrated?tr('pad.pressure.status.'+statusKey):tr('pad.pressure.raw')
    source.classList.toggle('fallback',calibrated&&!sync&&!loading)
-   const note={synced:'已读取 CSP 保存的全局笔压曲线。',default:'CSP 当前使用默认线性笔压。',missing:'未找到 CSP 的笔压配置，暂用线性响应。',busy:'CSP 正在保存笔压配置，暂用线性响应。',unsupported:'无法识别 CSP 的笔压格式，暂用线性响应。',offline:'读取设置失败，暂用线性响应。'}
+   const noteKeys=new Set(['synced','default','missing','busy','unsupported','offline'])
    source.dataset.tip=source.textContent
-   source.dataset.detail=calibrated?note[profile.status]||'':'已跳过全局校正，仍应用笔刷自身的压感设置。'
-   label(control('Pressure'),calibrated?'对比原始笔压':'同步 CSP 压感')
+   source.dataset.detail=calibrated?(noteKeys.has(profile.status)?tr('pad.pressure.note.'+profile.status):''):tr('pad.pressure.note.raw')
+   label(control('Pressure'),tr(calibrated?'pad.bar.compareRawPressure':'pad.bar.syncPressure'))
    control('Pressure').dataset.detail=source.dataset.detail
    const linked=Object.values(brush.pressure||{}).some(c=>c?.length)
    const kind=$('paintKind')
-   kind.textContent=eyedropMode?'吸管取色':erase?'橡皮擦':transparentInk?'透明擦除':forceSize?'笔径试压':mixActive()?(brush.mixAmount===0&&brush.mixDensity===0&&mixOverride===null?'涂抹混色':'叠色混色'):!profile.brush?'基础圆笔':!linked?'未绑定笔压':approximation?'近似试画':'笔刷模拟'
-   if(n&&!canPaint(n)&&!navOverride&&!erase&&!eyedropMode)kind.textContent='仅供查看'
-   else if(t==='clone')kind.textContent=clonePick||!clonePoint?'Alt + 单击取样':aligned?'对齐复制':'原点复制'
-   else if(t==='liquify')kind.textContent=warpNames[liquifyMode]
-   else if(t==='gradient')kind.textContent=brush.eraser?'渐层擦除':shapeNames[gradShape]+'渐层'
-   else if(selecting(t))kind.textContent=modes[selectionMode]
-   else if(t==='moveLayer'&&movingSelection)kind.textContent='移动选区内容'
-   else if(t==='ruler')kind.textContent=ruleModes[brush.ruler?.kind]||'尺规'
-   else if(t==='vector')kind.textContent=vectorModes[brush.vector?.mode]||'矢量修正'
-   else if(active.vector&&t==='brush')kind.textContent='矢量图层'
-   else if(toolNames[t]&&!['watercolor','blend','smudge','blur'].includes(t))kind.textContent=toolNames[t]
-   if(!visibleInk&&!erase&&!transparentInk&&inkNeedsGround(brush.compositeMode)&&t==='brush'&&!mixActive())kind.textContent='需要已有笔迹'
-   if(quick)kind.textContent='快速蒙版'
+   kind.textContent=tr(eyedropMode?'pad.kind.eyedrop':erase?'pad.kind.eraser':transparentInk?'pad.kind.transparent':forceSize?'pad.kind.forceSize':mixActive()?(brush.mixAmount===0&&brush.mixDensity===0&&mixOverride===null?'pad.kind.smudgeMix':'pad.kind.colorMix'):!profile.brush?'pad.kind.basicRound':!linked?'pad.kind.unlinked':approximation?'pad.kind.approx':'pad.kind.simulated')
+   if(n&&!canPaint(n)&&!navOverride&&!erase&&!eyedropMode)kind.textContent=tr('app.source.viewOnly')
+   else if(t==='clone')kind.textContent=tr(clonePick||!clonePoint?'pad.hud.clonePickHint':aligned?'pad.kind.cloneAligned':'pad.kind.cloneOrigin')
+   else if(t==='liquify')kind.textContent=warpName(liquifyMode)
+   else if(t==='gradient')kind.textContent=brush.eraser?tr('pad.kind.gradientErase'):tr('pad.kind.gradientShape',{shape:shapeName(gradShape)})
+   else if(selecting(t))kind.textContent=selModeName(selectionMode)
+   else if(t==='moveLayer'&&movingSelection)kind.textContent=tr('pad.kind.moveSelection')
+   else if(t==='ruler')kind.textContent=ruleModeName(brush.ruler?.kind)||toolName('ruler')
+   else if(t==='vector')kind.textContent=vectorModeName(brush.vector?.mode)||toolName('vector')
+   else if(active.vector&&t==='brush')kind.textContent=tr('pad.kind.vectorLayer')
+   else if(toolName(t)&&!['watercolor','blend','smudge','blur'].includes(t))kind.textContent=toolName(t)
+   if(!visibleInk&&!erase&&!transparentInk&&inkNeedsGround(brush.compositeMode)&&t==='brush'&&!mixActive())kind.textContent=tr('pad.kind.needsGround')
+   if(quick)kind.textContent=tr('pad.kind.quickMask')
    kind.dataset.tip=kind.textContent
-   kind.dataset.detail=hint||(!linked&&!forceSize&&!mixActive()&&hasSize()?'未启用笔压参数。可点左下笔径图标试压。':detail)
-   $('paintReadout').dataset.detail=device==='mouse'?'当前收到鼠标输入。如果正在用数位笔，请检查驱动中的 Windows Ink。':
-     '显示全局校正后的输入压力。每支笔刷再按自己的曲线响应。'
+   kind.dataset.detail=hint||(!linked&&!forceSize&&!mixActive()&&hasSize()?tr('pad.kind.unlinkedDetail'):detail)
+   $('paintReadout').dataset.detail=tr(device==='mouse'?'pad.pressure.readoutMouse':'pad.pressure.readoutPen')
    controls()
  }
  // Convert the library's same-origin thumbnails to alpha masks once per selection.
@@ -5607,14 +5729,14 @@ function createPaintPad(){
    launcher.style.top=clamp(y,3,Math.max(3,ph-h-3))+'px'
  }
  function makeLauncher(){
-   launcher.innerHTML=btn('grip','移动选区工具栏','paintAreaGrip')+
-     btn('selDrop','取消选择  Ctrl D','paintDeselect')+btn('selInvert','反选  Ctrl Shift I','paintInvert')+
-     btn('selExpand','扩大选区','paintExpandMask')+btn('selContract','缩小选区','paintShrinkMask')+sep+
-     btn('trash','清除选区内  Delete','paintInside',false,'danger')+btn('selOutside','清除选区外  Shift Delete','paintOutside')+
-     btn('selCut','剪切到新图层','paintCutLayer')+btn('copy','复制到新图层','paintCopyLayer')+
-     btn('transform','移动选区内容  Ctrl + 拖动','paintLink')+btn('resizeBox','缩放和旋转  Ctrl T','paintScaleRotate')+
-     btn('bucket','前景色填充  Alt + Delete','paintFlood')+
-     btn('toneDots','从选区新建网点图层','paintSelectionTone')
+   launcher.innerHTML=btn('grip',tr('pad.area.grip'),'paintAreaGrip')+
+     btn('selDrop',tr('pad.area.deselect'),'paintDeselect')+btn('selInvert',tr('pad.area.invert'),'paintInvert')+
+     btn('selExpand',tr('pad.area.expand'),'paintExpandMask')+btn('selContract',tr('pad.area.contract'),'paintShrinkMask')+sep+
+     btn('trash',tr('pad.area.clearInside'),'paintInside',false,'danger')+btn('selOutside',tr('pad.area.clearOutside'),'paintOutside')+
+     btn('selCut',tr('pad.area.cutLayer'),'paintCutLayer')+btn('copy',tr('pad.area.copyLayer'),'paintCopyLayer')+
+     btn('transform',tr('pad.area.moveContent'),'paintLink')+btn('resizeBox',tr('pad.area.scaleRotate'),'paintScaleRotate')+
+     btn('bucket',tr('pad.area.floodFill'),'paintFlood')+
+     btn('toneDots',tr('pad.area.newToneLayer'),'paintSelectionTone')
    const grip=control('AreaGrip')
    launcher.onpointerdown=e=>e.stopPropagation()
    grip.onpointerdown=e=>{
@@ -5649,7 +5771,7 @@ function createPaintPad(){
    const w=canvas.width,h=canvas.height,mask=maskAt()
    const only=!active.shown||active.locked||!visibleInk
    const bounds=mask?area.bounds(mask,w,h):only?null:area.bounds(alphaOf(layerCtx()),w,h)
-   if(!bounds){showHud('当前没有可变换的内容',paper.clientWidth/2,12,true);return}
+   if(!bounds){showHud(tr('pad.hud.nothingToTransform'),paper.clientWidth/2,12,true);return}
    const [l,t,r,b]=bounds.map(x=>x/scale),x=(l+r)/2,y=(t+b)/2
    const handles=[[l,t],[x,t],[r,t],[r,y],[r,b],[x,b],[l,b],[l,y]].map(([x,y])=>({x,y}))
    const s=deform={l,t,r,b,handles,c:{x,y},m:new DOMMatrix(),only,boundary:only,keep:false,
@@ -7419,7 +7541,7 @@ function createPaintPad(){
  function moveStart(e,pt,box,t){
    if(t==='selectLayer'){
      const target=layerAtPixel(pt.x,pt.y,brush.pickLayer)
-     if(target){setLayer(target);showHud('图层 '+target.id,e.clientX-box.left,e.clientY-box.top,true)}
+     if(target){setLayer(target);showHud(tr('pad.layer.defaultName',{id:target.id}),e.clientX-box.left,e.clientY-box.top,true)}
      return
    }
    if(t==='moveLayer'&&brush.move?.clicked){
@@ -7750,10 +7872,10 @@ function createPaintPad(){
 
    const toolErase=erase||rubber
    if(!toolErase&&!navOverride&&current()&&(!canPaint(current())||!profile.brush)){
-     showHud(canPaint(current())?'工具设置未就绪':'仅供查看',px,py,true);return
+     showHud(tr(canPaint(current())?'pad.hud.toolNotReady':'app.source.viewOnly'),px,py,true);return
    }
    if((!active.shown||active.locked)&&!selecting(t)&&!['moveLayer','selectLayer','object','lightTable','timeline'].includes(t)){
-     showHud(active.locked?'当前图层已锁定':'当前图层已隐藏',px,py,true);return
+     showHud(tr(active.locked?'pad.hud.layerLocked':'pad.hud.layerHidden'),px,py,true);return
    }
    if(t==='moveLayer'||t==='selectLayer')return moveStart(e,pt,box,t)
    if(selecting(t)&&marquee){
@@ -7766,8 +7888,8 @@ function createPaintPad(){
    if(isArea(t))return areaStart(t,e,pt,box)
    if(active.vector&&!marquee&&!brush.eraseAll&&!figures.includes(t)&&!['clone','gradient','liquify'].includes(t))
      return artStart(toolErase||brush.eraser||transparentInk?'vectorErase':'vectorDraw',pt,box,e)
-   if(t==='clone'&&!clonePoint){showHud('Alt + 单击取样',px,py,true);return}
-   if(t==='gradient'&&!brush.gradient?.stops?.length){showHud('无法读取渐层色标',px,py,true);return}
+   if(t==='clone'&&!clonePoint){showHud(tr('pad.hud.clonePickHint'),px,py,true);return}
+   if(t==='gradient'&&!brush.gradient?.stops?.length){showHud(tr('pad.hud.gradientNoStops'),px,py,true);return}
    try{canvas.setPointerCapture(e.pointerId)}catch{}
    const erasing=toolErase||brush.eraser||transparentInk&&t!=='clone'&&t!=='liquify'
    const b=toolErase?basic:brush
@@ -7994,7 +8116,7 @@ function createPaintPad(){
    if(canvas.hasPointerCapture(r.id))canvas.releasePointerCapture(r.id)
    if(r.drag&&!r.confirmed&&r.bounds&&(r.b.toolType==='curve'||r.b.geometry?.rotateAfter||r.gradient?.shape===2)){
      curveDraft=r
-     showHud(r.b.toolType==='curve'?'单击确定曲线':'单击确定角度',paper.clientWidth/2,10,true)
+     showHud(tr(r.b.toolType==='curve'?'pad.hud.clickConfirmCurve':'pad.hud.clickConfirmAngle'),paper.clientWidth/2,10,true)
      return
    }
    if(!quick&&r.bounds&&r.erase&&r.b.eraseAll&&layers.length>1)eraseThrough(r)
@@ -8282,54 +8404,96 @@ function createPaintPad(){
    e.preventDefault();return true
  }
  // Build toolbar controls (strictly icon-only buttons with SVG, aria-label and data-tip).
- $('paintWindow').innerHTML=btn('workshop','打开笔刷工坊','workshop')+btn('quickMask','快速蒙版  Q','paintQuick')+btn('lightSheet','透光桌参考','paintShowLight')+btn('ruleMark','尺规和网格','paintRulers')+btn('layers','临时图层','paintLayers')+btn('expand','放大试画板','paintExpand')+btn('x','收起试画板','paintClose')
+ function relocalizePadChrome(){
+   label(control('Workshop')||$('paintWindow').querySelector('[data-act="workshop"]'),tr('pad.win.workshop'))
+   label(control('ShowLight'),tr(light?.shown?'pad.win.hideLight':'pad.win.showLight'))
+   label(control('Rulers'),tr(rulesShown?'pad.win.hideRulers':'pad.win.showRulers'))
+   label(control('Layers'),tr('pad.win.layers'))
+   label(control('Close'),tr('pad.win.close'))
+   label(control('PrevCel'),tr('pad.frames.prev'))
+   label(control('NextCel'),tr('pad.frames.next'))
+   frameBox.querySelector('output')?.setAttribute('aria-label',tr('pad.frames.countAria'))
+   label(control('TransformKeep'),tr('pad.transform.keepAspect'))
+   label(control('TransformMask'),tr('pad.transform.maskOnly'))
+   label(control('TransformFlipX'),tr('pad.transform.flipX'))
+   label(control('TransformFlipY'),tr('pad.transform.flipY'))
+   label(control('TransformReset'),tr('pad.transform.reset'))
+   label(control('TransformApply'),tr('pad.transform.apply'))
+   label(control('TransformCancel'),tr('pad.transform.cancel'))
+   label(control('Swatch'),tr('pad.bar.swatch'))
+   control('Swatch').dataset.key=tr('pad.bar.swatchKey')
+   label(control('Pick'),tr('pad.bar.pick'))
+   control('Pick').dataset.key=tr('pad.bar.pickKey')
+   label(control('Eraser'),tr('pad.bar.eraser'))
+   label(control('Reset'),tr('pad.bar.resetSize'))
+   label(control('Undo'),tr('pad.bar.undo'))
+   label(control('Redo'),tr('pad.bar.redo'))
+   label(control('Clear'),tr('pad.bar.clear'))
+   label(control('Force'),tr('pad.bar.forceSize'))
+   label(control('ViewReset'),tr('pad.bar.viewReset'))
+   for(const b of $('paintPresets').querySelectorAll('[data-color]'))label(b,tr('pad.swatchPreset',{color:b.dataset.color}))
+   label(popControl('MainInk'),tr('pad.pop.mainInk'))
+   label(popControl('SubInk'),tr('pad.pop.subInk'))
+   label(popControl('Swap'),tr('pad.pop.swap'))
+   label(popControl('Trans'),tr('pad.pop.trans'))
+   hexInput.setAttribute('aria-label',tr(editingSub?'pad.hex.sub':'pad.hex.main'))
+   $('paintSize').setAttribute('aria-valuetext',tr('pad.sizeValueText',{value:$('paintSize').value}))
+   makeLauncher()
+   renderTypeActions()
+   if(optionBox.matches?.(':popover-open'))optionsPanel()
+   if(layerBox.matches?.(':popover-open'))renderLayers()
+   feedback(Number($('paintPressure').value)||0)
+   display()
+ }
+ $('paintWindow').innerHTML=btn('workshop',tr('pad.win.workshop'),'workshop')+btn('quickMask',tr('pad.win.quickMask'),'paintQuick')+btn('lightSheet',tr('pad.win.lightTable'),'paintShowLight')+btn('ruleMark',tr('pad.win.rulers'),'paintRulers')+btn('layers',tr('pad.win.layers'),'paintLayers')+btn('expand',tr('pad.win.expand'),'paintExpand')+btn('x',tr('pad.win.close'),'paintClose')
  control('ShowLight').hidden=true
- frameBox.innerHTML=btn('prevCel','上一帧  Page Up','paintPrevCel')+'<output aria-label="当前帧和帧数"></output>'+
-   btn('nextCel','下一帧  Page Down','paintNextCel')
+ frameBox.innerHTML=btn('prevCel',tr('pad.frames.prev'),'paintPrevCel')+'<output aria-label="'+esc(tr('pad.frames.countAria'))+'"></output>'+
+   btn('nextCel',tr('pad.frames.next'),'paintNextCel')
  control('Rulers').hidden=true
  control('Layers').setAttribute('popovertarget','padLayers')
  makeLauncher()
- transformBar.innerHTML=btn('lock','保持宽高比  Shift','paintTransformKeep')+
-   btn('marquee','只变换选区边界','paintTransformMask')+sep+
-   btn('symLine','水平翻转','paintTransformFlipX')+btn('flipVertical','垂直翻转','paintTransformFlipY')+
-   btn('restore','复位变换','paintTransformReset')+sep+
-   btn('check','确定变换  Enter','paintTransformApply')+btn('x','取消变换  Esc','paintTransformCancel')
+ transformBar.innerHTML=btn('lock',tr('pad.transform.keepAspect'),'paintTransformKeep')+
+   btn('marquee',tr('pad.transform.maskOnly'),'paintTransformMask')+sep+
+   btn('symLine',tr('pad.transform.flipX'),'paintTransformFlipX')+btn('flipVertical',tr('pad.transform.flipY'),'paintTransformFlipY')+
+   btn('restore',tr('pad.transform.reset'),'paintTransformReset')+sep+
+   btn('check',tr('pad.transform.apply'),'paintTransformApply')+btn('x',tr('pad.transform.cancel'),'paintTransformCancel')
  transformBar.onpointerdown=e=>e.stopPropagation()
  $('paintInks').innerHTML=
-  btn('pad','选取颜色','paintSwatch')+
-  btn('eyedrop','吸管取色','paintPick')+
-  btn('blend','开启叠色混色','paintMix')+
-  btn('sliders','工具设置','paintOptions')+
-  btn('eraser','切换橡皮擦','paintEraser')+
-  btn('contrast','切换画纸底色','paintPaper')
- $('paintEdit').innerHTML=btn('restore','还原笔径','paintReset')+sep+btn('undo','撤销笔迹  Ctrl Z','paintUndo')+
-  btn('redo','重做笔迹  Ctrl Y','paintRedo')+btn('trash','清空试画板','paintClear',true,'danger')
- $('paintModes').innerHTML=btn('dynamics','同步 CSP 压感','paintPressure')+btn('pressSize','笔径试压','paintForce')+
-  btn('viewReset','还原画布视图  Ctrl 0','paintViewReset')
+  btn('pad',tr('pad.bar.swatch'),'paintSwatch')+
+  btn('eyedrop',tr('pad.bar.pick'),'paintPick')+
+  btn('blend',tr('pad.bar.mixOn'),'paintMix')+
+  btn('sliders',tr('pad.bar.options'),'paintOptions')+
+  btn('eraser',tr('pad.bar.eraser'),'paintEraser')+
+  btn('contrast',tr('pad.bar.paper'),'paintPaper')
+ $('paintEdit').innerHTML=btn('restore',tr('pad.bar.resetSize'),'paintReset')+sep+btn('undo',tr('pad.bar.undo'),'paintUndo')+
+  btn('redo',tr('pad.bar.redo'),'paintRedo')+btn('trash',tr('pad.bar.clear'),'paintClear',true,'danger')
+ $('paintModes').innerHTML=btn('dynamics',tr('pad.bar.syncPressure'),'paintPressure')+btn('pressSize',tr('pad.bar.forceSize'),'paintForce')+
+  btn('viewReset',tr('pad.bar.viewReset'),'paintViewReset')
  control('ViewReset').hidden=true
  control('Options').hidden=true
  control('Options').setAttribute('popovertarget','toolOptions')
  control('Pressure').querySelector('svg').id='paintCurve'
- control('Swatch').dataset.key='点击选色 / 右键 X'
+ control('Swatch').dataset.key=tr('pad.bar.swatchKey')
  if('popover' in HTMLElement.prototype)control('Swatch').setAttribute('popovertarget','paintColorPop')
  pop.addEventListener('toggle',e=>{
    if(e.newState==='open'){editSwatch(false);positionPopover()}
    else editingSub=false
  })
- control('Pick').dataset.key='I / 按住 Alt'
+ control('Pick').dataset.key=tr('pad.bar.pickKey')
  control('Mix').dataset.key='Shift + M'
  control('Eraser').dataset.key='E / B'
  control('Clear').dataset.key='Delete'
- $('paintPresets').innerHTML=presets.map(c=>
-  '<button type="button" aria-label="色卡 '+c+'" data-tip="色卡 '+c+'" data-act="paintPreset" data-color="'+c+'">'+
+ $('paintPresets').innerHTML=presets.map(c=>{
+  const tip=esc(tr('pad.swatchPreset',{color:c}))
+  return '<button type="button" aria-label="'+tip+'" data-tip="'+tip+'" data-act="paintPreset" data-color="'+c+'">'+
   '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="'+c+'" stroke="#17181b" stroke-width="1.5"/>'+
   '<circle cx="12" cy="12" r="9" fill="none" stroke="#ffffff40" stroke-width="1"/></svg></button>'
- ).join('')
- const inkButtons=[['MainInk','编辑主色'],['SubInk','编辑副色']].map(([name,label])=>
-   '<button type="button" aria-label="'+label+'" data-tip="'+label+'" data-act="paint'+name+'">'+
+ }).join('')
+ const inkButtons=[['MainInk',tr('pad.pop.mainInk')],['SubInk',tr('pad.pop.subInk')]].map(([name,lbl])=>
+   '<button type="button" aria-label="'+esc(lbl)+'" data-tip="'+esc(lbl)+'" data-act="paint'+name+'">'+
    '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="2" width="16" height="16" rx="3" stroke="#ffffff60"/></svg></button>'
  ).join('')
- $('paintPopTools').innerHTML=inkButtons+btn('swap','互换主副色','paintSwap')+btn('trans','切换透明色擦除','paintTrans')
+ $('paintPopTools').innerHTML=inkButtons+btn('swap',tr('pad.pop.swap'),'paintSwap')+btn('trans',tr('pad.pop.trans'),'paintTrans')
  popControl('Swap').dataset.key='X'
  popControl('Trans').dataset.key='C'
  drawHueBar();setFg(fgColor)
@@ -8409,7 +8573,7 @@ function createPaintPad(){
    for(const box of [pop,layerBox,optionBox])if(box.matches?.(':popover-open'))box.hidePopover()
    clearTimeout(timer);requestID++
    studio={onSize,onColorChange,hidden:panel.hidden,full:full(),focus:document.activeElement,request:0,
-     node:{id:'workshop',kind:'brush',name:'笔刷工坊',toolType:'brush'},
+     node:{id:'workshop',kind:'brush',name:tr('app.workshop'),toolType:'brush'},
      previous:{view,forceSize,erase,mixOverride,navOverride,transparentInk,eyedropMode,applied}}
    panel.hidden=false;panel.classList.add('workshop')
    panel.classList.remove('expanded')
@@ -8452,7 +8616,7 @@ function createPaintPad(){
    data.fixedColorTips=images.tips.length>0&&images.tips.every(t=>t.colored)
    data.twoColorTips=images.tips.some(t=>t.duotone)
    state.resetSize=data.resetSize??b.size
-   state.node.name=name||'笔刷工坊'
+   state.node.name=name||tr('app.workshop')
    profile={...adjustment,brush:b};brush=b;assets=images
    loading=false;canvas.removeAttribute('aria-busy')
    mixOverride=null;applied=key();sizes(b.size);display()
@@ -8472,7 +8636,7 @@ function createPaintPad(){
    if(w<5||h<5)return
    dest.width=w;dest.height=h
    const several=w>=174*scale&&b.jitter?.stroke?.some(Boolean)
-   if(dest.id==='wsStrip')dest.setAttribute('aria-label',several?'三次独立落笔的颜色预览':'轻压到重压的模拟笔触预览')
+   if(dest.id==='wsStrip')dest.setAttribute('aria-label',tr(several?'pad.workshop.stripMulti':'pad.workshop.stripSingle'))
    const g=dest.getContext('2d',{willReadFrequently:true})
    if(!several)return workshopSample(g,b,images,w,h,98317)
    // Reuse seeds across A/B and parameter edits, with a fresh palette per stroke.
@@ -8543,15 +8707,16 @@ function createPaintPad(){
      const x=i%w,y=Math.floor(i/w)
      l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
    }
-   if(r<l)throw Error(region?'选区中没有可见笔迹':'请先在画板上画出笔尖')
+   if(r<l)throw Error(tr(region?'pad.workshop.emptySelection':'pad.workshop.emptyCanvas'))
    const crop=make(r-l+1,b-t+1)
    crop.getContext('2d').putImageData(im,-l,-t)
    return crop
  }
  return {trigger,selection,reselect,action,shortcut,enterWorkshop,leaveWorkshop,
-   workshopBrush,workshopCapture,workshopStrip,workshopChoice}
+   workshopBrush,workshopCapture,workshopStrip,workshopChoice,relocalize:relocalizePadChrome}
 }
 const paintPad=createPaintPad()
+I18N.onChange(relocalizeApp)
 document.querySelectorAll('[data-i]').forEach(el=>el.innerHTML=icon(el.dataset.i))
 $('tree').setAttribute('role','tree')
 window.addEventListener('focus',()=>poll())
@@ -8560,4 +8725,4 @@ startup()
 updateBadge()
 setTimeout(()=>updateRequest(),3200)
 // The native launcher accepts the window only after this renderer ran the app.
-document.title='CSP 笔刷管理器'
+syncAppTitle()

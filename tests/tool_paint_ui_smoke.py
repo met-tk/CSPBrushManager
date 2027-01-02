@@ -3,11 +3,15 @@
 Run with python -B -X utf8 tests/tool_paint_ui_smoke.py.
 """
 import os
+import sys
 import tempfile
 
 from playwright.sync_api import expect, sync_playwright
 
 from paint_ui_smoke import MIME, ORIGIN, ROOT
+
+sys.path.insert(0, str(ROOT))
+import i18n
 
 
 def check_liquify(page):
@@ -135,6 +139,11 @@ def run(page):
         if path in MIME:
             return route.fulfill(body=(ROOT / "ui" / (path or "index.html")).read_bytes(),
                                  content_type=MIME[path])
+        if path == "i18n-boot.js":
+            return route.fulfill(body=i18n.boot_script("zh-CN"), content_type="text/javascript; charset=utf-8")
+        if path in i18n.ASSETS:
+            asset = i18n.ROOT / path
+            return route.fulfill(body=asset.read_bytes(), content_type=i18n.ASSETS[path]) if asset.is_file() else route.fulfill(status=404)
         if path.startswith("img/mock/"):
             # Two equal-size tips whose horizontal opaque spans can be distinguished on the canvas.
             width = 6 if path.endswith("/0/1") else 16

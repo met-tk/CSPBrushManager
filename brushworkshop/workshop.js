@@ -1,69 +1,86 @@
 /* Brush workshop, mounted only when requested. UI controls are icon-only. */
 const $=id=>document.getElementById(id)
+const t=(key,vars)=>window.I18N?window.I18N.t(key,vars):key
+const localeTag=()=>window.I18N?.localeTag?.()||'zh-CN'
 const clamp=(n,min=0,max=1)=>Math.min(max,Math.max(min,n))
 const maxTips=256
 const groups=[
- ['tip','笔尖形状','stamp'],['pressure','笔刷动态','dynamics'],['stroke','笔触间隔','contour'],
- ['size','笔径与抗锯齿','pressSize'],['ink','墨水与浓度','bucket'],['texture','纸张纹理','net'],
- ['mix','混色与水彩边缘','blend'],['spray','喷散','spray'],['color','颜色变化','wsColor'],
- ['correction','修正与起收笔','nodePath'],['dual','双重笔刷','wsDual']
+ ['tip','ws.group.tip','stamp'],['pressure','ws.group.pressure','dynamics'],['stroke','ws.group.stroke','contour'],
+ ['size','ws.group.size','pressSize'],['ink','ws.group.ink','bucket'],['texture','ws.group.texture','net'],
+ ['mix','ws.group.mix','blend'],['spray','ws.group.spray','spray'],['color','ws.group.color','wsColor'],
+ ['correction','ws.group.correction','nodePath'],['dual','ws.group.dual','wsDual']
 ]
-const channels={BrushSizeEffector:'笔刷尺寸',BrushOpacityEffector:'不透明度',BrushFlowEffector:'笔刷浓度',
- BrushThicknessEffector:'厚度',BrushIntervalEffector:'间隔',TextureDensityEffector:'纹理浓度',
- BrushSpraySizeEffector:'粒子尺寸',BrushSprayDensityEffector:'粒子密度',BrushMixColorEffector:'颜料量',
- BrushHueChangeEffector:'色相',BrushSaturationChangeEffector:'饱和度',BrushValueChangeEffector:'明度',BrushSubColorEffector:'与副色混合',
- BrushMixAlphaEffector:'颜料浓度',BrushBlurEffector:'模糊',DualSizeEffector:'第二笔径',DualFlowEffector:'第二浓度',
- DualThicknessEffector:'第二厚度',DualIntervalEffector:'第二间隔',DualTextureDensityEffector:'第二纹理浓度',
- DualSpraySizeEffector:'第二粒子尺寸',DualSprayDensityEffector:'第二粒子密度'}
-const order=['重复','往返','保留末尾','随机','仅一次','随机一次']
-const interval=['指定间隔','宽','普通','窄']
-const flips=['无','始终','随机','往返时']
-const units={0:'像素',2:'毫米'}
-const angles={0:'固定方向',16:'笔杆方向',32:'笔杆旋转',64:'沿笔画方向',128:'随机方向',
- 144:'笔杆方向与随机',160:'笔杆旋转与随机',192:'沿笔画并随机'}
-const particleAngles={0:'固定方向',64:'沿笔画方向',128:'随机方向',192:'沿笔画并随机',256:'跟随喷枪方向',384:'喷枪方向与随机',
- 512:'朝向中心',640:'朝向中心并随机'}
-const textureModes={0:'正常',1:'正片叠底',2:'减去',3:'比较',4:'轮廓',5:'叠加',6:'颜色减淡',
- 7:'颜色加深',8:'实色混合',9:'高度'}
-const inkModes={0:'正常',1:'变暗',2:'正片叠底',3:'颜色加深',4:'线性加深',5:'减去',6:'深色',
- 7:'变亮',8:'滤色',9:'颜色减淡',10:'发光减淡',11:'添加',12:'添加（发光）',13:'浅色',
- 14:'叠加',15:'柔光',16:'强光',17:'亮光',18:'线性光',19:'点光',20:'实色混合',21:'差值',
- 22:'排除',23:'色相',24:'饱和度',25:'颜色',26:'亮度',27:'擦除',29:'背景',31:'替换透明度',
- 32:'黑色加深',33:'白色减淡',34:'比较浓度'}
-const taperLabels={size:'笔刷尺寸',flow:'笔刷浓度',spacing:'间隔',thickness:'厚度',spraySize:'粒子尺寸',
- sprayDensity:'粒子密度',texture:'纹理浓度',mixAmount:'颜料量',mixDensity:'颜料浓度',mixBlur:'模糊',
- hue:'色相',saturation:'饱和度',value:'明度',subColor:'与副色混合'}
+const channels={BrushSizeEffector:'ws.channel.BrushSizeEffector',BrushOpacityEffector:'ws.channel.BrushOpacityEffector',
+ BrushFlowEffector:'ws.channel.BrushFlowEffector',BrushThicknessEffector:'ws.channel.BrushThicknessEffector',
+ BrushIntervalEffector:'ws.channel.BrushIntervalEffector',TextureDensityEffector:'ws.channel.TextureDensityEffector',
+ BrushSpraySizeEffector:'ws.channel.BrushSpraySizeEffector',BrushSprayDensityEffector:'ws.channel.BrushSprayDensityEffector',
+ BrushMixColorEffector:'ws.channel.BrushMixColorEffector',BrushHueChangeEffector:'ws.channel.BrushHueChangeEffector',
+ BrushSaturationChangeEffector:'ws.channel.BrushSaturationChangeEffector',BrushValueChangeEffector:'ws.channel.BrushValueChangeEffector',
+ BrushSubColorEffector:'ws.channel.BrushSubColorEffector',BrushMixAlphaEffector:'ws.channel.BrushMixAlphaEffector',
+ BrushBlurEffector:'ws.channel.BrushBlurEffector',DualSizeEffector:'ws.channel.DualSizeEffector',
+ DualFlowEffector:'ws.channel.DualFlowEffector',DualThicknessEffector:'ws.channel.DualThicknessEffector',
+ DualIntervalEffector:'ws.channel.DualIntervalEffector',DualTextureDensityEffector:'ws.channel.DualTextureDensityEffector',
+ DualSpraySizeEffector:'ws.channel.DualSpraySizeEffector',DualSprayDensityEffector:'ws.channel.DualSprayDensityEffector'}
+const order=['ws.order.0','ws.order.1','ws.order.2','ws.order.3','ws.order.4','ws.order.5']
+const interval=['ws.interval.0','ws.interval.1','ws.interval.2','ws.interval.3']
+const flips=['ws.flip.0','ws.flip.1','ws.flip.2','ws.flip.3']
+const units={0:'ws.unit.0',2:'ws.unit.2'}
+const angles={0:'ws.angle.0',16:'ws.angle.16',32:'ws.angle.32',64:'ws.angle.64',128:'ws.angle.128',
+ 144:'ws.angle.144',160:'ws.angle.160',192:'ws.angle.192'}
+const particleAngles={0:'ws.particleAngle.0',64:'ws.particleAngle.64',128:'ws.particleAngle.128',192:'ws.particleAngle.192',
+ 256:'ws.particleAngle.256',384:'ws.particleAngle.384',512:'ws.particleAngle.512',640:'ws.particleAngle.640'}
+const textureModes={0:'ws.textureMode.0',1:'ws.textureMode.1',2:'ws.textureMode.2',3:'ws.textureMode.3',
+ 4:'ws.textureMode.4',5:'ws.textureMode.5',6:'ws.textureMode.6',7:'ws.textureMode.7',8:'ws.textureMode.8',9:'ws.textureMode.9'}
+const inkModes={0:'ws.inkMode.0',1:'ws.inkMode.1',2:'ws.inkMode.2',3:'ws.inkMode.3',4:'ws.inkMode.4',5:'ws.inkMode.5',
+ 6:'ws.inkMode.6',7:'ws.inkMode.7',8:'ws.inkMode.8',9:'ws.inkMode.9',10:'ws.inkMode.10',11:'ws.inkMode.11',
+ 12:'ws.inkMode.12',13:'ws.inkMode.13',14:'ws.inkMode.14',15:'ws.inkMode.15',16:'ws.inkMode.16',17:'ws.inkMode.17',
+ 18:'ws.inkMode.18',19:'ws.inkMode.19',20:'ws.inkMode.20',21:'ws.inkMode.21',22:'ws.inkMode.22',23:'ws.inkMode.23',
+ 24:'ws.inkMode.24',25:'ws.inkMode.25',26:'ws.inkMode.26',27:'ws.inkMode.27',29:'ws.inkMode.29',31:'ws.inkMode.31',
+ 32:'ws.inkMode.32',33:'ws.inkMode.33',34:'ws.inkMode.34'}
+const dualModes=['ws.dualMode.0','ws.dualMode.1','ws.dualMode.2','ws.dualMode.3','ws.dualMode.4','ws.dualMode.5',
+ 'ws.dualMode.6','ws.dualMode.7','ws.dualMode.8','ws.dualMode.9','ws.dualMode.10','ws.dualMode.11','ws.dualMode.12']
+const antiAliasModes=['ws.antiAlias.0','ws.antiAlias.1','ws.antiAlias.2','ws.antiAlias.3']
+const waterColorModes=['ws.waterColor.0','ws.waterColor.1','ws.waterColor.2']
+const blurLinkModes=['ws.blurLink.0','ws.blurLink.1']
+const colorTargetModes=['ws.colorTarget.0','ws.colorTarget.1','ws.colorTarget.2']
+const flickerSpeedModes=['ws.flickerSpeed.0','ws.flickerSpeed.1']
+const inOutModes=['ws.inOutMode.0','ws.inOutMode.1','ws.inOutMode.2']
+const taperLabels={size:'ws.taper.size',flow:'ws.taper.flow',spacing:'ws.taper.spacing',thickness:'ws.taper.thickness',
+ spraySize:'ws.taper.spraySize',sprayDensity:'ws.taper.sprayDensity',texture:'ws.taper.texture',mixAmount:'ws.taper.mixAmount',
+ mixDensity:'ws.taper.mixDensity',mixBlur:'ws.taper.mixBlur',hue:'ws.taper.hue',saturation:'ws.taper.saturation',
+ value:'ws.taper.value',subColor:'ws.taper.subColor'}
 const unitLabel=(v,key)=>v[key+'Unit']===2?'mm':'px'
 function angleRows(p,spray){
  const mode=p==='Brush'?'rotationMode':'dualRotationMode'
- const tip=[[p+'Rotation',spray?'喷枪角度':'角度',-360,360,.1,'°'],
-  [spray?p+'RotationEffector':mode,spray?'喷枪方向':'方向',angles],
-  [p+'RotationRandomScale',spray?'喷枪随机强度':'随机强度',0,100,1,'%']]
- return spray?[...tip,[p+'RotationInSpray','粒子角度',-360,360,.1,'°'],
-  [mode,'粒子方向',particleAngles],[p+'RotationRandomInSpray','粒子随机强度',0,100,1,'%']]:tip
+ const tip=[[p+'Rotation',spray?'ws.control.sprayAngle':'ws.control.angle',-360,360,.1,'°'],
+  [spray?p+'RotationEffector':mode,spray?'ws.control.sprayDirection':'ws.control.direction',angles],
+  [p+'RotationRandomScale',spray?'ws.control.sprayRandomScale':'ws.control.randomScale',0,100,1,'%']]
+ return spray?[...tip,[p+'RotationInSpray','ws.control.particleAngle',-360,360,.1,'°'],
+  [mode,'ws.control.particleDirection',particleAngles],[p+'RotationRandomInSpray','ws.control.particleRandomScale',0,100,1,'%']]:tip
 }
 function sprayRows(v,p){
- return [[p+'UseSpray','启用喷散'],[p+'SpraySize','粒子尺寸',.1,10000,.1,unitLabel(v,p+'SpraySize'),100],
-  [p+'SpraySizeUnit','粒子单位',units],[p+'SpraySizeSyncBrushSize','与笔刷尺寸联动'],
-  [p+'SprayDensity','粒子密度',1,100,1,''],[p+'SprayBias','喷散偏向',-100,100,1,'']]
+ return [[p+'UseSpray','ws.control.useSpray'],[p+'SpraySize','ws.control.spraySize',.1,10000,.1,unitLabel(v,p+'SpraySize'),100],
+  [p+'SpraySizeUnit','ws.control.spraySizeUnit',units],[p+'SpraySizeSyncBrushSize','ws.control.spraySizeSync'],
+  [p+'SprayDensity','ws.control.sprayDensity',1,100,1,''],[p+'SprayBias','ws.control.sprayBias',-100,100,1,'']]
 }
 function textureRows(p){
- return [[p+'Density','纹理浓度',0,100,1,'%'],[p==='Texture'?'TextureScale2':p+'Scale','缩放率',1,10000,.1,'%',400],
-  [p+'Rotate','旋转',-360,360,.1,'°'],[p+'Brightness','亮度',-100,100,1,''],
-  [p+'Contrast','对比度',-100,100,1,''],[p+'ReverseDensity','反转浓度'],[p+'StressDensity','强调浓度'],
-  [p+'ForPlot','逐个笔尖应用纹理'],[p+'CompositeMode','合成模式',textureModes]]
+ return [[p+'Density','ws.control.textureDensity',0,100,1,'%'],[p==='Texture'?'TextureScale2':p+'Scale','ws.control.textureScale',1,10000,.1,'%',400],
+  [p+'Rotate','ws.control.textureRotate',-360,360,.1,'°'],[p+'Brightness','ws.control.textureBrightness',-100,100,1,''],
+  [p+'Contrast','ws.control.textureContrast',-100,100,1,''],[p+'ReverseDensity','ws.control.textureReverse'],[p+'StressDensity','ws.control.textureStress'],
+  [p+'ForPlot','ws.control.textureForPlot'],[p+'CompositeMode','ws.control.compositeMode',textureModes]]
 }
-function endRows(v,key,title){
+function endRows(v,key){
  const prefix='Brush'+key
  if(key==='In'&&v.BrushInOutType===2)return []
- return [['BrushUse'+key,'启用'+title],...(v.BrushInOutType===1?
-  [[prefix+'Ratio',title+'比例',.1,100,.1,'%']]:
-  [[prefix+'Length',title+'长度',.1,5000,.1,unitLabel(v,prefix+'Length'),250],[prefix+'LengthUnit',title+'单位',units]])]
+ return [['BrushUse'+key,'ws.control.BrushUse'+key],...(v.BrushInOutType===1?
+  [[prefix+'Ratio','ws.control.'+prefix+'Ratio',.1,100,.1,'%']]:
+  [[prefix+'Length','ws.control.'+prefix+'Length',.1,5000,.1,unitLabel(v,prefix+'Length'),250],
+   [prefix+'LengthUnit','ws.control.'+prefix+'LengthUnit',units]])]
 }
 const tabs=[
- ['shape','brush','笔刷与笔尖'],['stroke','contour','笔触与喷散'],['pressure','dynamics','笔刷动态'],
- ['mix','blend','墨水与混色'],['texture','net','纸张纹理'],['color','wsColor','颜色变化'],
- ['dual','wsDual','双重笔刷'],['correction','nodePath','修正与起收笔']
+ ['shape','brush','ws.tab.shape'],['stroke','contour','ws.tab.stroke'],['pressure','dynamics','ws.tab.pressure'],
+ ['mix','blend','ws.tab.mix'],['texture','net','ws.tab.texture'],['color','wsColor','ws.tab.color'],
+ ['dual','wsDual','ws.tab.dual'],['correction','nodePath','ws.tab.correction']
 ]
 const linear=[[0,0],[1,1]]
 const defaults={BrushSize:32,BrushFlow:100,Opacity:100,BrushHardness:100,BrushThickness:100,
@@ -77,61 +94,60 @@ function controls(section,state){
  const v=state.values,spray=!!v.BrushUseSpray,px=v.BrushSizeUnit===2?'mm':'px'
  switch(section){
  case 'shape':return [
-  ['BrushSize','笔刷尺寸',.1,10000,.1,px,px==='px'?300:30],['BrushSizeUnit','单位',units],
-  ...(Object.keys(v).some(k=>k.endsWith('Unit')&&v[k]===2)?[['previewDpi','试画分辨率',1,2400,1,'dpi',1200]]:[]),
-  ['Opacity','不透明度',0,100,1,'%'],['CompositeMode','合成模式',inkModes],['BrushFlow','笔刷浓度',0,100,1,'%'],
-  ['AntiAlias','抗锯齿',['无','弱','中','强']],['BrushAtLeast1Pixel','至少 1 像素'],
-  ['BrushSizeSyncViewScale','按显示倍率调整笔径'],
-  '笔尖形状',['BrushHardness','硬度',1,100,1,'%'],['BrushThickness','厚度',1,1000,1,'%',200],
-  ['BrushVerticalThicknes','改变垂直方向的厚度'],
+  ['BrushSize','ws.control.BrushSize',.1,10000,.1,px,px==='px'?300:30],['BrushSizeUnit','ws.control.BrushSizeUnit',units],
+  ...(Object.keys(v).some(k=>k.endsWith('Unit')&&v[k]===2)?[['previewDpi','ws.control.previewDpi',1,2400,1,'dpi',1200]]:[]),
+  ['Opacity','ws.control.Opacity',0,100,1,'%'],['CompositeMode','ws.control.compositeMode',inkModes],['BrushFlow','ws.control.BrushFlow',0,100,1,'%'],
+  ['AntiAlias','ws.control.AntiAlias',antiAliasModes],['BrushAtLeast1Pixel','ws.control.BrushAtLeast1Pixel'],
+  ['BrushSizeSyncViewScale','ws.control.BrushSizeSyncViewScale'],
+  'ws.heading.tipShape',['BrushHardness','ws.control.hardness',1,100,1,'%'],['BrushThickness','ws.control.thickness',1,1000,1,'%',200],
+  ['BrushVerticalThicknes','ws.control.verticalThickness'],
   ...angleRows('Brush',spray),
-  ['BrushPatternReverseHorizontal','水平翻转',flips],['BrushPatternReverseVertical','垂直翻转',flips]]
+  ['BrushPatternReverseHorizontal','ws.control.flipH',flips],['BrushPatternReverseVertical','ws.control.flipV',flips]]
  case 'stroke':return [
-  ['BrushAutoIntervalType','间隔',interval],['BrushInterval','指定间隔',.1,2000,.1,'%',250],
-  ['BrushPatternOrderType2','重复方法',order],['BrushAdjustFlowByInterval','根据间隔调整浓度'],
-  ['BrushRibbon','丝带'],['BrushContinuousPlot','连续喷涂'],['BrushBlendPatternByDarken','以深色混合笔尖'],
-  ['BrushAdjustVelocity','修正速度输入'],
-  '喷散效果',...sprayRows(v,'Brush')]
- case 'mix':return [['BrushUseWaterColor2','混合底色'],['BrushWaterColor','混合方法',['混色','模糊','指尖']],
-  ['BrushMixColor','颜料量',0,100,1,'%'],['BrushMixAlpha','颜料浓度',0,100,1,'%'],
-  ['BrushMixColorExtension','颜色延伸',0,100,1,'%'],['BrushBlurLinkSize','模糊范围',['随笔径自动调整','固定值']],
-  ['BrushBlur','模糊',0,200,.1,unitLabel(v,'BrushBlur'),50],['BrushBlurUnit','模糊单位',units],['BrushColorMixingMode','感知混色'],
-  ['BrushLMSLinearity','亮度校正',0,4,1,''],'水彩边缘',['BrushUseWaterEdge','启用水彩边缘'],
-  ['BrushWaterEdgeRadius','范围',.1,20,.1,unitLabel(v,'BrushWaterEdgeRadius')],['BrushWaterEdgeRadiusUnit','范围单位',units],
-  ['BrushWaterEdgeAlphaPower','不透明度',0,100,1,'%'],['BrushWaterEdgeValuePower','暗度',0,100,1,'%'],
-  ['BrushWaterEdgeAfterDrag','笔画结束后处理'],['BrushWaterEdgeBlur','模糊宽度',0,200,.1,unitLabel(v,'BrushWaterEdgeBlur'),20],
-  ['BrushWaterEdgeBlurUnit','模糊宽度单位',units]]
+  ['BrushAutoIntervalType','ws.control.interval',interval],['BrushInterval','ws.control.fixedInterval',.1,2000,.1,'%',250],
+  ['BrushPatternOrderType2','ws.control.repeatOrder',order],['BrushAdjustFlowByInterval','ws.control.adjustFlowByInterval'],
+  ['BrushRibbon','ws.control.ribbon'],['BrushContinuousPlot','ws.control.continuousPlot'],['BrushBlendPatternByDarken','ws.control.blendPatternByDarken'],
+  ['BrushAdjustVelocity','ws.control.BrushAdjustVelocity'],
+  'ws.heading.sprayEffect',...sprayRows(v,'Brush')]
+ case 'mix':return [['BrushUseWaterColor2','ws.control.BrushUseWaterColor2'],['BrushWaterColor','ws.control.BrushWaterColor',waterColorModes],
+  ['BrushMixColor','ws.control.BrushMixColor',0,100,1,'%'],['BrushMixAlpha','ws.control.BrushMixAlpha',0,100,1,'%'],
+  ['BrushMixColorExtension','ws.control.BrushMixColorExtension',0,100,1,'%'],['BrushBlurLinkSize','ws.control.BrushBlurLinkSize',blurLinkModes],
+  ['BrushBlur','ws.control.BrushBlur',0,200,.1,unitLabel(v,'BrushBlur'),50],['BrushBlurUnit','ws.control.BrushBlurUnit',units],['BrushColorMixingMode','ws.control.BrushColorMixingMode'],
+  ['BrushLMSLinearity','ws.control.BrushLMSLinearity',0,4,1,''],'ws.heading.waterEdge',['BrushUseWaterEdge','ws.control.BrushUseWaterEdge'],
+  ['BrushWaterEdgeRadius','ws.control.BrushWaterEdgeRadius',.1,20,.1,unitLabel(v,'BrushWaterEdgeRadius')],['BrushWaterEdgeRadiusUnit','ws.control.BrushWaterEdgeRadiusUnit',units],
+  ['BrushWaterEdgeAlphaPower','ws.control.Opacity',0,100,1,'%'],['BrushWaterEdgeValuePower','ws.control.BrushWaterEdgeValuePower',0,100,1,'%'],
+  ['BrushWaterEdgeAfterDrag','ws.control.BrushWaterEdgeAfterDrag'],['BrushWaterEdgeBlur','ws.control.BrushWaterEdgeBlur',0,200,.1,unitLabel(v,'BrushWaterEdgeBlur'),20],
+  ['BrushWaterEdgeBlurUnit','ws.control.BrushWaterEdgeBlurUnit',units]]
  case 'texture':return textureRows('Texture')
- case 'color':return [['BrushChangePatternColor','每个笔尖改变颜色'],...tipColors,
-  ['BrushChangeStrokeColor','每次落笔改变颜色'],...strokeColors,
-  ['BrushChangeColorTarget','变化对象',['主色与副色','主色','副色']]]
- case 'dual':return [['UseDualBrush','启用双重笔刷'],['DualBrushCompositeMode','合成模式',[
-  '正常','正片叠底','添加（发光）','减去','变暗','变亮','滤色','叠加','颜色减淡','颜色加深','线性加深','实色混合','高度（线性）']],
-  ['SyncDualBrushSize','与主笔径联动'],['ChangeRGBByDual','应用第二笔尖的颜色'],
-  '第二笔尖',['DualSize','笔刷尺寸',.1,10000,.1,unitLabel(v,'DualSize'),300],['DualSizeUnit','尺寸单位',units],
-  ['DualAntiAlias','抗锯齿',['无','弱','中','强']],['DualFlow','笔刷浓度',0,100,1,'%'],
-  ['DualHardness','硬度',1,100,1,'%'],['DualThickness','厚度',1,1000,1,'%',200],
-  ['DualVerticalThicknes','改变垂直方向的厚度'],
+ case 'color':return [['BrushChangePatternColor','ws.control.BrushChangePatternColor'],...tipColors,
+  ['BrushChangeStrokeColor','ws.control.BrushChangeStrokeColor'],...strokeColors,
+  ['BrushChangeColorTarget','ws.control.BrushChangeColorTarget',colorTargetModes]]
+ case 'dual':return [['UseDualBrush','ws.control.UseDualBrush'],['DualBrushCompositeMode','ws.control.compositeMode',dualModes],
+  ['SyncDualBrushSize','ws.control.SyncDualBrushSize'],['ChangeRGBByDual','ws.control.ChangeRGBByDual'],
+  'ws.heading.dualTip',['DualSize','ws.control.BrushSize',.1,10000,.1,unitLabel(v,'DualSize'),300],['DualSizeUnit','ws.control.DualSizeUnit',units],
+  ['DualAntiAlias','ws.control.AntiAlias',antiAliasModes],['DualFlow','ws.control.BrushFlow',0,100,1,'%'],
+  ['DualHardness','ws.control.hardness',1,100,1,'%'],['DualThickness','ws.control.thickness',1,1000,1,'%',200],
+  ['DualVerticalThicknes','ws.control.verticalThickness'],
   ...angleRows('Dual',v.DualUseSpray),
-  ['DualPatternReverseHorizontal','水平翻转',flips],['DualPatternReverseVertical','垂直翻转',flips],
-  '第二笔触',['DualAutoIntervalType','间隔',interval],['DualInterval','指定间隔',.1,2000,.1,'%',250],
-  ['DualPatternOrderType','重复方法',order],['DualAdjustFlowByInterval','根据间隔调整浓度'],
-  ['DualRibbon','丝带'],['DualContinuousPlot','连续喷涂'],['DualBlendPatternByDarken2','以深色混合笔尖'],
-  '第二喷散',...sprayRows(v,'Dual'),'第二纹理',...textureRows('DualTexture')]
- case 'correction':return [['FlickerReduction','防抖',0,100,1,''],['FlickerReductionBySpeed','根据速度调整防抖'],
-  ['FlickerReductionBySpeedType','调整方式',['慢速增强','快速减弱']],['BrushUseRevision','事后修正'],
-  ['BrushRevision','修正强度',0,100,1,''],['BrushRevisionBySpeed','根据速度调整修正'],
-  ['BrushRevisionByViewScale','根据显示倍率调整修正'],['BrushRevisionBezier','贝塞尔曲线修正'],
-  ['Stickness','锥形修正',0,100,1,''],['BrushSharpenCorner','锐化拐角'],['BrushEnableSnap','可吸附至尺规'],
-  '起笔与收笔',['BrushInOutType','指定方式',['指定长度','按百分比','渐隐']],
-  ...endRows(v,'In','起笔'),...endRows(v,'Out','收笔'),['BrushInOutBySpeed','根据速度调整起收笔']]
+  ['DualPatternReverseHorizontal','ws.control.flipH',flips],['DualPatternReverseVertical','ws.control.flipV',flips],
+  'ws.heading.dualStroke',['DualAutoIntervalType','ws.control.interval',interval],['DualInterval','ws.control.fixedInterval',.1,2000,.1,'%',250],
+  ['DualPatternOrderType','ws.control.repeatOrder',order],['DualAdjustFlowByInterval','ws.control.adjustFlowByInterval'],
+  ['DualRibbon','ws.control.ribbon'],['DualContinuousPlot','ws.control.continuousPlot'],['DualBlendPatternByDarken2','ws.control.blendPatternByDarken'],
+  'ws.heading.dualSpray',...sprayRows(v,'Dual'),'ws.heading.dualTexture',...textureRows('DualTexture')]
+ case 'correction':return [['FlickerReduction','ws.control.FlickerReduction',0,100,1,''],['FlickerReductionBySpeed','ws.control.FlickerReductionBySpeed'],
+  ['FlickerReductionBySpeedType','ws.control.FlickerReductionBySpeedType',flickerSpeedModes],['BrushUseRevision','ws.control.BrushUseRevision'],
+  ['BrushRevision','ws.control.BrushRevision',0,100,1,''],['BrushRevisionBySpeed','ws.control.BrushRevisionBySpeed'],
+  ['BrushRevisionByViewScale','ws.control.BrushRevisionByViewScale'],['BrushRevisionBezier','ws.control.BrushRevisionBezier'],
+  ['Stickness','ws.control.Stickness',0,100,1,''],['BrushSharpenCorner','ws.control.BrushSharpenCorner'],['BrushEnableSnap','ws.control.BrushEnableSnap'],
+  'ws.heading.inOut',['BrushInOutType','ws.control.BrushInOutType',inOutModes],
+  ...endRows(v,'In'),...endRows(v,'Out'),['BrushInOutBySpeed','ws.control.BrushInOutBySpeed']]
  default:return []
  }
 }
 function colorRows(p){
  const tip=p==='Brush'
- return [[p+'HueChange','色相',tip?-360:0,tip?360:180,1,'°'],[p+'SaturationChange','饱和度',tip?-100:0,100,1,'%'],
-  [p+'ValueChange','明度',tip?-100:0,100,1,'%'],[p+'SubColor','与副色混合',0,100,1,'%']]
+ return [[p+'HueChange','ws.control.hue',tip?-360:0,tip?360:180,1,'°'],[p+'SaturationChange','ws.control.saturation',tip?-100:0,100,1,'%'],
+  [p+'ValueChange','ws.control.value',tip?-100:0,100,1,'%'],[p+'SubColor','ws.control.subColor',0,100,1,'%']]
 }
 const tipColors=colorRows('Brush'),strokeColors=colorRows('BrushStroke')
 
@@ -169,112 +185,177 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  let sampleBook=null,abrKey=null
  let generation=0,comparisons=[]
  let pendingImport='base',undo=[],redo=[],prepared=false,pendingFrame=0,stroke=null,brushDiameter=30,eraseTip=false
- let drag=null,sel=0,oldFocus='',feedback='',feedbackKind='',latch=0
+ let drag=null,sel=0,oldFocus='',feedback='',feedbackKind='',feedbackSpec=null,latch=0
  const selectedTip={tipOrder:0,dualTipOrder:0}
  let picker=null,lookupTimer=0
  const imported=new Map(),savedSources=new Set()
  const tool=(glyph,label,act,cls='',disabled=false)=>btn(glyph,label,'ws-'+act,disabled,cls)
  const control=act=>panel.querySelector('[data-act="ws-'+act+'"]')
+ const setButtonTip=(el,text)=>{if(el){el.dataset.tip=text;el.setAttribute('aria-label',text)}}
  const on=(el,value)=>{if(el){el.classList.toggle('on',!!value);el.setAttribute('aria-pressed',String(!!value))}}
- const clean=()=>({base:'round',partner:'',name:'自定义笔刷',tip:'source',combine:'groups',groups:[],locks:[],values:{},curves:{}})
+ const clean=()=>({base:'round',partner:'',name:t('ws.defaultBrushName'),tip:'source',combine:'groups',groups:[],locks:[],values:{},curves:{}})
  const dup=x=>JSON.parse(JSON.stringify(x))
+ const staticButtonTips=[
+  ['origins','ws.action.showOrigins'],['undo','ws.action.undo'],['redo','ws.action.redo'],
+  ['new','ws.action.new'],['save','ws.action.save'],['reveal','ws.action.reveal'],
+  ['group','ws.action.group'],['properties','ws.action.showProperties'],['close','ws.action.close'],
+  ['initial','ws.action.initial'],['swap','ws.action.swap'],['hybrid','ws.action.hybridMode'],
+  ['tip','ws.action.tipMode'],['groups','ws.action.combineGroups'],['tips','ws.action.combineTips'],
+  ['dual','ws.action.combineDual'],['compare','ws.action.compare'],['shuffle','ws.action.shuffle'],
+  ['restore','ws.action.restore'],['draw','ws.action.drawTip'],['erase','ws.action.eraseTip'],
+  ['image','ws.action.imageTip'],['capture','ws.action.captureTip'],['trim','ws.action.trimTip'],
+  ['clear','ws.action.clearTip'],['round','ws.action.roundTip'],['useTip','ws.action.useTip'],
+  ['sourceTip','ws.action.sourceTip'],['maker-library','ws.action.makerLibrary'],['png','ws.action.exportPng'],
+  ['link','ws.action.linkSut'],['resetSection','ws.action.resetSection'],
+  ['curveLine','ws.curve.linear'],['curveSoft','ws.curve.soft'],['curveFirm','ws.curve.firm'],
+  ['curveS','ws.curve.sigmoid'],['delPoint','ws.action.delPoint'],
+  ['pen','ws.preset.pen'],['stamp','ws.preset.stamp'],['follow','ws.preset.follow'],['scatter','ws.preset.scatter'],
+  ['lib-close','ws.library.close'],['lib-prev','ws.library.prev'],['lib-next','ws.library.next'],
+  ['lib-clear','ws.library.clear'],['lib-append','ws.library.append'],['lib-apply','ws.library.apply'],
+  ['compareAgain','ws.compare.again'],['dismissCompare','ws.compare.close'],
+  ['dismissGroup','ws.group.close'],['sutg','ws.group.export']
+ ]
+ function localizeChrome(){
+   if(!$('wsBar'))return
+   panel.querySelector('#wsBar .wsTitle b').textContent=t('ws.title')
+   $('wsName').setAttribute('aria-label',t('ws.field.brushNameAria'))
+   $('wsVersions').setAttribute('aria-label',t('ws.field.versionsAria'))
+   $('wsVersions').dataset.tip=t('ws.field.versionsTip')
+   $('wsOriginsTitle').textContent=t('ws.section.origins')
+   $('wsSearch').setAttribute('aria-label',t('ws.field.searchSourcesAria'))
+   $('wsSearch').placeholder=t('ws.field.searchSourcesPlaceholder')
+   $('wsSamples').setAttribute('aria-label',t('ws.field.samplesAria'))
+   $('wsTipCanvas').setAttribute('aria-label',t('ws.maker.canvasAria'))
+   $('wsDiameterLabel').textContent=t('ws.maker.brushLabel')
+   $('wsDiameter').setAttribute('aria-label',t('ws.maker.diameterAria'))
+   $('wsChannelLabel').textContent=t('ws.maker.extractLabel')
+   $('wsChannel').setAttribute('aria-label',t('ws.maker.channelAria'))
+   for(const opt of $('wsChannel').options)opt.textContent=t('ws.extract.'+opt.value)
+   $('wsTabs').setAttribute('aria-label',t('ws.tabsAria'))
+   for(const [id,,labelKey] of tabs)setButtonTip(control('tab-'+id),t(labelKey))
+   $('wsEffect').setAttribute('aria-label',t('ws.dynamics.effectAria'))
+   for(const opt of $('wsEffect').options)opt.textContent=t(channels[opt.value])
+   $('wsInputSource').setAttribute('aria-label',t('ws.dynamics.sourceAria'))
+   for(const opt of $('wsInputSource').options)opt.textContent=t('ws.input.'+opt.value)
+   $('wsSpeedLabel').textContent=t('ws.dynamics.velocityBase')
+   $('wsVelocity').setAttribute('aria-label',t('ws.dynamics.velocityBase'))
+   $('wsMaterialSearch').setAttribute('aria-label',t('ws.library.searchAria'))
+   $('wsMaterialSearch').placeholder=t('ws.library.searchPlaceholder')
+   $('wsChoices').setAttribute('aria-label',t('ws.library.choicesAria'))
+   $('wsCompare').setAttribute('aria-label',t('ws.compare.dialogAria'))
+   panel.querySelector('#wsCompare .wsSectionTitle b').textContent=t('ws.compare.title')
+   $('wsGroup').setAttribute('aria-label',t('ws.group.dialogAria'))
+   panel.querySelector('#wsGroup .wsSectionTitle b').textContent=t('ws.group.title')
+   $('wsGroupName').setAttribute('aria-label',t('ws.group.nameAria'))
+   $('wsMembers').setAttribute('aria-label',t('ws.group.membersAria'))
+   for(const [id,key] of staticButtonTips)setButtonTip(control(id),t(key))
+   if(!info||tab!=='pressure'){
+     setButtonTip(control('activeFX'),t('ws.action.activeFxDefault'))
+     const src=t('ws.input.pressure')
+     $('wsCurve').setAttribute('aria-label',t('ws.dynamics.curveAria',{source:src}))
+     $('wsAxis').textContent=t('ws.dynamics.axisInput',{source:src})
+     $('wsFloorLabel').textContent=t('ws.dynamics.minimum')
+     $('wsFloor').setAttribute('aria-label',t('ws.dynamics.floorAriaDefault'))
+   }
+   if(!info)$('wsStrip').setAttribute('aria-label',t('ws.strip.aria'))
+ }
  function build(){
    panel.insertAdjacentHTML('beforeend',`
     <div id="wsBar" class="wsPane">
-     <div class="wsTitle">${icon('workshop')}<b>笔刷工坊</b></div>
-     ${tool('wsHybrid','显示笔刷来源','origins','wsReveal')}
-     <input id="wsName" type="text" autocomplete="off" maxlength="96" spellcheck="false" aria-label="新笔刷名称">
+     <div class="wsTitle">${icon('workshop')}<b>${esc(t('ws.title'))}</b></div>
+     ${tool('wsHybrid',t('ws.action.showOrigins'),'origins','wsReveal')}
+     <input id="wsName" type="text" autocomplete="off" maxlength="96" spellcheck="false" aria-label="${esc(t('ws.field.brushNameAria'))}">
      <span id="wsDirty" aria-live="polite"></span>
-     <div class="tools wsHistory">${tool('undo','撤销配方调整','undo')}${tool('redo','重做配方调整','redo')}</div>
-     <div id="wsVersionBar"><select id="wsVersions" aria-label="打开已保存的配方版本" data-tip="本地配方版本"></select></div>
-     ${tool('wsNew','从圆形笔尖新建','new')}${tool('save','保存配方版本  Ctrl S','save')}
-     <span class="sep"></span>${tool('wsOpen','定位上次导出文件','reveal','',true)}
-     ${tool('wsSet','勾选配方，导出工具组 .sutg','group')}
-     <span id="wsFormat">SUT</span>${tool('export','导出 CSP 笔刷 .sut','export','main')}
-     ${tool('sliders','显示笔刷参数','properties','wsReveal')}${tool('x','返回笔刷库','close')}
+     <div class="tools wsHistory">${tool('undo',t('ws.action.undo'),'undo')}${tool('redo',t('ws.action.redo'),'redo')}</div>
+     <div id="wsVersionBar"><select id="wsVersions" aria-label="${esc(t('ws.field.versionsAria'))}" data-tip="${esc(t('ws.field.versionsTip'))}"></select></div>
+     ${tool('wsNew',t('ws.action.new'),'new')}${tool('save',t('ws.action.save'),'save')}
+     <span class="sep"></span>${tool('wsOpen',t('ws.action.reveal'),'reveal','',true)}
+     ${tool('wsSet',t('ws.action.group'),'group')}
+     <span id="wsFormat">SUT</span>${tool('export',t('ws.action.exportSut'),'export','main')}
+     ${tool('sliders',t('ws.action.showProperties'),'properties','wsReveal')}${tool('x',t('ws.action.close'),'close')}
     </div>
     <div id="wsOrigins" class="wsPane wsSide">
-     <div class="wsSectionTitle"><b>笔刷来源</b><div class="tools">
-       ${tool('wsCurrent','用当前设置或初始设置开始','initial')}${tool('swap','交换两支笔刷','swap')}
+     <div class="wsSectionTitle"><b id="wsOriginsTitle">${esc(t('ws.section.origins'))}</b><div class="tools">
+       ${tool('wsCurrent',t('ws.action.initial'),'initial')}${tool('swap',t('ws.action.swap'),'swap')}
      </div></div>
-     <label class="wsFilter">${icon('search')}<input id="wsSearch" type="search" aria-label="筛选来源笔刷" placeholder="搜索笔刷、分组或笔尖" autocomplete="off"></label>
+     <label class="wsFilter">${icon('search')}<input id="wsSearch" type="search" aria-label="${esc(t('ws.field.searchSourcesAria'))}" placeholder="${esc(t('ws.field.searchSourcesPlaceholder'))}" autocomplete="off"></label>
      <div id="wsSources"></div>
-     <select id="wsSamples" aria-label="ABR 预设" hidden></select>
-     <div class="wsSectionTitle" id="wsLeftHead"><b id="wsLeftTitle">笔刷杂交</b><div class="tools">
-       ${tool('wsHybrid','按参数杂交','hybrid')}${tool('wsTip','制作图像笔尖','tip')}
+     <select id="wsSamples" aria-label="${esc(t('ws.field.samplesAria'))}" hidden></select>
+     <div class="wsSectionTitle" id="wsLeftHead"><b id="wsLeftTitle">${esc(t('ws.section.hybrid'))}</b><div class="tools">
+       ${tool('wsHybrid',t('ws.action.hybridMode'),'hybrid')}${tool('wsTip',t('ws.action.tipMode'),'tip')}
      </div></div>
      <div id="wsHybrid">
-      <div class="wsModes tools">${tool('sliders','按组继承参数','groups')}${tool('wsStamp','顺序合并两支笔刷的图像笔尖','tips')}${tool('wsDual','把 B 用作双重笔刷的第二笔尖','dual')}
-       <span class="grow"></span>${tool('wsCompare','比较杂交笔触，选择后应用','compare')}${tool('wsShuffle','随机组合未锁定的参数组','shuffle')}${tool('restore','还原 A 的参数','restore')}
+      <div class="wsModes tools">${tool('sliders',t('ws.action.combineGroups'),'groups')}${tool('wsStamp',t('ws.action.combineTips'),'tips')}${tool('wsDual',t('ws.action.combineDual'),'dual')}
+       <span class="grow"></span>${tool('wsCompare',t('ws.action.compare'),'compare')}${tool('wsShuffle',t('ws.action.shuffle'),'shuffle')}${tool('restore',t('ws.action.restore'),'restore')}
       </div>
       <div id="wsGenes"></div>
      </div>
      <div id="wsMaker" hidden>
       <div id="wsTipTools" class="tools">
-       ${tool('pencil','绘制笔尖','draw')}${tool('wsEraser','擦除笔尖','erase')}${tool('wsPng','从图片或 ABR 取出笔尖','image')}
-       ${tool('wsHand','从画板或当前选区提取笔尖','capture')}${tool('wsCrop','裁去笔尖的透明边缘','trim')}${tool('trash','清空笔尖草图','clear','danger')}
+       ${tool('pencil',t('ws.action.drawTip'),'draw')}${tool('wsEraser',t('ws.action.eraseTip'),'erase')}${tool('wsPng',t('ws.action.imageTip'),'image')}
+       ${tool('wsHand',t('ws.action.captureTip'),'capture')}${tool('wsCrop',t('ws.action.trimTip'),'trim')}${tool('trash',t('ws.action.clearTip'),'clear','danger')}
       </div>
-      <canvas id="wsTipCanvas" width="512" height="512" aria-label="手绘笔尖，支持数位笔" tabindex="0"></canvas>
-      <div class="wsLine"><span>画笔</span><input type="range" id="wsDiameter" aria-label="绘制笔尖的画笔尺寸" min="2" max="240" value="30"><output id="wsDiameterValue">30</output></div>
-      <div class="wsLine"><span>提取</span><select aria-label="笔尖提取方式" id="wsChannel"><option value="alpha">透明度</option><option value="dark">深色部分</option><option value="light">亮色部分</option></select></div>
-      <div class="wsModes tools">${tool('gradCircle','改为圆形笔尖','round')}${tool('wsTip','使用自绘笔尖','useTip')}${tool('wsCurrent','还原来源笔尖','sourceTip')}${tool('wsTiles','选择已注册的笔尖','maker-library')}<span class="grow"></span>
-       ${tool('wsPng','导出透明笔尖 PNG','png')}${tool('wsLink','从 CSP 导出的 .sut 接回笔尖，保留工坊设置','link')}
+      <canvas id="wsTipCanvas" width="512" height="512" aria-label="${esc(t('ws.maker.canvasAria'))}" tabindex="0"></canvas>
+      <div class="wsLine"><span id="wsDiameterLabel">${esc(t('ws.maker.brushLabel'))}</span><input type="range" id="wsDiameter" aria-label="${esc(t('ws.maker.diameterAria'))}" min="2" max="240" value="30"><output id="wsDiameterValue">30</output></div>
+      <div class="wsLine"><span id="wsChannelLabel">${esc(t('ws.maker.extractLabel'))}</span><select aria-label="${esc(t('ws.maker.channelAria'))}" id="wsChannel"><option value="alpha">${esc(t('ws.extract.alpha'))}</option><option value="dark">${esc(t('ws.extract.dark'))}</option><option value="light">${esc(t('ws.extract.light'))}</option></select></div>
+      <div class="wsModes tools">${tool('gradCircle',t('ws.action.roundTip'),'round')}${tool('wsTip',t('ws.action.useTip'),'useTip')}${tool('wsCurrent',t('ws.action.sourceTip'),'sourceTip')}${tool('wsTiles',t('ws.action.makerLibrary'),'maker-library')}<span class="grow"></span>
+       ${tool('wsPng',t('ws.action.exportPng'),'png')}${tool('wsLink',t('ws.action.linkSut'),'link')}
       </div>
       <p id="wsRegister"></p>
      </div>
     </div>
     <div id="wsSettings" class="wsPane wsSide">
-     <div class="wsSectionTitle"><b id="wsSection"></b><div class="tools">${tool('restore','还原本页的手动调整','resetSection')}</div></div>
-     <div id="wsTabs" class="tools" role="group" aria-label="笔刷参数类别">${tabs.map(([id,ic,label])=>tool(ic,label,'tab-'+id)).join('')}</div>
+     <div class="wsSectionTitle"><b id="wsSection"></b><div class="tools">${tool('restore',t('ws.action.resetSection'),'resetSection')}</div></div>
+     <div id="wsTabs" class="tools" role="group" aria-label="${esc(t('ws.tabsAria'))}">${tabs.map(([id,ic,labelKey])=>tool(ic,t(labelKey),'tab-'+id)).join('')}</div>
      <div id="wsInspector">
        <div id="wsMaterials"></div><div id="wsFields"></div>
        <div id="wsPressure" hidden>
-        <div class="wsLine"><select id="wsEffect" aria-label="动态参数">${Object.entries(channels).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select><select id="wsInputSource" aria-label="输入来源"><option value="pressure">笔压</option><option value="tilt">倾斜</option><option value="velocity">速度</option><option value="random">随机</option></select>${tool('dynamics','启用或关闭此通道的笔压','activeFX')}</div>
+        <div class="wsLine"><select id="wsEffect" aria-label="${esc(t('ws.dynamics.effectAria'))}">${Object.entries(channels).map(([id,nameKey])=>`<option value="${id}">${esc(t(nameKey))}</option>`).join('')}</select><select id="wsInputSource" aria-label="${esc(t('ws.dynamics.sourceAria'))}"><option value="pressure">${esc(t('ws.input.pressure'))}</option><option value="tilt">${esc(t('ws.input.tilt'))}</option><option value="velocity">${esc(t('ws.input.velocity'))}</option><option value="random">${esc(t('ws.input.random'))}</option></select>${tool('dynamics',t('ws.action.activeFxDefault'),'activeFX')}</div>
         <div id="wsGraph">
-        <canvas id="wsCurve" width="560" height="400" tabindex="0" role="application" aria-label="编辑笔压曲线，单击添加，拖动调整，方向键微调，Delete 删除"></canvas>
-        <div class="wsAxes"><span id="wsAxis">笔压输入</span><output id="wsPosition"></output></div>
-        <div class="wsModes tools">${tool('wsLine','线性','curveLine')}${tool('wsSoft','轻压敏感','curveSoft')}${tool('wsFirm','重压敏感','curveFirm')}${tool('wsSigmoid','柔和起收','curveS')}<span class="grow"></span>${tool('trash','删除选中控制点','delPoint')}</div>
+        <canvas id="wsCurve" width="560" height="400" tabindex="0" role="application" aria-label="${esc(t('ws.dynamics.curveAria',{source:t('ws.input.pressure')}))}"></canvas>
+        <div class="wsAxes"><span id="wsAxis">${esc(t('ws.dynamics.axisInput',{source:t('ws.input.pressure')}))}</span><output id="wsPosition"></output></div>
+        <div class="wsModes tools">${tool('wsLine',t('ws.curve.linear'),'curveLine')}${tool('wsSoft',t('ws.curve.soft'),'curveSoft')}${tool('wsFirm',t('ws.curve.firm'),'curveFirm')}${tool('wsSigmoid',t('ws.curve.sigmoid'),'curveS')}<span class="grow"></span>${tool('trash',t('ws.action.delPoint'),'delPoint')}</div>
         </div>
-        <div class="wsLine"><span id="wsFloorLabel">最小值</span><input id="wsFloor" type="range" aria-label="压感最小值" min="0" max="100"><output id="wsFloorValue"></output></div>
-        <div id="wsSpeedRow" class="wsLine" hidden><span>速度基准</span><input id="wsVelocity" type="range" aria-label="速度基准" min="100" max="1000"><output id="wsVelocityValue"></output></div>
+        <div class="wsLine"><span id="wsFloorLabel">${esc(t('ws.dynamics.minimum'))}</span><input id="wsFloor" type="range" aria-label="${esc(t('ws.dynamics.floorAriaDefault'))}" min="0" max="100"><output id="wsFloorValue"></output></div>
+        <div id="wsSpeedRow" class="wsLine" hidden><span id="wsSpeedLabel">${esc(t('ws.dynamics.velocityBase'))}</span><input id="wsVelocity" type="range" aria-label="${esc(t('ws.dynamics.velocityBase'))}" min="100" max="1000"><output id="wsVelocityValue"></output></div>
        </div>
        <div id="wsHint"></div>
      </div>
     </div>
     <div class="wsPane" id="wsSample">
-     <canvas id="wsStrip" aria-label="轻压到重压的模拟笔触预览"></canvas>
+     <canvas id="wsStrip" aria-label="${esc(t('ws.strip.aria'))}"></canvas>
      <div class="wsSampleFoot"><output id="wsStatus" role="status"></output><span class="grow"></span>
-      ${tool('contour','连续笔触预设','pen')}${tool('wsStamp','间隔印章预设','stamp')}${tool('nodePath','方向跟随预设','follow')}${tool('spray','喷散预设','scatter')}
+      ${tool('contour',t('ws.preset.pen'),'pen')}${tool('wsStamp',t('ws.preset.stamp'),'stamp')}${tool('nodePath',t('ws.preset.follow'),'follow')}${tool('spray',t('ws.preset.scatter'),'scatter')}
      </div>
     </div>
     <div id="wsLibrary" class="wsPane" role="dialog" aria-labelledby="wsLibraryTitle" popover="auto">
      <div class="wsSectionTitle"><b id="wsLibraryTitle"></b><output id="wsLibraryTotal"></output>
-       <span class="grow"></span>${tool('x','关闭素材','lib-close')}
+       <span class="grow"></span>${tool('x',t('ws.library.close'),'lib-close')}
      </div>
-     <label class="wsFilter">${icon('search')}<input type="search" maxlength="128" id="wsMaterialSearch" aria-label="筛选素材或来源笔刷" placeholder="搜索素材、来源笔刷" autocomplete="off"></label>
-     <div id="wsChoices" role="group" aria-label="素材"></div>
+     <label class="wsFilter">${icon('search')}<input type="search" maxlength="128" id="wsMaterialSearch" aria-label="${esc(t('ws.library.searchAria'))}" placeholder="${esc(t('ws.library.searchPlaceholder'))}" autocomplete="off"></label>
+     <div id="wsChoices" role="group" aria-label="${esc(t('ws.library.choicesAria'))}"></div>
      <div class="wsLine">
-       ${tool('wsPrevious','上一页素材','lib-prev')}<output id="wsPage"></output>${tool('next','下一页素材','lib-next')}
+       ${tool('wsPrevious',t('ws.library.prev'),'lib-prev')}<output id="wsPage"></output>${tool('next',t('ws.library.next'),'lib-next')}
        <span class="grow"></span><output id="wsChoiceCount" role="status"></output>
-       ${tool('trash','清除选择','lib-clear')}${tool('wsAppend','追加到笔尖列表','lib-append')}
-       ${tool('check','替换所选素材','lib-apply','main')}
+       ${tool('trash',t('ws.library.clear'),'lib-clear')}${tool('wsAppend',t('ws.library.append'),'lib-append')}
+       ${tool('check',t('ws.library.apply'),'lib-apply','main')}
      </div>
      <div id="wsChoiceError" role="alert"></div>
     </div>
-    <div id="wsCompare" class="wsPane" role="dialog" aria-label="比较杂交笔触" popover="auto">
-     <div class="wsSectionTitle"><b>杂交试样</b><span class="grow"></span>
-       ${tool('wsShuffle','重新生成试样','compareAgain')}${tool('x','关闭试样','dismissCompare')}
+    <div id="wsCompare" class="wsPane" role="dialog" aria-label="${esc(t('ws.compare.dialogAria'))}" popover="auto">
+     <div class="wsSectionTitle"><b>${esc(t('ws.compare.title'))}</b><span class="grow"></span>
+       ${tool('wsShuffle',t('ws.compare.again'),'compareAgain')}${tool('x',t('ws.compare.close'),'dismissCompare')}
      </div>
      <div id="wsVariants"></div>
     </div>
-    <div id="wsGroup" class="wsPane" role="dialog" aria-label="导出 CSP 工具组" popover="auto">
-     <div class="wsSectionTitle"><b>工具组</b><output id="wsGroupCount"></output>
-      <span class="grow"></span>${tool('x','关闭工具组','dismissGroup')}
+    <div id="wsGroup" class="wsPane" role="dialog" aria-label="${esc(t('ws.group.dialogAria'))}" popover="auto">
+     <div class="wsSectionTitle"><b>${esc(t('ws.group.title'))}</b><output id="wsGroupCount"></output>
+      <span class="grow"></span>${tool('x',t('ws.group.close'),'dismissGroup')}
      </div>
-     <input id="wsGroupName" type="text" maxlength="96" autocomplete="off" spellcheck="false" aria-label="工具组名称">
-     <div id="wsMembers" role="group" aria-label="选择配方"></div>
+     <input id="wsGroupName" type="text" maxlength="96" autocomplete="off" spellcheck="false" aria-label="${esc(t('ws.group.nameAria'))}">
+     <div id="wsMembers" role="group" aria-label="${esc(t('ws.group.membersAria'))}"></div>
      <div class="wsLine"><span id="wsGroupHint" role="status"></span><span class="grow"></span>
-       ${tool('export','导出所选配方为 .sutg','sutg','main')}
+       ${tool('export',t('ws.group.export'),'sutg','main')}
      </div>
     </div>
     <input type="file" accept=".sut,.sutg,.abr" id="wsInput" hidden>
@@ -291,7 +372,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
        act(el.dataset.act.slice(3)).catch(error)
      })
    }
-   $('wsName').oninput=()=>{recipe.name=$('wsName').value;modified();$('paintName').textContent=recipe.name||'笔刷工坊'}
+   $('wsName').oninput=()=>{recipe.name=$('wsName').value;modified();$('paintName').textContent=recipe.name||t('ws.title')}
    $('wsName').onfocus=()=>{oldFocus=recipe.name}
    $('wsName').onchange=()=>{if(oldFocus!==recipe.name)remember({...recipe,name:oldFocus})}
    $('wsSearch').oninput=e=>{filter=e.target.value.trim().toLowerCase();sources()}
@@ -351,19 +432,31 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    panel.addEventListener('click',e=>{if(active&&e.target.closest('#paintBar,#paintFoot'))drawStrip()})
  }
 
- function notify(text='',kind=''){
-   feedback=text;feedbackKind=kind
+ function renderStatus(){
    const el=$('wsStatus')
-   const warning=info?.exportWarning||(info?.missing?'有 '+info.missing+' 个素材未参与预览':'')
-   const preview=!info?'正在读取笔刷…':recipe.tip==='custom'?'ABR 注册笔尖 · 接回 .sut 保留其余参数':
-     info.brush.dual?'双重笔刷 · 模拟预览':info.brush.ribbon?'丝带 · 模拟预览':'模拟预览'
-   el.textContent=kind==='error'?text:info?.exportWarning||text||warning||preview
-   el.dataset.kind=kind==='error'?'error':info?.exportWarning||!text&&warning?'warning':kind
+   const warning=info?.exportWarning||(info?.missing?t('ws.status.missingAssets',{count:info.missing}):'')
+   const preview=!info?t('ws.status.loading'):recipe.tip==='custom'?t('ws.status.customAbr'):
+     info.brush.dual?t('ws.status.previewDual'):info.brush.ribbon?t('ws.status.previewRibbon'):t('ws.status.preview')
+   el.textContent=feedbackKind==='error'?feedback:info?.exportWarning||feedback||warning||preview
+   el.dataset.kind=feedbackKind==='error'?'error':info?.exportWarning||!feedback&&warning?'warning':feedbackKind
    el.dataset.tip=el.textContent
  }
+ function notify(text='',kind=''){
+   feedback=text;feedbackSpec=null;feedbackKind=kind
+   renderStatus()
+ }
+ function notifyKey(key,vars,kind=''){
+   feedbackSpec={key,vars};feedback=t(key,vars);feedbackKind=kind
+   renderStatus()
+ }
  function error(err){
-   notify(err?.message||'工坊操作未完成','error')
-   if(active)toast(err?.message||'工坊操作未完成')
+   if(err?.message){
+     notify(err.message,'error')
+     if(active)toast(err.message)
+   }else{
+     notifyKey('ws.msg.opIncomplete',undefined,'error')
+     if(active)toast(t('ws.msg.opIncomplete'))
+   }
  }
  function snapshot(value=recipe){return {recipe:dup(value),tipData,original,tipMode,currentVersion,sampleBook}}
  function remember(value=recipe,key=''){
@@ -381,13 +474,13 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  }
  function actions(){
    $('wsBar').setAttribute('aria-busy',String(loading))
-   $('wsDirty').textContent=dirty?'未保存':currentVersion?'已保存':''
+   $('wsDirty').textContent=dirty?t('ws.dirty.unsaved'):currentVersion?t('ws.dirty.saved'):''
    control('undo').disabled=!undo.length;control('redo').disabled=!redo.length
    $('wsSamples').disabled=loading
    const custom=recipe.tip==='custom'
    $('wsFormat').textContent=custom?'ABR':'SUT'
    const out=control('export')
-   out.dataset.tip=custom?'导出 ABR，在 CSP 中注册自绘笔尖':info?.exportWarning||'导出 CSP 子工具 .sut'
+   out.dataset.tip=custom?t('ws.action.exportAbr'):info?.exportWarning||t('ws.action.exportSut')
    out.setAttribute('aria-label',out.dataset.tip)
    out.disabled=loading||!recipe.name.trim()||!info||custom&&!tipData||!custom&&!!info?.exportWarning
    control('save').disabled=loading||!recipe.name.trim()||!info||custom&&!tipData
@@ -404,15 +497,14 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    on(control('sourceTip'),recipe.tip==='source'&&!recipe.registered)
    on(control('link'),recipe.registered)
    on(control('draw'),!eraseTip);on(control('erase'),eraseTip)
-   $('wsRegister').textContent=recipe.registered?'已接回 CSP 笔尖，可导出完整 .sut。':
-     '将 ABR 拖入 CSP 工具组。右键导出工具，把 .sut 拖回这里接入笔尖。'
-   $('wsLeftTitle').textContent=side==='tip'?'自制笔尖':'笔刷杂交'
+   $('wsRegister').textContent=recipe.registered?t('ws.maker.registerDone'):t('ws.maker.registerGuide')
+   $('wsLeftTitle').textContent=side==='tip'?t('ws.section.customTip'):t('ws.section.hybrid')
    $('wsMaker').hidden=side!=='tip';$('wsHybrid').hidden=side!=='hybrid'
    on(control('origins'),panel.dataset.drawer==='origins')
    on(control('properties'),panel.dataset.drawer==='properties')
  }
  function donorName(id){
-   return id==='round'?'圆形笔尖':imported.get(id)||options.find(x=>x.id===id)?.name||''
+   return id==='round'?t('ws.source.roundTip'):imported.get(id)||options.find(x=>x.id===id)?.name||''
  }
  async function useProject(key,id){
    if(loading||!active){sources();return}
@@ -422,7 +514,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      if(!active)return
      imported.set(source.id,source.name);savedSources.add(source.id)
      selectDonor(key,source.id)
-     notify('已载入配方 · '+source.name,'good')
+     notifyKey('ws.msg.loadedRecipe',{name:source.name},'good')
    }catch(err){sources();error(err)}
    finally{loading=false;actions()}
  }
@@ -436,7 +528,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  }
  function donorRecipe(c){
    return {base:c.dataset.sourceId,initial:c.dataset.side==='base'&&!!recipe.initial,
-     name:'预览',previewDpi:recipe.previewDpi}
+     name:t('ws.previewName'),previewDpi:recipe.previewDpi}
  }
  async function loadDonor(c,request,key){
    donorLoading=true
@@ -450,7 +542,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }catch{
      if(current()){
        donorPreviews.set(c,{key})
-       c.dataset.tip='参考笔触暂不可用'
+       c.dataset.tip=t('ws.source.refUnavailable')
        if(options.some(o=>o.id===request.base)){
          const img=document.createElement('img')
          img.alt=c.getAttribute('aria-label');img.draggable=false
@@ -479,28 +571,31 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  function sources(){
    const prior=$('wsSources').querySelectorAll('canvas[data-source-id]')
    const recent=[...imported.entries()].filter(([id,name])=>!filter||name.toLowerCase().includes(filter)||[recipe.base,recipe.partner].includes(id))
-     .map(([id,name])=>({id,name,group:savedSources.has(id)?'配方':'SUT'}))
+     .map(([id,name])=>({id,name,group:savedSources.has(id)?t('ws.source.recipeGroup'):'SUT'}))
    const revisions=projects.filter(p=>!filter||p.name.toLowerCase().includes(filter))
-   const saved=revisions.length?'<optgroup label="工坊版本">'+revisions.map(p=>
-     '<option value="project:'+esc(p.id)+'" '+(p.ready===false?'disabled':'')+'>'+esc(p.name+' · '+(p.ready===false?'待接回':p.date))+'</option>').join('')+'</optgroup>':''
+   const saved=revisions.length?`<optgroup label="${esc(t('ws.source.versionsGroup'))}">`+revisions.map(p=>
+     '<option value="project:'+esc(p.id)+'" '+(p.ready===false?'disabled':'')+'>'+esc(p.name+' · '+(p.ready===false?t('ws.source.pendingLink'):p.date))+'</option>').join('')+'</optgroup>':''
    const matches=options.filter(x=>!filter||x.search.includes(filter))
-   const list=[{id:'round',name:'圆形笔尖'},...recent,...matches]
+   const list=[{id:'round',name:t('ws.source.roundTip')},...recent,...matches]
    $('wsSources').innerHTML=['base','partner'].map((key,i)=>{
-     const id=recipe[key],who=i?'B':'A',label=i?'杂交来源 B':'基础笔刷 A'
+     const id=recipe[key],who=i?'B':'A',label=i?t('ws.source.partnerB'):t('ws.source.baseA')
      const active=options.find(x=>x.id===id)
      const rows=active&&filter&&!matches.includes(active)?[active,...list]:list
      const choices=rows.map(n=>`<option value="${esc(n.id)}" ${id===n.id?'selected':''}>${esc(n.name)}${n.group?' · '+esc(n.group):''}</option>`).join('')
-     const photo=id?`<canvas data-source-id="${esc(id)}" data-side="${key}" aria-label="${esc(donorName(id))} 的参考笔触"></canvas>`:
+     const photo=id?`<canvas data-source-id="${esc(id)}" data-side="${key}" aria-label="${esc(t('ws.source.refStroke',{name:donorName(id)}))}"></canvas>`:
       `<span class="wsSourceGlyph">${icon('wsImport')}</span>`
      return `<div class="wsSource" data-donor="${key}">
-       <div class="wsDonorPreview"><strong>${icon(i?'wsB':'wsA')}${who}</strong>${photo}${tool('wsImport',(i?'导入 .sut 或 .sutg 到 ':'导入 .sut、.sutg 或 .abr 到 ')+who,'import-'+key)}</div>
-       <select data-source="${key}" id="ws-${key}" aria-label="${label}" data-tip="${esc(donorName(id)||label)}">
-        ${i?'<option value="">选择第二支笔刷</option>':''}${saved}${choices}
+       <div class="wsDonorPreview"><strong>${icon(i?'wsB':'wsA')}${who}</strong>${photo}${tool('wsImport',t(i?'ws.action.importPartner':'ws.action.importBase'),'import-'+key)}</div>
+       <select data-source="${key}" id="ws-${key}" aria-label="${esc(label)}" data-tip="${esc(donorName(id)||label)}">
+        ${i?`<option value="">${esc(t('ws.source.choosePartner'))}</option>`:''}${saved}${choices}
        </select></div>`
    }).join('')
    for(const c of prior){
      const target=$('wsSources').querySelector('canvas[data-side="'+c.dataset.side+'"]')
-     if(target?.dataset.sourceId===c.dataset.sourceId)target.replaceWith(c)
+     if(target?.dataset.sourceId===c.dataset.sourceId){
+       c.setAttribute('aria-label',target.getAttribute('aria-label'))
+       target.replaceWith(c)
+     }
    }
    if(info)drawStrip()
  }
@@ -512,7 +607,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(key==='base'){
      sampleBook=null;sampleList()
      recipe.initial=false
-     if(recipe.name===previous+' 副本'||recipe.name==='自定义笔刷')recipe.name=(donorName(id)+' 副本').slice(0,96)
+     if(recipe.name===t('ws.copyName',{name:previous})||recipe.name===t('ws.defaultBrushName'))recipe.name=t('ws.copyName',{name:donorName(id)}).slice(0,96)
      recipe.tip='source';delete recipe.registered
      clearPaper();clearDualMaterials()
    }
@@ -522,18 +617,19 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    refresh(true)
  }
  function versions(){
-   $('wsVersions').innerHTML='<option value="">本地配方</option>'+projects.map(p=>
+   $('wsVersions').innerHTML=`<option value="">${esc(t('ws.field.versionsEmpty'))}</option>`+projects.map(p=>
     `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.date)}</option>`).join('')
    $('wsVersions').value=currentVersion
  }
  function genes(){
-   $('wsGenes').innerHTML=groups.map(([id,name,glyph])=>{
+   $('wsGenes').innerHTML=groups.map(([id,nameKey,glyph])=>{
+     const name=t(nameKey)
      const b=recipe.groups.includes(id),lock=recipe.locks.includes(id)
      const automatic=recipe.combine!=='groups'&&['tip','dual'].includes(id)
-     return `<div class="wsGene"><span>${icon(glyph)}${name}</span>
-       ${tool('wsA',name+'取自 A','a-'+id,!b?'on':'',automatic)}
-       ${tool('wsB',name+'取自 B','b-'+id,b?'on':'',!recipe.partner||automatic)}
-       ${tool(lock?'lock':'wsLockOpen',(lock?'解锁':'锁定')+name,'lock-'+id,lock?'on':'')}
+     return `<div class="wsGene"><span data-tip="${esc(name)}">${icon(glyph)}<span>${esc(name)}</span></span>
+       ${tool('wsA',t('ws.gene.fromA',{name}),'a-'+id,!b?'on':'',automatic)}
+       ${tool('wsB',t('ws.gene.fromB',{name}),'b-'+id,b?'on':'',!recipe.partner||automatic)}
+       ${tool(lock?'lock':'wsLockOpen',t(lock?'ws.gene.unlock':'ws.gene.lock',{name}),'lock-'+id,lock?'on':'')}
       </div>`
    }).join('')
    for(const el of $('wsGenes').querySelectorAll('button'))on(el,el.classList.contains('on'))
@@ -616,22 +712,22 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  function sequenceList(items,field){
    const last=items.length-1,i=selectedTip[field]=Math.min(last,selectedTip[field])
    const html=items.map(({src,name},index)=>{
-     const label=esc((index+1)+' · '+(name||'素材笔尖'))
+     const label=esc((index+1)+' · '+(name||t('ws.material.defaultTipName')))
      return `<button type="button" draggable="true" data-index="${index}" data-act="ws-asset-${index}" aria-label="${label}" data-tip="${label}" aria-pressed="${index===i}" tabindex="${index===i?0:-1}">${src?`<img draggable="false" src="${esc(src)}" alt="">`:icon('wsStamp')}</button>`
    }).join('')
    const keep=info.sequenceFit?.[field]
    const bar=`<div class="wsSequence tools">
-     ${tool('wsPrevious','前移笔尖 · Alt+左方向键','seq-prev','',i===0)}
-     ${tool('next','后移笔尖 · Alt+右方向键','seq-next','',i===last)}
-     ${tool('copy','重复此笔尖','seq-copy','',items.length>=maxTips)}
-     ${tool('wsHand','仅保留此笔尖','seq-isolate','',last===0)}
-     ${tool('trash','移除此笔尖 · Delete','seq-remove','danger',last===0)}
-     ${keep?tool('wsCut','保留前 '+keep+' 项以便 CSP 导出','seq-fit','wsFit'):''}
-     <span class="grow"></span>${tool('restore','还原笔尖列表','seq-reset','',!recipe[field])}
+     ${tool('wsPrevious',t('ws.action.seqPrev'),'seq-prev','',i===0)}
+     ${tool('next',t('ws.action.seqNext'),'seq-next','',i===last)}
+     ${tool('copy',t('ws.action.seqCopy'),'seq-copy','',items.length>=maxTips)}
+     ${tool('wsHand',t('ws.action.seqIsolate'),'seq-isolate','',last===0)}
+     ${tool('trash',t('ws.action.seqRemove'),'seq-remove','danger',last===0)}
+     ${keep?tool('wsCut',t('ws.action.seqFit',{count:keep}),'seq-fit','wsFit'):''}
+     <span class="grow"></span>${tool('restore',t('ws.action.seqReset'),'seq-reset','',!recipe[field])}
    </div>`
    return {html,bar}
  }
- const materialLabels=['笔尖','纸张纹理','第二笔尖','第二纹理']
+ const materialLabels=['ws.material.tip','ws.material.texture','ws.material.dualTip','ws.material.dualTexture']
  function setupLibrary(){
    const popup=$('wsLibrary'),grid=$('wsChoices'),input=$('wsMaterialSearch')
    popup.addEventListener('toggle',e=>{
@@ -670,7 +766,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  function openLibrary(slot){
    if(loading||!active)return
    picker={slot,base:dup(recipe),keys:[],request:0,current:0,offset:0,busy:false}
-   $('wsLibraryTitle').textContent=materialLabels[slot]
+   $('wsLibraryTitle').textContent=t(materialLabels[slot])
    $('wsMaterialSearch').value=''
    $('wsMaterialSearch').disabled=false
    $('wsLibraryTotal').textContent=$('wsPage').textContent=''
@@ -691,7 +787,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    control('lib-clear').disabled=control('lib-apply').disabled=busy||!keys.length
    control('lib-append').hidden=!!(slot%2)||!current
    control('lib-append').disabled=busy||!keys.length||current+keys.length>maxTips
-   $('wsChoiceCount').textContent=keys.length?'已选 '+keys.length:''
+   $('wsChoiceCount').textContent=keys.length?t('ws.library.selectedCount',{count:keys.length}):''
  }
  async function loadMaterials(offset){
    const state=picker
@@ -707,10 +803,10 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      if(state!==picker||call!==state.request)return
      const {total,limit,items,current}=result
      Object.assign(state,{offset,total,limit,current})
-     $('wsLibraryTotal').textContent=total+' 项'
+     $('wsLibraryTotal').textContent=t('ws.library.totalCount',{count:total})
      $('wsPage').textContent=total?(1+Math.floor(offset/limit))+' / '+Math.ceil(total/limit):'0 / 0'
      grid.innerHTML=items.map(({src,key,name})=>{
-       const label=esc(name+(src?'':' · 缺少原生素材'))
+       const label=esc(src?name:t('ws.library.missingNative',{name}))
        return `<div class="wsTile">
         <button type="button" aria-label="${label}" data-tip="${label}" tabindex="-1" data-act="ws-lib-item-${key}" data-key-id="${key}" ${src?'':'disabled'}>
          ${src?`<img alt="" draggable="false" src="${esc(src)}">`:icon('wsStamp')}</button>
@@ -718,7 +814,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      }).join('')
      const first=grid.querySelector('button:not(:disabled)')
      if(first)first.tabIndex=0
-     if(!items.length)grid.textContent=query?'没有匹配的素材':'当前笔刷和工具库中没有可用的'+(state.slot%2?'纹理':'笔尖')
+     if(!items.length)grid.textContent=query?t('ws.library.noMatch'):t(state.slot%2?'ws.library.noTexture':'ws.library.noTip')
      grid.scrollTop=0
    }catch(err){
      if(state===picker&&state.request===call)$('wsChoiceError').textContent=err.message
@@ -736,7 +832,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    try{
      const result=await api('workshop_materials',{recipe:base,slot,keys,append})
      if(state!==picker||!active||!$('wsLibrary').matches(':popover-open'))return
-     if(JSON.stringify(base)!==JSON.stringify(recipe))throw Error('配方已更改，请重新选择素材')
+     if(JSON.stringify(base)!==JSON.stringify(recipe))throw Error(t('ws.library.errChanged'))
      remember();recipe=result.recipe
      if(!(slot%2))selectedTip[slot?'dualTipOrder':'tipOrder']=append?state.current:0
      $('wsLibrary').hidePopover()
@@ -763,7 +859,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      if(i>=0)keys.splice(i,1)
      else if(slot%2)keys.splice(0,1,key)
      else if(keys.length<maxTips)keys.push(key)
-     else $('wsChoiceError').textContent='最多选择 '+maxTips+' 个笔尖'
+     else $('wsChoiceError').textContent=t('ws.library.maxTips',{max:maxTips})
    }
    selectionState()
  }
@@ -773,11 +869,11 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    resetOrder('dualTipOrder')
  }
  function chooseMaterial(slot){
-   return tool('wsTiles','选择'+materialLabels[slot]+'素材','library-'+slot)
+   return tool('wsTiles',t('ws.action.chooseMaterial',{material:t(materialLabels[slot])}),'library-'+slot)
  }
  function paperToggle(slot){
    const second=slot===3,off=second?recipe.noDualTexture:recipe.noTexture
-   return tool('contrast',(off?'恢复':'移除')+materialLabels[slot],second?'dualTexture':'texture',off?'on':'',!off&&!info.assets[slot].length)
+   return tool('contrast',t(off?'ws.action.restoreMaterial':'ws.action.removeMaterial',{material:t(materialLabels[slot])}),second?'dualTexture':'texture',off?'on':'',!off&&!info.assets[slot].length)
  }
  function materials(){
    const box=$('wsMaterials')
@@ -786,21 +882,21 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(box.hidden||!info)return
    const field=orderKey(),items=slot!==1&&info.sequences[field]
    const data=info.assets[slot]
-   const label=materialLabels[slot]
-   const empty=slot===1?'未指定纹理':'圆形笔尖'
+   const label=t(materialLabels[slot])
+   const empty=t(slot===1?'ws.material.noTexture':'ws.source.roundTip')
    const sequence=items?.length?sequenceList(items,field):null
    const html=sequence?.html||(data.length?data.map((src,i)=>{
      const url=src==='custom'?tipData:src
      return url?`<img src="${esc(url)}" alt="${esc(info.labels[slot][i])}" data-tip="${esc(info.labels[slot][i])}">`:''
-   }).join(''):`<span>${icon(slot===1?'net':'gradCircle')}${empty}</span>`)
+   }).join(''):`<span>${icon(slot===1?'net':'gradCircle')}${esc(empty)}</span>`)
    const prior=box.querySelector('.wsAssetList')?.scrollLeft||0
    const secondPaper=slot!==2?'':`<div class="wsSecondPaper">
      ${info.assets[3][0]?`<img alt="" src="${esc(info.assets[3][0])}">`:icon('net')}
-     <span>${esc(info.labels[3][0]||'第二纹理')}</span>${chooseMaterial(3)}${paperToggle(3)}
+     <span>${esc(info.labels[3][0]||t('ws.material.dualTexture'))}</span>${chooseMaterial(3)}${paperToggle(3)}
    </div>`
    box.innerHTML=`<div class="wsAssetList">${html}</div>`+chooseMaterial(slot)+
-    (slot===1?paperToggle(slot):slot===0?tool('wsTip','制作或替换笔尖','editTip'):
-     tool('wsDual','使用 B 的主笔尖','applyDual','',!recipe.partner))+
+    (slot===1?paperToggle(slot):slot===0?tool('wsTip',t('ws.action.editTip'),'editTip'):
+     tool('wsDual',t('ws.action.applyDual'),'applyDual','',!recipe.partner))+
     (sequence?.bar||'')+secondPaper
    box.setAttribute('aria-label',label)
    const list=box.querySelector('.wsAssetList'),item=list.querySelector('[aria-pressed=true]')
@@ -845,7 +941,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      }
      if(rebuild||spraySwitch)inspector()
      else{materials();if(tab==='pressure'&&!drag)curveView()}
-     actions();notify(feedback,feedbackKind);drawStrip()
+     actions();renderStatus();drawStrip()
    }catch(e){
      if(id!==serial||!active)return
      info=null;actions();inspector();error(e)
@@ -868,15 +964,16 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    const entries=Object.entries(info.taper||{})
    if(!entries.length)return ''
    const valid=entries.filter(([key])=>!key.startsWith('dual.')||info.brush.dual)
-   const name=key=>(key.startsWith('dual.')?'第二 · ':'')+taperLabels[key.split('.').pop()]
+   const sub=key=>t(taperLabels[key.split('.').pop()])
+   const name=key=>key.startsWith('dual.')?t('ws.taper.dualPrefix',{label:sub(key)}):sub(key)
    const rows=valid.map(([key,{enabled,floor}])=>{
      const label=name(key)
      return `<div class="wsTaper">
-       <label class="wsParam wsBool"><input type="checkbox" data-taper="${key}" aria-label="${label}起收笔" ${enabled?'checked':''}><span>${label}</span></label>
-       <input type="number" min="0" max="100" step="1" aria-label="${label}最低值" value="${floor}" data-taper="${key}" ${enabled?'':'disabled'}><small>%</small>
+       <label class="wsParam wsBool"><input type="checkbox" data-taper="${key}" aria-label="${esc(t('ws.taper.enableAria',{label}))}" ${enabled?'checked':''}><span>${esc(label)}</span></label>
+       <input type="number" min="0" max="100" step="1" aria-label="${esc(t('ws.taper.minAria',{label}))}" value="${floor}" data-taper="${key}" ${enabled?'':'disabled'}><small>%</small>
      </div>`
    })
-   return '<h4>变化参数与最低值</h4>'+rows.join('')
+   return `<h4>${esc(t('ws.taper.heading'))}</h4>`+rows.join('')
  }
  function taperChange(el){
    const name=el.dataset.taper,flag=el.type==='checkbox'
@@ -940,22 +1037,22 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  }
  function unavailable(key){
    const v=info.values
-   if(key==='CompositeMode'&&v.BrushUseWaterColor2&&v.BrushWaterColor!==2)return '关闭混合底色或选择指尖后可用'
-   if(key==='BrushLMSLinearity'&&!v.BrushColorMixingMode)return '开启感知混色后可用'
+   if(key==='CompositeMode'&&v.BrushUseWaterColor2&&v.BrushWaterColor!==2)return t('ws.unavailable.compositeMode')
+   if(key==='BrushLMSLinearity'&&!v.BrushColorMixingMode)return t('ws.unavailable.lmsLinearity')
    if(['BrushBlurLinkSize','BrushBlur','BrushBlurUnit'].includes(key)){
-     if(!v.BrushUseWaterColor2||v.BrushWaterColor!==1)return '开启混合底色并选择模糊后可用'
-     if(key!=='BrushBlurLinkSize'&&v.BrushBlurLinkSize===0)return '选择固定值后可用'
+     if(!v.BrushUseWaterColor2||v.BrushWaterColor!==1)return t('ws.unavailable.blurMode')
+     if(key!=='BrushBlurLinkSize'&&v.BrushBlurLinkSize===0)return t('ws.unavailable.blurFixed')
    }
    if((key==='BrushWaterEdgeBlur'||key==='BrushWaterEdgeBlurUnit')&&!v.BrushWaterEdgeAfterDrag)
-     return '开启笔画结束后处理才可用'
+     return t('ws.unavailable.waterEdgeBlur')
    if(key==='BrushRibbon'||key==='DualRibbon'){
      const second=key==='DualRibbon'
-     if(second?v.DualUseSpray:v.BrushUseSpray)return '关闭喷散后可用'
-     if(!info.assets[second?2:0].length)return '需要图像笔尖'
+     if(second?v.DualUseSpray:v.BrushUseSpray)return t('ws.unavailable.ribbonSpray')
+     if(!info.assets[second?2:0].length)return t('ws.unavailable.ribbonTip')
    }
-   if((key==='BrushContinuousPlot'||key==='DualContinuousPlot')&&v.BrushUseRevision)return '关闭事后修正后可用'
+   if((key==='BrushContinuousPlot'||key==='DualContinuousPlot')&&v.BrushUseRevision)return t('ws.unavailable.continuousRevision')
    if(key==='BrushAdjustVelocity'&&!Object.values(info.inputs||{}).some(d=>d.velocity?.enabled))
-     return '先在笔刷动态中启用速度'
+     return t('ws.unavailable.adjustVelocity')
    return ''
  }
  function colorInputs(effect){
@@ -969,15 +1066,15 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    const fields=[...(tip?tipColors:[]),...(stroke?strokeColors:[])].filter(([key])=>v[key])
    let hint=''
    if(tip||stroke){
-     if(info.fixedColorTips)hint='彩色图像笔尖保留素材原色。'
-     else if(!fields.length)hint='至少调整一项颜色数值后试画。'
+     if(info.fixedColorTips)hint=t('ws.hint.colorFixedTips')
+     else if(!fields.length)hint=t('ws.hint.colorNeedAdjust')
      else if(v.BrushChangeColorTarget===2&&!info.twoColorTips&&!(tip&&v.BrushSubColor||stroke&&v.BrushStrokeSubColor))
-       hint='只改变副色。可提高「与副色混合」来试画。'
+       hint=t('ws.hint.colorSubOnly')
      else if(fields.every(([key])=>key.endsWith('HueChange'))){
        const rgb=$('paintColor').value.slice(1).match(/../g).map(n=>parseInt(n,16))
-       if(Math.max(...rgb)-Math.min(...rgb)<24)hint='当前主色接近灰色，色相变化较弱。'
+       if(Math.max(...rgb)-Math.min(...rgb)<24)hint=t('ws.hint.colorGrayMain')
      }
-     if(!hint&&fields.every(([key])=>key.startsWith('BrushStroke')))hint='抬笔后再画一笔，比较两笔的颜色。'
+     if(!hint&&fields.every(([key])=>key.startsWith('BrushStroke')))hint=t('ws.hint.colorStrokeLift')
    }
    if($('wsHint').textContent!==hint)$('wsHint').textContent=hint
  }
@@ -985,8 +1082,8 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    const v=currentFields()
    // Disable dormant values without clearing them. Toggling the group back
    // on must recover the donor's controls and any changes to its curves.
-   for(const [rows,enabled,reason] of [[tipColors,v.BrushChangePatternColor,'先开启每个笔尖改变颜色'],
-       [strokeColors,v.BrushChangeStrokeColor,'先开启每次落笔改变颜色']]){
+   for(const [rows,enabled,reason] of [[tipColors,v.BrushChangePatternColor,t('ws.unavailable.needPatternColor')],
+       [strokeColors,v.BrushChangeStrokeColor,t('ws.unavailable.needStrokeColor')]]){
      for(const [key] of rows){
        const row=$('ws-'+key).closest('.wsNumber')
        for(const field of row.querySelectorAll('input,button'))field.disabled=!enabled
@@ -1000,46 +1097,46 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  }
  function inspector(){
    for(const [id] of tabs)on(control('tab-'+id),id===tab)
-   $('wsSection').textContent=tabs.find(([id])=>id===tab)[2]
+   $('wsSection').textContent=t(tabs.find(([id])=>id===tab)[2])
    $('wsPressure').hidden=tab!=='pressure'
    $('wsFields').hidden=tab==='pressure'
    if(!info){$('wsFields').innerHTML='';$('wsMaterials').innerHTML='';$('wsPressure').hidden=true;return}
    materials()
    const hint={
-     dual:'第二笔尖单独计算笔径、间隔和压感。部分合成效果以 CSP 为准。',
-     correction:'事后修正与起收笔随 .sut 导出，以 CSP 试画为准。',
-     stroke:'丝带与连续喷涂按 CSP 参数导出，画板显示近似效果。',
-     mix:'水彩边缘随 .sut 导出，以 CSP 实际效果为准。'}
+     dual:t('ws.hint.dual'),
+     correction:t('ws.hint.correction'),
+     stroke:t('ws.hint.stroke'),
+     mix:t('ws.hint.mix')}
    $('wsHint').textContent=hint[tab]||''
    if(tab==='pressure'){curveView();return}
    const focused=$('wsFields').contains(document.activeElement)?document.activeElement.dataset.field:null
    $('wsFields').innerHTML=controls(tab,info).map(spec=>{
-     if(typeof spec==='string')return `<h4>${spec}</h4>`
-     const [key,title,lo,hi,step,unit,sliderMax]=spec
+     if(typeof spec==='string')return `<h4>${esc(t(spec))}</h4>`
+     const [key,titleKey,lo,hi,step,unit,sliderMax]=spec,title=t(titleKey)
      const angle=key==='rotationMode'||key==='dualRotationMode'||Object.hasOwn(info.angleModes,key)
      const v=key==='previewDpi'?info.previewDpi:angle?info.angleModes[angleKey(key)]:info.values[key]??defaults[key]??0
      const changed=angle?recipe.angles?.[angleKey(key)]!=null:key==='previewDpi'?recipe[key]!=null:recipe.values[key]!=null
      const cls='wsParam'+(changed?' adjusted':'')
      const reason=unavailable(key)
      if(lo==null){
-       return `<label class="${cls} wsBool" ${reason?'data-tip="'+esc(reason)+'"':''}><input type="checkbox" aria-label="${title}" data-field="${key}" ${v?'checked':''} ${reason?'disabled':''}><span>${title}</span></label>`
+       return `<label class="${cls} wsBool" ${reason?'data-tip="'+esc(reason)+'"':''}><input type="checkbox" aria-label="${esc(title)}" data-field="${key}" ${v?'checked':''} ${reason?'disabled':''}><span>${esc(title)}</span></label>`
      }
-     if(typeof lo==='object')return `<label class="${cls} wsSelect" ${reason?'data-tip="'+esc(reason)+'"':''}><span>${title}</span>
-      <select aria-label="${title}" data-field="${key}" ${reason?'disabled':''}>${Object.entries(Object.hasOwn(lo,v)?lo:{...lo,[v]:'原始设置 '+v}).map(([id,text])=>`<option value="${id}" ${+id===v?'selected':''}>${text}</option>`).join('')}</select></label>`
+     if(typeof lo==='object')return `<label class="${cls} wsSelect" ${reason?'data-tip="'+esc(reason)+'"':''}><span>${esc(title)}</span>
+      <select aria-label="${esc(title)}" data-field="${key}" ${reason?'disabled':''}>${Object.entries(Object.hasOwn(lo,v)?lo:{...lo,[v]:null}).map(([id,labelKey])=>`<option value="${id}" ${+id===v?'selected':''}>${esc(labelKey===null?t('ws.control.originalValue',{value:v}):t(labelKey))}</option>`).join('')}</select></label>`
      const tipColor=tab==='color'&&!key.startsWith('BrushStroke')
-     const context=tab==='color'?(tipColor?'每个笔尖':'每次落笔'):''
-     const label=context+title+(unit?'（'+unit+'）':'')
+     const baseLabel=tab==='color'?t(tipColor?'ws.aria.colorTipLabel':'ws.aria.colorStrokeLabel',{title}):title
+     const label=unit?t('ws.aria.numberUnit',{label:baseLabel,unit}):baseLabel
      let fx=''
      if(tipColor){
        const enabled=colorInputs(key+'Effector').map(option=>option.textContent)
-       fx=tool('dynamics','调整'+title+'动态'+(enabled.length?' · '+enabled.join('、'):''),'color-fx-'+key,
-         'wsColorFX'+(enabled.length?' on':''))
+       fx=tool('dynamics',enabled.length?t('ws.colorFx.tipActive',{title,sources:enabled.join(t('ws.listSep'))}):t('ws.colorFx.tip',{title}),
+         'color-fx-'+key,'wsColorFX'+(enabled.length?' on':''))
      }
      return `<div class="${cls} wsNumber" ${reason?'data-tip="'+esc(reason)+'"':''}>
-       <label for="ws-${key}">${title}</label>${fx}
-       <input ${reason?'disabled':''} aria-label="${label}" data-field="${key}" id="ws-${key}" type="number" min="${lo}" max="${hi}" step="${step}" value="${number(v)}">
+       <label for="ws-${key}">${esc(title)}</label>${fx}
+       <input ${reason?'disabled':''} aria-label="${esc(label)}" data-field="${key}" id="ws-${key}" type="number" min="${lo}" max="${hi}" step="${step}" value="${number(v)}">
        <small>${unit}</small>
-       <input ${reason?'disabled':''} aria-label="调整${context}${title}" type="range" data-field="${key}" min="${lo}" max="${Math.max(sliderMax||hi,Math.min(v,hi))}" step="${step}" value="${v}">
+       <input ${reason?'disabled':''} aria-label="${esc(t('ws.aria.adjustRange',{label:baseLabel}))}" type="range" data-field="${key}" min="${lo}" max="${Math.max(sliderMax||hi,Math.min(v,hi))}" step="${step}" value="${v}">
       </div>`
    }).join('')+(tab==='correction'?taperEditor():'')
    if(tab==='color')colorControls()
@@ -1110,24 +1207,23 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    sel=clamp(sel,0,fx.points.length-1)
    const random=dynamicSource==='random',speed=dynamicSource==='velocity'
    const field=$('wsInputSource'),name=field.selectedOptions[0].textContent
-   const label=dynamicSource==='tilt'?'影响度':'最小值'
+   const label=dynamicSource==='tilt'?t('ws.dynamics.influence'):t('ws.dynamics.minimum')
    $('wsFloorLabel').textContent=label
    $('wsFloor').min=fx.min??0
    $('wsFloor').disabled=!fx.enabled
    $('wsVelocity').disabled=!fx.enabled
-   $('wsFloor').setAttribute('aria-label',name+label)
+   $('wsFloor').setAttribute('aria-label',t('ws.dynamics.floorAria',{source:name,label}))
    const color=tipColors.find(([key])=>key+'Effector'===pressureKey)
    $('wsHint').textContent=!color?'':!currentFields().BrushChangePatternColor?
-     '在颜色变化中开启「每个笔尖改变颜色」后生效。':!currentFields()[color[0]]?
-     '在颜色变化中调整'+color[1]+'后生效。':''
-   $('wsAxis').textContent=name+'输入'
-   $('wsCurve').setAttribute('aria-label','编辑'+name+'曲线，单击添加，拖动调整，方向键微调，Delete 删除')
+     t('ws.dynamics.colorNeedEnable'):!currentFields()[color[0]]?
+     t('ws.dynamics.colorNeedValue',{param:t(color[1])}):''
+   $('wsAxis').textContent=t('ws.dynamics.axisInput',{source:name})
+   $('wsCurve').setAttribute('aria-label',t('ws.dynamics.curveAria',{source:name}))
    $('wsSpeedRow').hidden=!speed
    if(speed){$('wsVelocity').value=fx.speed;$('wsVelocityValue').value=fx.speed}
    $('wsGraph').hidden=random
    const switcher=control('activeFX')
-   switcher.dataset.tip=(fx.enabled?'关闭':'启用')+name+'对'+channels[pressureKey]+'的影响'
-   switcher.setAttribute('aria-label',switcher.dataset.tip)
+   setButtonTip(switcher,t(fx.enabled?'ws.dynamics.toggleOff':'ws.dynamics.toggleOn',{source:name,channel:t(channels[pressureKey])}))
    $('wsEffect').value=pressureKey;$('wsFloor').value=fx.floor;$('wsFloorValue').value=fx.floor+'%'
    on(switcher,fx.enabled)
    if(random)return
@@ -1247,12 +1343,12 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  async function fromFile(file){
    if(/\.abr$/i.test(file.name))return importSut(file,'tip')
    if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>16*1024*1024)
-     throw Error('请使用 16 MiB 以内的 PNG、JPEG 或 WebP 图片')
+     throw Error(t('ws.err.imageFormat'))
    const bitmap=await createImageBitmap(file)
    try{await fromBitmap(bitmap,false)}finally{bitmap.close()}
  }
  async function fromBitmap(bitmap,fromPad){
-   if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>32_000_000)throw Error('图片为空或过大，请先裁剪笔尖')
+   if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>32_000_000)throw Error(t('ws.err.imageTooLarge'))
    // Keep image bounds through PNG and ABR. The square pad is a view, not the sampled tip.
    const source=document.createElement('canvas'),s=Math.min(1,1024/Math.max(bitmap.width,bitmap.height))
    source.width=Math.max(1,Math.round(bitmap.width*s));source.height=Math.max(1,Math.round(bitmap.height*s))
@@ -1304,7 +1400,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    }
    g.putImageData(image,0,0)
    setTip(max?c.toDataURL():'');await paintTip(tipData);actions();await update()
-   if(!max)throw Error('当前提取结果为空，请切换提取方式')
+   if(!max)throw Error(t('ws.err.extractEmpty'))
  }
  function sampleList(){
    const list=$('wsSamples')
@@ -1320,14 +1416,15 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    remember()
    book={...book,selected:index}
    if(book.tipOnly){
-     if(!png)throw Error('该预设没有采样图像笔尖')
+     if(!png)throw Error(t('ws.err.abrNoSampleTip'))
      sampleBook=book;sampleList()
      original='';tipMode='alpha';$('wsChannel').value='alpha'
      side='tip';setTip(png);await paintTip(tipData);refresh()
    }else{
      await restoreState({recipe:fields,tipData:png,sampleBook:book})
    }
-   notify('已载入 '+fields.name+(book.skipped?' · 已跳过 '+book.skipped+' 项':'')+' · ABR 基础参数','good')
+   if(book.skipped)notifyKey('ws.msg.loadedAbrSkipped',{name:fields.name,skipped:book.skipped},'good')
+   else notifyKey('ws.msg.loadedAbr',{name:fields.name},'good')
  }
  function drawSource(g,img){
    const c=g.canvas,f=Math.min(c.width/img.width,c.height/img.height)
@@ -1337,21 +1434,21 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  async function upload(file){
    const response=await fetch('workshop-import',{method:'POST',headers:{'X-Brush':'1','Content-Type':'application/octet-stream'},body:file})
    const result=await response.json()
-   if(!response.ok)throw Error(result.error||'未能载入笔刷')
+   if(!response.ok)throw Error(result.error||t('ws.err.loadBrushFailed'))
    return result
  }
  async function importPair(files){
    if(loading||!active)return
    if(files.length!==2||files.some(f=>!f.size||f.size>160*1024*1024||!/\.sut$/i.test(f.name)))
-     throw Error('杂交时请同时选择两支 .sut 笔刷')
-   loading=true;actions();notify('正在载入两支笔刷')
+     throw Error(t('ws.err.pairNeedTwoSut'))
+   loading=true;actions();notifyKey('ws.msg.loadingPair')
    try{
      // Decode in sequence to limit peak memory. Commit one undo entry
      // only after both sources and their combined settings are valid.
      const pair=[]
      for(const file of files){
        const item=await upload(file)
-       if(!item.id)throw Error('杂交需要两个单独的 .sut 文件')
+       if(!item.id)throw Error(t('ws.err.pairNeedSingleSut'))
        pair.push(item)
      }
      const [a,b]=pair
@@ -1362,17 +1459,17 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      for(const source of pair)imported.set(source.id,source.name)
      remember()
      await restoreState({recipe:next})
-     notify('已载入两支笔刷','good')
+     notifyKey('ws.msg.loadedPair',undefined,'good')
    }finally{loading=false;actions()}
  }
  async function importSut(file,key){
    const maxMiB=/\.abr$/i.test(file.name)?64:160
    if(!/\.(sutg?|abr)$/i.test(file.name)||!file.size||file.size>maxMiB*1024*1024)
-     throw Error('请选择 .sut 或 .sutg（最大 160 MiB），或 .abr（最大 64 MiB）')
+     throw Error(t('ws.err.fileFormatLimit'))
    if(/\.abr$/i.test(file.name)&&!['base','tip'].includes(key))
-     throw Error('请将 ABR 载入 A，或通过 CSP 导出 .sut 用于杂交')
+     throw Error(t('ws.err.abrSlotAOnly'))
    if(loading)return
-   loading=true;actions();notify('正在载入 '+file.name)
+   loading=true;actions();notifyKey('ws.msg.loadingFile',{file:file.name})
    try{
      const result=await upload(file)
      if(!active)return
@@ -1380,29 +1477,29 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
        abrKey=result.key
        const tipOnly=key==='tip'
        const items=result.samples.map((s,index)=>({...s,index})).filter(s=>!tipOnly||s.hasTip)
-       if(!items.length)throw Error('这个 ABR 只有圆形预设，没有采样笔尖')
-       if(!tipOnly&&key!=='base')throw Error('请将 ABR 载入 A')
+       if(!items.length)throw Error(t('ws.err.abrRoundOnly'))
+       if(!tipOnly&&key!=='base')throw Error(t('ws.err.abrLoadIntoA'))
        await applySample({key:result.key,items,tipOnly,skipped:result.skipped},items[0].index)
        return
      }
-     if(key==='tip')throw Error('请选择带有采样笔尖的 ABR')
+     if(key==='tip')throw Error(t('ws.err.abrNeedSampledTip'))
      if(result.brushes){
-       if(key==='registered')throw Error('接回笔尖时请选择单个 .sut')
+       if(key==='registered')throw Error(t('ws.err.linkNeedSingleSut'))
        for(const item of result.brushes)imported.set(item.id,item.name)
        selectDonor(key,result.brushes[0].id)
-       const skipped=result.skipped?' · 已跳过 '+result.skipped+' 个非笔刷工具':''
-       notify('已载入 '+result.brushes.length+' 支笔刷'+skipped,'good')
+       if(result.skipped)notifyKey('ws.msg.loadedBrushesSkipped',{count:result.brushes.length,skipped:result.skipped},'good')
+       else notifyKey('ws.msg.loadedBrushes',{count:result.brushes.length},'good')
        return
      }
      imported.set(result.id,result.name)
      if(key==='registered'){
-       if(!result.tips)throw Error('请选择含图像笔尖的 .sut 文件')
+       if(!result.tips)throw Error(t('ws.err.linkNeedImageTip'))
        remember();recipe.tip='source';recipe.registered=result.id;resetOrder('tipOrder')
        if(recipe.combine==='tips')recipe.combine='groups'
-       side='tip';refresh(true);notify('已接回 '+result.name+' 的笔尖','good')
+       side='tip';refresh(true);notifyKey('ws.msg.linkedTip',{name:result.name},'good')
      }else{
        selectDonor(key,result.id)
-       notify('已载入 '+result.name,'good')
+       notifyKey('ws.msg.loadedBrush',{name:result.name},'good')
      }
    }finally{loading=false;actions()}
  }
@@ -1414,7 +1511,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    currentVersion=state.currentVersion||'';dirty=!currentVersion
    $('wsVersions').value=currentVersion
    side=recipe.tip==='custom'||recipe.registered?'tip':'hybrid'
-   latch=0;feedback='';feedbackKind=''
+   latch=0;feedback='';feedbackKind='';feedbackSpec=null
    await paintTip(tipData);refresh(true)
  }
  async function openVersion(id){
@@ -1426,7 +1523,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      for(const [k,n] of [['base','baseName'],['partner','partnerName']])
        if(result.recipe[k]?.startsWith('sut-'))imported.set(result.recipe[k],result[n])
      await restoreState({recipe:result.recipe,tipData:result.png,currentVersion:id})
-     notify('已打开 '+recipe.name,'good')
+     notifyKey('ws.msg.openedVersion',{name:recipe.name},'good')
    }finally{loading=false;actions()}
  }
  function selectedMembers(){
@@ -1434,26 +1531,33 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
  }
  function countMembers(){
    const count=selectedMembers().length
-   const hint=count>128?'每组最多 128 支':!count?'请勾选笔刷':!$('wsGroupName').value.trim()?'请填入组名':'CSP · .sutg'
+   const hint=count>128?t('ws.group.tooMany'):!count?t('ws.group.selectBrush'):!$('wsGroupName').value.trim()?t('ws.group.enterName'):'CSP · .sutg'
    $('wsGroupHint').textContent=hint
-   $('wsGroupCount').textContent=count+' 支'
+   $('wsGroupCount').textContent=t('ws.group.count',{count})
    control('sutg').disabled=loading||!count||count>128||!$('wsGroupName').value.trim()
  }
- function groupPicker(){
-   $('wsGroupName').value=(recipe.name.trim()+' 工具组').slice(0,96)
-   const current={id:'current',name:recipe.name,date:'当前配方',ready:recipe.tip!=='custom'&&!!recipe.name.trim()}
+ function renderGroupMembers(keepSelected=false){
+   const checked=keepSelected?new Set(selectedMembers()):null
+   const current={id:'current',name:recipe.name,date:t('ws.group.currentRecipe'),ready:recipe.tip!=='custom'&&!!recipe.name.trim()}
    const rows=[current,...projects.filter(p=>p.id!==currentVersion)]
-   $('wsMembers').innerHTML=rows.map(p=>`<label class="wsMember" data-tip="${esc(p.ready===false?'先在 CSP 注册笔尖并接回 .sut':p.name)}">
-     <input type="checkbox" value="${esc(p.id)}" aria-label="${esc(p.name+' '+p.date)}"
-       ${p.ready===false?'disabled':p.id==='current'?'checked':''}>
-     <span>${esc(p.name)}</span><small>${esc(p.ready===false?'待接回':p.date)}</small>
-   </label>`).join('')
+   $('wsMembers').innerHTML=rows.map(p=>{
+     const isChecked=checked?checked.has(p.id):p.id==='current'
+     return `<label class="wsMember" data-tip="${esc(p.ready===false?t('ws.group.needLinkTip'):p.name)}">
+       <input type="checkbox" value="${esc(p.id)}" aria-label="${esc(p.name+' '+p.date)}"
+         ${p.ready===false?'disabled':isChecked?'checked':''}>
+       <span>${esc(p.name)}</span><small>${esc(p.ready===false?t('ws.source.pendingLink'):p.date)}</small>
+     </label>`
+   }).join('')
    countMembers()
+ }
+ function groupPicker(){
+   $('wsGroupName').value=t('ws.group.defaultName',{name:recipe.name.trim()}).slice(0,96)
+   renderGroupMembers(false)
    $('wsGroup').showPopover();$('wsGroupName').focus();$('wsGroupName').select()
  }
  async function fileAction(type){
    if(loading||!active)return
-   if(!recipe.name.trim()){$('wsName').focus();throw Error('请输入笔刷名称')}
+   if(!recipe.name.trim()){$('wsName').focus();throw Error(t('ws.err.enterBrushName'))}
    loading=true;actions()
    const data=dup(recipe),png=data.tip==='custom'?tipData:undefined
    try{
@@ -1463,15 +1567,15 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
        if(JSON.stringify(recipe)===JSON.stringify(data)&&png===(recipe.tip==='custom'?tipData:undefined)){
          currentVersion=result.id;dirty=false
        }
-       versions();sources();notify('版本已保存 · '+result.name,'good')
+       versions();sources();notifyKey('ws.msg.versionSaved',{name:result.name},'good')
      }else{
        const format=type==='sutg'?'sutg':type==='png'?'png':data.tip==='custom'?'abr':'sut'
        const extra=type==='sutg'?{groupName:$('wsGroupName').value,selected:selectedMembers()}:{}
        const result=await api('workshop_export',{recipe:data,png,format,...extra})
        if(type==='sutg')$('wsGroup').hidePopover()
-       prepared=true;notify('已导出 '+result.file,'good')
+       prepared=true;notifyKey('ws.msg.exportedFile',{file:result.file},'good')
        control('reveal').dataset.detail=result.folder
-       try{await api('workshop_reveal')}catch{toast('文件已保存到 '+result.folder)}
+       try{await api('workshop_reveal')}catch{toast(t('ws.msg.savedToFolder',{folder:result.folder}))}
      }
    }finally{loading=false;actions()}
  }
@@ -1497,6 +1601,27 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      modes.BrushRotationEffectorInSpray=128
    }
  }
+ function variantLabel(choice,data){
+   return choice.changed.map(k=>t(groups.find(g=>g[0]===k)[1])+' · '+(data.groups.includes(k)?'B':'A')).join(t('ws.variantSep'))
+ }
+ function localizeCompare(){
+   const base=$('wsBaseline')
+   if(base){
+     base.setAttribute('aria-label',t('ws.compare.currentStrokeAria'))
+     const head=base.previousElementSibling?.querySelector('span')
+     if(head)head.textContent=t('ws.compare.currentRecipe')
+   }
+   comparisons.forEach((option,i)=>{
+     const label=variantLabel(option.choice,option.data)
+     const span=option.row.querySelector('.wsVariantHead span')
+     if(span)span.textContent=label
+     const button=option.row.querySelector('button')
+     if(button){
+       button.setAttribute('aria-label',t('ws.compare.applyAria',{index:i+1,label}))
+       button.dataset.tip=label
+     }
+   })
+ }
  async function compareVariants(){
    if(!recipe.partner||loading)return
    const base=dup(recipe),signature=JSON.stringify(base),png=tipData
@@ -1509,22 +1634,22 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    const frag=document.createDocumentFragment()
    for(const [i,choice] of variants.entries()){
      const data={...base,groups:choice.groups}
-     const label=choice.changed.map(k=>groups.find(g=>g[0]===k)[1]+' · '+(data.groups.includes(k)?'B':'A')).join('，')
+     const label=variantLabel(choice,data)
      const row=document.createElement('div')
      row.className='wsVariant'
      row.innerHTML=`<div class="wsVariantHead"><b>${String(i+1).padStart(2,'0')}</b><span>${esc(label)}</span></div>
-       <button type="button" aria-label="应用组合 ${i+1} · ${esc(label)}" data-act="ws-pick-${i}" data-tip="${esc(label)}" disabled>
+       <button type="button" aria-label="${esc(t('ws.compare.applyAria',{index:i+1,label}))}" data-act="ws-pick-${i}" data-tip="${esc(label)}" disabled>
         <canvas aria-hidden="true"></canvas>${icon('check')}
        </button>`
      frag.append(row)
-     comparisons.push({row,data,signature,png})
+     comparisons.push({row,data,choice,signature,png})
    }
    list.append(frag)
    if(!popup.matches(':popover-open'))popup.showPopover()
    if(variants.length%2){
      const ref=document.createElement('div')
      ref.className='wsVariant'
-     ref.innerHTML='<div class="wsVariantHead"><span>当前配方</span></div><canvas id="wsBaseline" aria-label="当前配方的笔触"></canvas>'
+     ref.innerHTML=`<div class="wsVariantHead"><span>${esc(t('ws.compare.currentRecipe'))}</span></div><canvas id="wsBaseline" aria-label="${esc(t('ws.compare.currentStrokeAria'))}"></canvas>`
      list.prepend(ref);pad.workshopStrip($('wsBaseline'))
    }
    list.setAttribute('aria-busy','true')
@@ -1544,7 +1669,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    const choice=comparisons[index]
    if(!choice)return
    $('wsCompare').hidePopover()
-   if(JSON.stringify(recipe)!==choice.signature||tipData!==choice.png)throw Error('配方已变化，请重新生成组合')
+   if(JSON.stringify(recipe)!==choice.signature||tipData!==choice.png)throw Error(t('ws.compare.errChanged'))
    remember()
    recipe.groups=choice.data.groups
    refresh()
@@ -1619,7 +1744,7 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
      sel=0;return updateCurve({points:pts[id],enabled:true})
    }
    if(id==='tips'){
-     if(recipe.registered||recipe.tip!=='source')throw Error('合并笔尖使用 A 和 B 的图像笔尖，请先还原来源笔尖')
+     if(recipe.registered||recipe.tip!=='source')throw Error(t('ws.err.combineTipsNeedSource'))
      await api('workshop_preview',{recipe:{...recipe,combine:'tips',tipOrder:undefined,dualTipOrder:undefined}})
    }
    remember()
@@ -1697,9 +1822,28 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    $('wsSources').replaceChildren()
    pad.leaveWorkshop()
  }
+ function rerenderLocale(){
+   if(!$('wsBar'))return
+   localizeChrome()
+   if(!active)return
+   if(feedbackSpec)feedback=t(feedbackSpec.key,feedbackSpec.vars)
+   versions();sources();genes();inspector();actions();renderStatus()
+   if(!recipe.name)$('paintName').textContent=t('ws.title')
+   if(info)drawStrip()
+   else $('wsStrip').setAttribute('aria-label',t('ws.strip.aria'))
+   if(picker&&$('wsLibrary').matches(':popover-open')){
+     $('wsLibraryTitle').textContent=t(materialLabels[picker.slot])
+     selectionState()
+     if(!picker.busy)loadMaterials(picker.offset)
+   }
+   if($('wsGroup').matches(':popover-open'))renderGroupMembers(true)
+   if($('wsCompare').matches(':popover-open'))localizeCompare()
+ }
+ window.I18N?.onChange?.(rerenderLocale)
  async function open(){
    if(active)return
    if(!$('wsBar'))build()
+   else localizeChrome()
    const lib=library(),index=new Map(lib.nodes.map(n=>[n.id,n]))
    options=lib.nodes.filter(n=>n.kind==='brush'&&!n.hidden&&![ 'eraser','pixel'].includes(n.toolType)).map(n=>{
      const group=index.get(n.parent)?.name||''
@@ -1712,13 +1856,13 @@ export function mount({pad,api,btn,paths,icon,esc,toast,library}){
    if(!recipe||(!dirty&&(recipe.base!==base||partner&&recipe.partner!==partner))){
      if(recipe)undo.push(snapshot())
      recipe=clean();recipe.base=base;recipe.partner=partner
-     if(base!=='round')recipe.name=(donorName(base)+' 副本').slice(0,96)
+     if(base!=='round')recipe.name=t('ws.copyName',{name:donorName(base)}).slice(0,96)
      if(partner)recipe.groups=['tip','texture']
      tipData='';original='';currentVersion='';redo=[];info=null;side='hybrid';tab='shape';await paintTip('')
      sampleBook=null;sampleList()
    }
    active=true;filter='';$('wsSearch').value='';$('wsName').value=recipe.name
-   panel.dataset.drawer='';feedback='';feedbackKind=''
+   panel.dataset.drawer='';feedback='';feedbackKind='';feedbackSpec=null
    pad.enterWorkshop(sizeFromPad,colorChanged);sources();genes();actions();notify();versions()
    $('wsName').focus({preventScroll:true});$('wsName').select()
    await Promise.all([update(),api('workshop_list').then(r=>{projects=r.projects;versions();sources()}).catch(error)])

@@ -16,7 +16,39 @@ using System.Windows.Forms;
 internal static class Launcher
 {
     private const string Title = "CSP 笔刷管理器";
+    private static readonly string[] AppTitles = {
+        "CSP 笔刷管理器",
+        "CSP Brush Manager",
+        "CSP ブラシマネージャー",
+        "CSP ブラシマネージャ",
+        "CSP 브러시 관리자",
+        "CSP 브러시 매니저"
+    };
+    private static readonly string[] LoadingTitles = {
+        "正在打开笔刷库",
+        "Opening brush library",
+        "ブラシライブラリを開いています",
+        "ブラシライブラリを読み込み中",
+        "브러시 라이브러리 여는 중",
+        "브러시 라이브러리를 여는 중"
+    };
     private static readonly string Home = AppDomain.CurrentDomain.BaseDirectory;
+
+    private static bool IsAppTitle(string text)
+    {
+        if (String.IsNullOrEmpty(text)) return false;
+        foreach (string item in AppTitles)
+            if (text.IndexOf(item, StringComparison.Ordinal) >= 0) return true;
+        return false;
+    }
+
+    private static bool IsLoadingTitle(string text)
+    {
+        if (String.IsNullOrEmpty(text)) return false;
+        foreach (string item in LoadingTitles)
+            if (text.StartsWith(item, StringComparison.Ordinal)) return true;
+        return false;
+    }
     private static readonly string Marker = Distribution.MarkerFor(Home);
     private static readonly StringBuilder Diagnostics = new StringBuilder();
 
@@ -709,7 +741,7 @@ internal static class Launcher
         private void MarkTitle(string title)
         {
             Text = title;
-            if (!Ready && title.IndexOf(Title, StringComparison.Ordinal) >= 0)
+            if (!Ready && IsAppTitle(title))
             {
                 Ready = true;
                 if (!_markerTagged)
@@ -862,6 +894,13 @@ internal static class Launcher
             if (msg.StartsWith("win:theme:", StringComparison.Ordinal))
             {
                 ApplyFrameTheme(msg);
+                return;
+            }
+            if (msg.StartsWith("win:title:", StringComparison.Ordinal))
+            {
+                string title = msg.Substring("win:title:".Length).Trim();
+                if (title.Length > 0 && title.Length <= 200 && title.IndexOfAny(new[] { '\r', '\n', '\0' }) < 0)
+                    MarkTitle(title);
                 return;
             }
             switch (msg)
@@ -1130,7 +1169,7 @@ internal static class Launcher
             {
                 if (previous.Contains(handle)) continue;
                 GetWindowText(handle, caption, caption.Capacity);
-                if (caption.ToString().IndexOf(Title, StringComparison.Ordinal) < 0) continue;
+                if (!IsAppTitle(caption.ToString())) continue;
                 uint owner;
                 GetWindowThreadProcessId(handle, out owner);
                 if (owner == browser.Id) return handle;
@@ -1164,8 +1203,8 @@ internal static class Launcher
             if (pid != startup.Id || startup.HasExited) continue;
             GetWindowText(hwnd, caption, caption.Capacity);
             string name = caption.ToString();
-            if (name.IndexOf(Title, StringComparison.Ordinal) >= 0) continue;
-            if (name.StartsWith("正在打开笔刷库", StringComparison.Ordinal) ||
+            if (IsAppTitle(name)) continue;
+            if (IsLoadingTitle(name) ||
                 name.IndexOf(new Uri(address).Authority, StringComparison.OrdinalIgnoreCase) >= 0)
                 PostMessageW(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
         }

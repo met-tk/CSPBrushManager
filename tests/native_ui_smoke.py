@@ -5,6 +5,7 @@ python -B -X utf8 tests/native_ui_smoke.py using the existing Playwright.
 """
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
@@ -12,6 +13,8 @@ from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import i18n
 ORIGIN = "http://127.0.0.1:38081/"
 FILES = {"": "index.html", "app.js": "app.js", "app.css": "app.css", "mark.svg": "mark.svg"}
 MIME = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
@@ -44,6 +47,11 @@ def run(page):
         if path in FILES:
             p = ROOT / "ui" / FILES[path]
             return route.fulfill(body=p.read_bytes(), content_type=MIME[p.suffix])
+        if path == "i18n-boot.js":
+            return route.fulfill(body=i18n.boot_script("zh-CN"), content_type="text/javascript; charset=utf-8")
+        if path in i18n.ASSETS:
+            asset = i18n.ROOT / path
+            return route.fulfill(body=asset.read_bytes(), content_type=i18n.ASSETS[path]) if asset.is_file() else route.fulfill(status=404)
         if path != "api" or request.method != "POST":
             return route.abort()
         msg = request.post_data_json

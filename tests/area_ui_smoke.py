@@ -1,11 +1,15 @@
 """Headless interaction tests for the raster pad. No installed CSP profile is touched."""
 import os
+import sys
 import tempfile
 from types import SimpleNamespace
 
 from playwright.sync_api import expect, sync_playwright
 
 from paint_ui_smoke import ROOT, MIME, ORIGIN
+
+sys.path.insert(0, str(ROOT))
+import i18n
 
 
 def run(page, *, diagnostics=None, configure=None, exercise=None):
@@ -80,6 +84,11 @@ def run(page, *, diagnostics=None, configure=None, exercise=None):
         path = request.url[len(ORIGIN):]
         if path in MIME:
             return req.fulfill(body=(ROOT / "ui" / (path or "index.html")).read_bytes(), content_type=MIME[path])
+        if path == "i18n-boot.js":
+            return req.fulfill(body=i18n.boot_script("zh-CN"), content_type="text/javascript; charset=utf-8")
+        if path in i18n.ASSETS:
+            asset = i18n.ROOT / path
+            return req.fulfill(body=asset.read_bytes(), content_type=i18n.ASSETS[path]) if asset.is_file() else req.fulfill(status=404)
         if path == "api":
             data = request.post_data_json
             cmd = data["cmd"]

@@ -42,9 +42,9 @@
  display:flex;align-items:center;gap:5px;border-bottom:1px solid var(--line);
  background:var(--ws-raised);box-shadow:0 1px 3px #11121626
 }
-#wsBar .wsTitle{display:flex;align-items:center;gap:9px;width:calc(var(--source-width) - 19px);font-size:14px}
-#wsBar .wsTitle svg{color:var(--blue);width:21px;height:21px}
-#wsBar .wsTitle b{font-weight:600}
+#wsBar .wsTitle{display:flex;align-items:center;gap:9px;width:calc(var(--source-width) - 19px);font-size:14px;min-width:0}
+#wsBar .wsTitle svg{color:var(--blue);width:21px;height:21px;flex:none}
+#wsBar .wsTitle b{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #wsBar .wsReveal{display:none}
 #wsBar .sep{height:20px;margin:0 3px}
 #wsName{width:clamp(126px,23vw,356px);font-weight:550}
@@ -63,6 +63,7 @@
 #wsGroup .wsSectionTitle{height:32px}
 #wsGroup :is(.wsLine,.wsSectionTitle,input[type=text]){flex:none}
 #wsGroup :is(small,output,#wsGroupHint){color:var(--dim);font-size:12px}
+#wsGroupCount{white-space:nowrap;flex:none}
 #wsGroupHint{overflow-wrap:anywhere}
 #wsMembers{min-height:0;overflow:auto;overscroll-behavior:contain;margin:6px -4px;border-block:1px solid var(--line)}
 .wsMember{display:flex;align-items:center;gap:7px;min-height:32px;padding:2px 6px;cursor:pointer}
@@ -81,7 +82,8 @@
 #wsLibrary :is(.wsSectionTitle,.wsLine,.wsFilter){flex:none}
 #wsLibrary .wsSectionTitle{height:34px}
 #wsLibrary :is(output,.wsTile span){font-size:12px;color:var(--dim)}
-#wsLibrary #wsPage{min-width:44px;text-align:center}
+#wsLibrary :is(#wsLibraryTotal,#wsChoiceCount){white-space:nowrap}
+#wsLibrary #wsPage{min-width:44px;text-align:center;white-space:nowrap}
 #wsLibrary #wsChoiceCount{color:var(--blue)}
 #wsChoiceError{font-size:12px;color:var(--warn);overflow-wrap:anywhere}
 #wsChoiceError:empty{display:none}
@@ -126,7 +128,8 @@
 #wsOrigins{grid-area:2/1/-1/2;border-right:1px solid var(--line);padding:0 5px 16px 12px}
 #wsSettings{grid-area:2/3/-1/4;border-left:1px solid var(--line);padding:0 7px 16px 13px}
 .wsSectionTitle{height:41px;justify-content:space-between;color:var(--ink)}
-.wsSectionTitle b{font-size:13px;font-weight:600}
+.wsSectionTitle b{font-size:13px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsSectionTitle .tools{flex:none}
 .wsFilter{display:flex;align-items:center;gap:7px}
 .wsFilter:focus-within{outline:1px solid var(--blue)}
 .wsFilter svg{width:15px;color:var(--dim);flex:none}
@@ -146,8 +149,9 @@
 #wsGenes{display:flex;flex-direction:column;gap:1px}
 .wsModes{padding:3px 0 7px}
 .wsGene{min-height:34px;display:grid;grid-template-columns:minmax(0,1fr) 28px 28px 28px;gap:3px;align-items:center}
-.wsGene>span{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:12px;white-space:nowrap}
-.wsGene>span svg{color:var(--dim);width:15px;height:15px}
+.wsGene>span{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:12px;min-width:0;overflow:hidden}
+.wsGene>span svg{color:var(--dim);width:15px;height:15px;flex:none}
+.wsGene>span>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #paintPanel .wsGene button{height:25px}
 #paintPanel .wsGene button.on[data-act^=ws-b-]{color:var(--teal);background:color-mix(in srgb,var(--teal) 17%,var(--base))}
 #paintPanel .wsGene button[data-act^=ws-lock-]:not(.on){color:var(--dim)}
@@ -159,7 +163,7 @@
  background-size:18px 18px;cursor:crosshair
 }
 #wsMaker .wsLine{height:36px;font-size:12px}
-.wsLine>span{min-width:36px;color:var(--dim);font-size:12px}
+.wsLine>span{min-width:36px;max-width:48%;color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wsLine :is(input,select){flex:1;min-width:0}
 .wsLine output{min-width:29px;color:var(--blue);text-align:right;font-size:12px}
 #wsMaker .wsModes{margin-top:6px}
@@ -187,14 +191,15 @@
  border-top:1px solid var(--subtle);margin-top:9px;padding:9px 0 3px
 }
 :is(.wsBool,.wsSelect):has(:disabled){color:var(--dim);cursor:default;opacity:.84}
-.wsBool input{margin:0 3px 0 1px;width:15px;height:15px}
-.wsTaper{display:grid;gap:6px;grid-template-columns:1fr 52px 15px;align-items:center}
+.wsBool input{margin:0 3px 0 1px;width:15px;height:15px;flex:none}
+.wsBool span,.wsSelect>span{min-width:0;overflow-wrap:break-word;line-height:1.35}
+.wsTaper{display:grid;gap:6px;grid-template-columns:minmax(0,1fr) 52px 15px;align-items:center}
 .wsPane .wsTaper input[type=number]{height:23px;font:12px var(--mono);text-align:right}
 .wsTaper input:disabled{opacity:.44}
 .wsTaper small{font-size:12px;color:var(--dim)}
 .wsSelect select{flex:1;max-width:62%;height:25px;font-size:12px;margin-left:auto}
 .wsNumber{display:grid;grid-template-columns:minmax(0,1fr) 64px 17px;row-gap:0;column-gap:5px;padding:6px 0 1px}
-.wsNumber label{align-self:center}
+.wsNumber label{align-self:center;min-width:0;overflow-wrap:break-word;line-height:1.35}
 .wsNumber:has(input:disabled){opacity:.52}
 .wsPane input[type=range]:disabled{cursor:default}
 #wsPressure .wsLine:has(input:disabled){opacity:.6}
@@ -207,11 +212,13 @@
 .wsNumber input[type=range]{width:100%;grid-column:1/-1}
 #wsPressure{padding-top:8px}
 #wsCurve{background:var(--base);border-radius:5px;width:100%;aspect-ratio:1.4;display:block;touch-action:none;cursor:crosshair;margin:14px 0 6px}
-.wsAxes{display:flex;justify-content:space-between;color:var(--dim);font-size:12px;margin-bottom:8px}
+.wsAxes{display:flex;justify-content:space-between;gap:6px;color:var(--dim);font-size:12px;margin-bottom:8px}
+#wsAxis{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#wsPosition{white-space:nowrap;flex:none}
 #wsPressure .wsLine{margin:5px 0}
 #wsFloor,#wsVelocity{width:64px}
 #wsFloorValue{min-width:40px;font-variant-numeric:tabular-nums}
-#wsPressure #wsInputSource{flex:0 0 72px}
+#wsPressure #wsInputSource{flex:0 0 auto;min-width:72px;max-width:96px}
 #wsPressure :is(#wsGraph,#wsSpeedRow)[hidden]{display:none}
 #wsSample{grid-area:6/2/7/3;display:grid;grid-template-rows:minmax(0,1fr) 34px;
  border-top:1px solid var(--line);background:var(--base)}

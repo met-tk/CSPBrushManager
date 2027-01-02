@@ -7,14 +7,16 @@ from pathlib import Path
 import sqlite3
 import subprocess
 
+import i18n
 import library as lib
 import safeio as io
 import snapshots
 
 THEMES = ('graphite', 'ocean', 'forest', 'paper', 'mist', 'sage', 'rose', 'system')
+LANGUAGES = i18n.LANGUAGES
 TOOL = lib.DB.relative_to(lib.CELSYS)
 EXE = lib.PAINT.name
-DEFAULT = dict(theme='graphite', follow=False, database='', program='')
+DEFAULT = dict(theme='graphite', follow=False, lang=i18n.DEFAULT_LANG, database='', program='')
 
 
 def user_databases():
@@ -95,7 +97,7 @@ def locate(value, key):
     return str(path.resolve())
 
 
-def choose_file(key):
+def choose_file(key, lang='zh-CN'):
     if key not in ('database', 'program'):
         raise ValueError('无效的位置')
     name = TOOL.name if key == 'database' else EXE
@@ -114,8 +116,9 @@ def choose_file(key):
 
     buf = ctypes.create_unicode_buffer(32768)
     # Explorer, file/path must exist, no working-directory change, no Recent entry.
+    title = i18n.backend.tr('be.pref.choose_file', lang, '选择 {name}', name=name)
     spec = OpenFile(size=ctypes.sizeof(OpenFile), filter=name+'\0'+name+'\0\0', index=1,
-                    file=ctypes.cast(buf, w.LPWSTR), maxFile=len(buf), title='选择 '+name,
+                    file=ctypes.cast(buf, w.LPWSTR), maxFile=len(buf), title=title,
                     flags=0x80000 | 0x1000 | 0x800 | 0x8 | 0x2000000 | 0x4)
     dialog = ctypes.windll.comdlg32
     if dialog.GetOpenFileNameW(ctypes.byref(spec)):
@@ -153,7 +156,12 @@ class Preferences:
         if (not isinstance(values, dict) or values.get('theme') not in THEMES
                 or type(values.get('follow')) is not bool):
             raise ValueError('设置格式无效')
-        return dict(theme=values['theme'], follow=values['follow'],
+        lang = values.get('lang')
+        if lang is None:
+            lang = i18n.DEFAULT_LANG
+        if not isinstance(lang, str) or lang not in LANGUAGES:
+            raise ValueError('设置格式无效')
+        return dict(theme=values['theme'], follow=values['follow'], lang=lang,
                     database=locate(values.get('database'), 'database'),
                     program=locate(values.get('program'), 'program'))
 

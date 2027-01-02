@@ -83,6 +83,10 @@ BUNDLED = {'.runtime/brushworkshop/' + name: 'brushworkshop/' + name for name in
     '__init__.py', 'schema.py', 'sut.py', 'abr.py', 'model.py', 'workshop.js', 'workshop.css',
 )}
 BUNDLED['.runtime/preferences.py'] = 'preferences.py'
+BUNDLED.update({'.runtime/i18n/' + name: 'i18n/' + name for name in (
+    '__init__.py', 'backend.py', 'i18n.js',
+    'locales/zh-CN.json', 'locales/ja.json', 'locales/en.json', 'locales/ko.json',
+)})
 
 
 def source_path(name: str) -> Path:
@@ -94,6 +98,8 @@ def manifest() -> dict[str, bytes]:
     checked(ROOT / "ui", directory=True)
     entries = {}
     checked(ROOT / "brushworkshop", directory=True)
+    checked(ROOT / "i18n", directory=True)
+    checked(ROOT / "i18n" / "locales", directory=True)
     for name in (*APPLICATION, *BUNDLED):
         path = source_path(name)
         checked(path)

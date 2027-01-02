@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 from library import Library, ROOT
 from preferences import Preferences, choose_file
 import brushworkshop
+import i18n
 from safeio import encode
 from updater import Manager as UpdateManager, distribution, VERSION
 
@@ -39,14 +40,16 @@ class LocalHTTP(ThreadingHTTPServer):
         self.url='http://'+self.host+self.prefix
         if marker:self.updates.start()
 
-    def command(self,body):
-        if not isinstance(body,dict) or not isinstance(body.get('cmd'),str):
-            raise ValueError('请求格式无效')
+    def active_lang(self):
+        return i18n.normalize_lang(self.preferences.values.get('lang', i18n.DEFAULT_LANG))
+
+    def _dispatch(self,body):
         cmd=body['cmd']
         if cmd.startswith('update_') and cmd!='update_install':
             return self.updates.command(body)
         if cmd=='settings_browse':
-            return choose_file(body.get('key'))
+            lang=body.get('lang') if body.get('lang') in i18n.LANGUAGES else self.active_lang()
+            return choose_file(body.get('key'),lang)
         if cmd=='settings_creator':
             # WebView2 blocks new windows. Never use a client-provided URL here.
             try:
@@ -80,6 +83,12 @@ class LocalHTTP(ThreadingHTTPServer):
                 return self.workshop.command(body)
             return self.lib.command(body)
 
+    def command(self,body):
+        if not isinstance(body,dict) or not isinstance(body.get('cmd'),str):
+            raise ValueError('请求格式无效')
+        result=self._dispatch(body)
+        return i18n.localize_response(body['cmd'],result,self.active_lang())
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
 
@@ -111,10 +120,23 @@ class Handler(BaseHTTPRequestHandler):
                 # Only validated enum/boolean values go into the initial page.
                 prefs=self.server.preferences
                 values=prefs.values
-                attrs=('data-theme="%s" data-follow="%d" data-config-error="%d"' %
-                       (values['theme'],values['follow'],bool(prefs.warning)))
-                data=data.replace(b'<html ',b'<html '+attrs.encode('ascii')+b' ',1)
+                lang=self.server.active_lang()
+                attrs=('lang="%s" data-theme="%s" data-follow="%d" data-config-error="%d" data-lang="%s"' %
+                       (lang,values['theme'],values['follow'],bool(prefs.warning),lang))
+                if b'<html lang="zh-CN">' in data:
+                    data=data.replace(b'<html lang="zh-CN">',b'<html '+attrs.encode('ascii')+b'>',1)
+                else:
+                    fallback=('data-theme="%s" data-follow="%d" data-config-error="%d" data-lang="%s"' %
+                              (values['theme'],values['follow'],bool(prefs.warning),lang))
+                    data=data.replace(b'<html ',b'<html '+fallback.encode('ascii')+b' ',1)
             return self.reply(data,ASSETS[resource])
+        if resource=='i18n-boot.js':
+            return self.reply(i18n.boot_script(self.server.active_lang()),'text/javascript; charset=utf-8')
+        if resource in i18n.ASSETS:
+            path=i18n.ROOT/resource
+            if not path.is_file():
+                return self.reply(code=404)
+            return self.reply(path.read_bytes(),i18n.ASSETS[resource])
         if resource in brushworkshop.ASSETS:
             return self.reply((brushworkshop.ROOT/resource).read_bytes(),brushworkshop.ASSETS[resource])
         preview=re.fullmatch(r'workshop-image/([a-f0-9]{32})',resource or '')
@@ -143,6 +165,7 @@ class Handler(BaseHTTPRequestHandler):
             or self.headers.get('Content-Type')!=mime or self.headers.get('X-Brush')!='1'
             or self.headers.get('Transfer-Encoding')):
             return self.reply(code=403)
+        lang=self.server.active_lang()
         try:
             size=int(self.headers.get('Content-Length','0'))
             if route=='workshop-import':
@@ -158,14 +181,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(encode(result))
             if not 0<size<=4200000:raise ValueError('请求大小无效')
             body=json.loads(self.rfile.read(size))
+            if isinstance(body,dict):
+                cmd=body.get('cmd')
+                if cmd=='settings_save' and isinstance(body.get('settings'),dict) and body['settings'].get('lang') in i18n.LANGUAGES:
+                    lang=body['settings']['lang']
+                elif cmd=='settings_browse' and body.get('lang') in i18n.LANGUAGES:
+                    lang=body['lang']
             result=self.server.command(body)
             self.reply(encode(result))
             if body['cmd']=='update_install' and result['phase']=='installing':
                 print('restart-for-update',flush=True)
-        except (OSError,ValueError) as err:self.reply(encode({'error':str(err)}),code=409)
+        except (OSError,ValueError) as err:
+            self.reply(encode({'error':i18n.localize_backend(str(err),lang)}),code=409)
         except Exception:
             traceback.print_exc(file=sys.stderr)
-            self.reply(encode({'error':'操作未完成，请检查工具库、素材索引或草稿格式'}),code=500)
+            self.reply(encode({'error':i18n.localize_backend('操作未完成，请检查工具库、素材索引或草稿格式',lang)}),code=500)
 
 def start(lib,marker=None,preferences=None):
     server=LocalHTTP(lib,marker,preferences)

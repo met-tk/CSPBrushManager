@@ -34,7 +34,7 @@ class PortableReleaseTests(unittest.TestCase):
             "lab/brush.todb": b"private", "ui/other.png": b"private",
         }.items():
             path = root / name
-            path.parent.mkdir(exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         fingerprint = hashlib.sha256()
         for name, data in sorted(self.runtime.items()):
